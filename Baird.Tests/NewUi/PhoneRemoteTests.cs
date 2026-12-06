@@ -259,6 +259,8 @@ namespace Baird.Tests.NewUi
             remote.Handle(new KeyCommand(RemoteKey.Ok, true));
             remote.Handle(new BackspaceCommand());
             Assert.Equal(3, seen.Count);
+            remote.Handle(new KeyCommand(RemoteKey.Ok, false)); // a key-up changes nothing the phone shows
+            Assert.Equal(3, seen.Count);
         }
 
         [AvaloniaFact]

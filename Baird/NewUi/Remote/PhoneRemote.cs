@@ -55,7 +55,7 @@ namespace Baird.NewUi.Remote
                 case SeekCommand s: if (!_wakeFirst()) _seekFraction(s.Fraction); break;
             }
             // The phone shows what the TV is asking for, so a key or typing is echoed back now rather than at the next tick.
-            if (c is KeyCommand or TextCommand or BackspaceCommand) _push?.Invoke();
+            if (c is KeyCommand { Down: true } or TextCommand or BackspaceCommand) _push?.Invoke();
         });
 
         /// <summary>The key the physical remote sends for the same button, so the phone needs no input handling of its own.</summary>

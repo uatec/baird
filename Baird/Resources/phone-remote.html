@@ -186,6 +186,7 @@
     s.onclose = e => {
       if (ws !== s) return;
       letGo(false); // Baird let go of this phone's keys when the socket dropped; re-sending a held OK could land twice
+      showInput(null);
       $("offline").textContent = "Reconnecting…";
       $("offline").hidden = false;
       retryTimer = setTimeout(connect, retryDelay);
