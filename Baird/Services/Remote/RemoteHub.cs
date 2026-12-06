@@ -25,6 +25,8 @@ namespace Baird.Services.Remote
             public WebSocket Socket { get; } = socket;
             /// <summary>A WebSocket allows one send at a time.</summary>
             public SemaphoreSlim Sending { get; } = new(1, 1);
+            /// <summary>Set once Baird starts closing it: a forgotten phone's last frames are not obeyed.</summary>
+            public volatile bool Closing;
         }
 
         private readonly Action<RemoteCommand> _onCommand;
@@ -90,7 +92,7 @@ namespace Baird.Services.Remote
                         await CloseAsync(phone, "Bye").ConfigureAwait(false);
                         break;
                     }
-                    if (r.MessageType == WebSocketMessageType.Text && !tooLong)
+                    if (r.MessageType == WebSocketMessageType.Text && !tooLong && !phone.Closing && socket.State == WebSocketState.Open)
                         Handle(Encoding.UTF8.GetString(buffer, 0, length), held);
                 }
             }
@@ -170,6 +172,7 @@ namespace Baird.Services.Remote
 
         private static async Task CloseAsync(Phone phone, string reason)
         {
+            phone.Closing = true;
             await phone.Sending.WaitAsync().ConfigureAwait(false);
             try
             {

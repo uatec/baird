@@ -58,6 +58,13 @@ namespace Baird.Tests.Services
         [InlineData("{\"t\":\"zzz\"}")]
         public void Malformed_messages_parse_to_null(string json) => Assert.Null(RemoteProtocol.Parse(json));
 
+        [Theory]
+        [InlineData("")]
+        [InlineData("\\n")]
+        [InlineData("\\u0000\\t\\r\\n")]
+        public void Text_with_nothing_left_to_type_parses_to_null(string text) =>
+            Assert.Null(RemoteProtocol.Parse("{\"t\":\"text\",\"text\":\"" + text + "\"}"));
+
         [Fact]
         public void Text_over_200_chars_parses_to_null()
         {

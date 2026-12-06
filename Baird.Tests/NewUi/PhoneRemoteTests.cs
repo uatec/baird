@@ -190,5 +190,19 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Loki", state.Title);
             Assert.False(state.Bar!.Value.Live);
         }
+
+        [AvaloniaFact]
+        public void A_state_that_cannot_be_sent_does_not_break_playback_changed()
+        {
+            var rig = HomeScreenTests.Context();
+            var playback = rig.Ctx.Playback;
+            using var hub = new RemoteHub(_ => { });
+            using var remote = new PhoneRemote((_, _) => { }, _ => { }, () => throw new InvalidOperationException("boom"), _ => { }, a => a());
+            remote.PushTo(hub, playback);
+            var later = 0;
+            playback.Changed += () => later++;
+            playback.PlayItem("ep1", "http://jf/ep1", TimeSpan.Zero, "Loki");
+            Assert.True(later > 0);
+        }
     }
 }

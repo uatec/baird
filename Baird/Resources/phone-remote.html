@@ -9,9 +9,17 @@
 <meta name="apple-mobile-web-app-title" content="Baird">
 <meta name="theme-color" content="#0a0a0c">
 <meta name="format-detection" content="telephone=no">
-<!-- Relative to /phone/<token>/remote, so they resolve beside it on any host (baird:8099, a Tailscale IP). -->
-<link rel="manifest" href="remote/manifest.webmanifest">
-<link rel="apple-touch-icon" href="remote/icon.png">
+<link rel="manifest" id="manifest">
+<link rel="apple-touch-icon" id="icon">
+<script>
+// Beside /phone/<token>/remote on whatever host the phone reached Baird by (baird:8099, a Tailscale IP). Built from the path
+// rather than written as relative links, which would point one level too deep when the page is opened as .../remote/.
+(function () {
+  const base = location.pathname.replace(/\/+$/, "");
+  document.getElementById("manifest").href = base + "/manifest.webmanifest";
+  document.getElementById("icon").href = base + "/icon.png";
+})();
+</script>
 <title>Baird remote</title>
 <style>
   * { box-sizing: border-box; }
@@ -35,6 +43,7 @@
     background: rgba(10, 10, 12, .88); border-radius: 12px; color: #f4f4f6; font-weight: 600;
   }
   #offline[hidden] { display: none; }
+  #gone { margin: auto; max-width: 22em; padding: 0 8px; text-align: center; line-height: 1.4; }
 
   #scrub { padding-top: 14px; touch-action: none; }
   #scrub[hidden] { display: none; }
@@ -153,22 +162,39 @@
   // ---- Connection ---------------------------------------------------------------------------------------------------
   /** The socket beside this page, on whatever host the phone reached Baird by. */
   const wsUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname.replace(/\/$/, "") + "/ws";
-  let ws = null, retryDelay = 1000, retryTimer = 0;
+  let ws = null, retryDelay = 1000, retryTimer = 0, failures = 0, forgotten = false;
 
   function connect() {
     clearTimeout(retryTimer);
+    if (forgotten) return;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     const s = ws = new WebSocket(wsUrl);
-    s.onopen = () => { if (ws !== s) return; retryDelay = 1000; $("offline").hidden = true; };
+    s.onopen = () => { if (ws !== s) return; retryDelay = 1000; failures = 0; $("offline").hidden = true; };
     s.onmessage = e => { if (ws === s) receive(e.data); };
-    s.onclose = () => {
+    s.onclose = e => {
       if (ws !== s) return;
       letGo(false); // Baird let go of this phone's keys when the socket dropped; re-sending a held OK could land twice
       $("offline").textContent = "Reconnecting…";
       $("offline").hidden = false;
       retryTimer = setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 5000);
+      // A forgotten phone's socket is refused without saying why: the page itself says whether it is still connected.
+      if (e.reason === "Forgotten" || ++failures >= 3) checkConnected();
     };
+  }
+
+  /** Stops retrying for good, with the reason, once Baird refuses this phone's page (it was forgotten). */
+  function checkConnected() {
+    fetch(location.href, { cache: "no-store" }).then(r => {
+      if (r.status !== 403 || forgotten) return;
+      forgotten = true;
+      clearTimeout(retryTimer);
+      letGo(false);
+      const gone = document.createElement("p");
+      gone.id = "gone";
+      gone.textContent = "This phone isn't connected to Baird any more. Scan the code in Baird's Settings › Connect a phone.";
+      document.querySelector("main").replaceChildren(gone);
+    }, () => {}); // unreachable: keep retrying
   }
 
   function send(msg) {
@@ -199,6 +225,9 @@
   }
 
   // ---- Buttons (and the digit pad) ----------------------------------------------------------------------------------
+  // Volume and channel repeat while held, like the physical remote's: the press is re-sent every 150 ms after 400 ms.
+  const REPEATS = new Set(["voldown", "volup", "chdown", "chup"]), REPEAT_DELAY_MS = 400, REPEAT_MS = 150;
+  function stopRepeat(b) { clearTimeout(b._repeatDelay); clearInterval(b._repeat); }
   document.querySelectorAll("button[data-key]").forEach(b => {
     const name = b.dataset.key;
     b.addEventListener("pointerdown", e => {
@@ -208,10 +237,14 @@
       b._pressedAt = Date.now();
       clearTimeout(b._unflash);
       key(name, true);
+      stopRepeat(b);
+      if (REPEATS.has(name))
+        b._repeatDelay = setTimeout(() => { b._repeat = setInterval(() => key(name, true), REPEAT_MS); }, REPEAT_DELAY_MS);
     });
     const up = () => {
       if (!b._down) return;
       b._down = false;
+      stopRepeat(b);
       unflash(b);
       release(name);
     };
@@ -409,7 +442,8 @@
   // The caret can be moved before the zero-width space without any input event; put it back after it.
   document.addEventListener("selectionchange", () => { if (document.activeElement === kb) keepField(); });
   kb.addEventListener("focus", () => { $("kbtext").textContent = "Typing on the TV…"; keepField(); });
-  kb.addEventListener("blur", () => { $("kbtext").textContent = "Type to search…"; });
+  // A keyboard that never sent compositionend (dismissed mid-word) must not leave typing switched off.
+  kb.addEventListener("blur", () => { composing = false; keepField(); $("kbtext").textContent = "Type to search…"; });
   keepField();
 
   // ---- Page lifecycle -----------------------------------------------------------------------------------------------
@@ -418,7 +452,7 @@
     if (!tellBaird) held.clear();
     resetGesture();
     if (tellBaird) cancelDrag(); // a drag outlives a short drop: its seek goes once reconnected
-    document.querySelectorAll("button[data-key]").forEach(b => { b._down = false; b.classList.remove("pressed"); });
+    document.querySelectorAll("button[data-key]").forEach(b => { b._down = false; stopRepeat(b); b.classList.remove("pressed"); });
     Array.from(held).forEach(k => key(k, false));
   }
   /** iOS can leave a suspended page's socket claiming OPEN though it is dead; after this long hidden, start a fresh one. */

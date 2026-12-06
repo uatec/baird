@@ -41,6 +41,14 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Live_labels_are_local_clock_times_of_the_ends()
+        {
+            var bar = ScrubBar.Of(Live, TimeSpan.Zero, TimeSpan.Zero, Min(5), OnAirSince(20), Now)!.Value;
+            Assert.Equal((Now - Min(20)).LocalDateTime.ToString("HH:mm"), bar.Left);
+            Assert.Equal(Now.LocalDateTime.ToString("HH:mm"), bar.Right);
+        }
+
+        [Fact]
         public void Live_without_programme_uses_thirty_minutes()
         {
             var bar = ScrubBar.Of(Live, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, null, Now)!.Value;

@@ -66,7 +66,9 @@ namespace Baird.Services.Remote
                     case "text":
                         if (!root.TryGetProperty("text", out var s) || s.ValueKind != JsonValueKind.String) return null;
                         var text = s.GetString()!;
-                        return text.Length > MaxTextLength ? null : new TextCommand(new string(text.Where(c => !char.IsControl(c)).ToArray()));
+                        if (text.Length > MaxTextLength) return null;
+                        var typed = new string(text.Where(c => !char.IsControl(c)).ToArray());
+                        return typed.Length == 0 ? null : new TextCommand(typed); // nothing to type: don't open Search for it
                     case "backspace":
                         return new BackspaceCommand();
                     case "seek":

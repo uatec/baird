@@ -125,7 +125,12 @@ namespace Baird.NewUi.Remote
         public void PushTo(RemoteHub hub, PlaybackController playback)
         {
             var timer = new DispatcherTimer { Interval = PushEvery };
-            void Push() => hub.Broadcast(_snapshot());
+            // Runs inside PlaybackController.Changed: a failure here must not stop its other handlers.
+            void Push()
+            {
+                try { hub.Broadcast(_snapshot()); }
+                catch (Exception ex) { Console.WriteLine($"[Remote] Pushing the state failed: {ex.Message}"); }
+            }
             void Tick(object? s, EventArgs e) => Push();
             void Connected() => _post(() =>
             {

@@ -159,6 +159,17 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task A_forgotten_phone_is_not_obeyed_while_closing()
+        {
+            var ws = await ConnectAsync();
+            await UntilCountAsync(1);
+            _pairings.ForgetAll();
+            Assert.Equal(WebSocketMessageType.Close, (await ReceiveAsync(ws)).Type);
+            await SendAsync(ws, """{"t":"key","key":"ok","down":true}"""); // before it answers the close
+            Assert.False(_commands.TryTake(out var c, TimeSpan.FromMilliseconds(300)), $"obeyed {c}");
+        }
+
+        [Fact]
         public async Task A_phone_forgotten_while_joining_is_closed()
         {
             // A connected pair of sockets with no HTTP in between, so "Forget phones" can land exactly between the
