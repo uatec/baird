@@ -288,6 +288,20 @@ namespace Baird.NewUi.Playback
             Changed?.Invoke();
         }
 
+        /// <summary>Jumps to an absolute position in an on-demand item (the phone's scrub bar); live TV has no such thing.</summary>
+        public void SeekTo(TimeSpan position)
+        {
+            if (Current == null || Current.Kind == "live") return;
+            SeekRelative(position - Position);
+        }
+
+        /// <summary>Moves to this far behind live (the phone's scrub bar), the same as ◂ ▸ would; no-op off live TV.</summary>
+        public void SeekBehindLive(TimeSpan behind)
+        {
+            if (Current?.Kind != "live") return;
+            SeekRelative(EffectiveBehindLive - behind);
+        }
+
         public void Stop()
         {
             _seekTarget = null;

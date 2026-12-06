@@ -169,20 +169,8 @@ namespace Baird.NewUi.Screens
             _idle = DispatcherTimer.RunOnce(() => { if (!_ctx.Playback.IsPaused && _ctx.Nav.State.Overlay?.Name == "info") _ctx.Nav.CloseOverlay(); }, TimeSpan.FromSeconds(5));
         }
 
-        /// <summary>The live bar's playhead (0 = left end, 1 = live) and the clock time at its left end.</summary>
-        public readonly record struct LiveBar(double Fraction, DateTimeOffset LeftEdge);
-
-        /// <summary>
-        /// The scale of the live bar: from the start of the programme on air to now (live), but never narrower than ten minutes (a
-        /// programme that has only just begun), thirty with no programme information, nor than how far behind you are.
-        /// </summary>
-        public static LiveBar LiveScale(TimeSpan behind, Programme? programme, DateTimeOffset now)
-        {
-            var minimum = TimeSpan.FromMinutes(programme == null ? 30 : 10);
-            var window = programme != null && now - programme.Start > minimum ? now - programme.Start : minimum;
-            if (behind > window) window = behind;
-            return new LiveBar(window > TimeSpan.Zero ? Math.Clamp(1 - behind / window, 0, 1) : 1, now - window);
-        }
+        /// <summary>The live bar's scale; the maths lives in <see cref="ScrubBar"/>, shared with the phone.</summary>
+        public static ScrubBar.LiveBar LiveScale(TimeSpan behind, Programme? programme, DateTimeOffset now) => ScrubBar.LiveScale(behind, programme, now);
 
         private static string Fmt(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
 
@@ -211,22 +199,12 @@ namespace Baird.NewUi.Screens
             _bar.Children.Add(header);
             _bar.Children.Add(new TextBlock { Text = now.Kind == "live" ? _ctx.Programme?.Title ?? "No programme information" : now.Title, FontSize = 56, FontWeight = FontWeight.Bold, Foreground = T.Text, Margin = new Thickness(0, 4, 0, 14) });
 
-            double frac; string left, mid, right;
             var behind = p.EffectiveBehindLive;
-            if (now.Kind == "live")
-            {
-                // The bar is a timeshift scale: its right end is live, where the playhead sits, and it moves left as you rewind or
-                // pause (a pause is a rewind at a second per second). Its left end is the programme's start, at least ten minutes back.
-                var scale = LiveScale(behind, _ctx.Programme, _ctx.Now());
-                frac = scale.Fraction;
-                left = scale.LeftEdge.LocalDateTime.ToString("HH:mm"); right = _ctx.Now().LocalDateTime.ToString("HH:mm");
-                mid = behind > TimeSpan.FromSeconds(30) ? $"{(int)behind.TotalMinutes} min behind live" : "Live";
-            }
-            else
-            {
-                frac = p.Duration > TimeSpan.Zero ? p.Position / p.Duration : 0;
-                left = Fmt(p.Position); right = $"−{Fmt(p.Duration - p.Position)}"; mid = p.Duration > TimeSpan.Zero ? $"Ends at {DateTime.Now + (p.Duration - p.Position):HH:mm}" : "";
-            }
+            // Live: a timeshift scale whose right end is live, where the playhead sits; it moves left as you rewind or pause (a pause
+            // is a rewind at a second per second). Its left end is the programme's start, at least ten minutes back.
+            var scrub = ScrubBar.Of(now, p.Position, p.Duration, behind, _ctx.Programme, _ctx.Now());
+            var frac = scrub?.Fraction ?? 0;
+            var (left, mid, right) = scrub is { } sb ? (sb.Left, sb.Mid, sb.Right) : (Fmt(p.Position), "", $"−{Fmt(p.Duration - p.Position)}");
             var trackWidth = T.W - 128 - 88;
             var track = new Grid { Height = 8 };
             track.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#2EFFFFFF")), CornerRadius = new CornerRadius(4) });

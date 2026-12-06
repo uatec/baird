@@ -418,5 +418,27 @@ namespace Baird.Tests.NewUi
             c.Unpark();
             Assert.Equal(("http://jf/ep1", (double?)754), e.Plays[1]);
         }
+
+        [Fact]
+        public void SeekTo_seeks_by_the_difference()
+        {
+            var (c, e, _, _) = Build();
+            c.PlayItem("ep1", "http://jf/ep1", TimeSpan.Zero, "Loki"); e.Loaded();
+            e.Duration(3000); e.TimePositionSeconds = 100;
+            c.SeekTo(TimeSpan.FromSeconds(160));
+            Assert.Contains("rel 60", e.Calls);
+        }
+
+        [Fact]
+        public void SeekBehindLive_moves_towards_live()
+        {
+            var (c, e, t, _) = Build();
+            c.PlayLive(Ch("101")); t.Advance(TimeSpan.FromSeconds(1)); e.Loaded();
+            c.SeekRelative(TimeSpan.FromSeconds(-300));
+            c.SeekBehindLive(TimeSpan.FromSeconds(60));
+            Assert.Equal(TimeSpan.FromSeconds(60), c.BehindLive);
+            c.SeekBehindLive(TimeSpan.FromSeconds(-10));
+            Assert.Equal(TimeSpan.Zero, c.BehindLive);
+        }
     }
 }
