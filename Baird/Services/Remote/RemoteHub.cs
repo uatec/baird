@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Baird.Services.Remote
+{
+    /// <summary>
+    /// The phones using Baird as a remote: one WebSocket each. Their messages become <see cref="RemoteCommand"/>s; what is
+    /// playing goes back to all of them. Sockets come and go on pool threads while Broadcast is called from the UI thread.
+    /// </summary>
+    public sealed class RemoteHub : IDisposable
+    {
+        /// <summary>Longer messages aren't anything the phone sends: they are skipped, not parsed.</summary>
+        private const int MaxMessage = 4 * 1024;
+
+        /// <summary>A phone that stops reading is dropped rather than queueing states forever.</summary>
+        private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(5);
+
+        private sealed class Phone(WebSocket socket)
+        {
+            public WebSocket Socket { get; } = socket;
+            /// <summary>A WebSocket allows one send at a time.</summary>
+            public SemaphoreSlim Sending { get; } = new(1, 1);
+        }
+
+        private readonly Action<RemoteCommand> _onCommand;
+        private readonly object _gate = new();
+        private readonly List<Phone> _phones = new();
+        private byte[]? _lastState;
+
+        public RemoteHub(Action<RemoteCommand> onCommand) => _onCommand = onCommand;
+
+        public int Count { get { lock (_gate) return _phones.Count; } }
+
+        public event Action? CountChanged;
+
+        /// <summary>Reads one phone until its socket closes, then lets go of any keys it was holding.</summary>
+        public async Task RunAsync(WebSocket socket, CancellationToken ct)
+        {
+            var phone = new Phone(socket);
+            var held = new HashSet<RemoteKey>();
+            // Holding the send lock while joining means a broadcast racing this can't reach the phone before the last state does.
+            await phone.Sending.WaitAsync().ConfigureAwait(false);
+            byte[]? last;
+            int count;
+            lock (_gate) { _phones.Add(phone); last = _lastState; count = _phones.Count; }
+            Console.WriteLine($"[Remote] Phone connected ({count} open)");
+            Changed();
+            try
+            {
+                try
+                {
+                    if (last != null) await SendLockedAsync(phone, last).ConfigureAwait(false);
+                }
+                finally { phone.Sending.Release(); }
+
+                var buffer = new byte[MaxMessage];
+                while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+                {
+                    var length = 0;
+                    var tooLong = false;
+                    WebSocketReceiveResult r;
+                    do
+                    {
+                        if (length == buffer.Length) { tooLong = true; length = 0; }
+                        r = await socket.ReceiveAsync(new ArraySegment<byte>(buffer, length, buffer.Length - length), ct).ConfigureAwait(false);
+                        length += r.Count;
+                    } while (!r.EndOfMessage && r.MessageType != WebSocketMessageType.Close);
+
+                    if (r.MessageType == WebSocketMessageType.Close)
+                    {
+                        await CloseAsync(phone, "Bye").ConfigureAwait(false);
+                        break;
+                    }
+                    if (r.MessageType == WebSocketMessageType.Text && !tooLong)
+                        Handle(Encoding.UTF8.GetString(buffer, 0, length), held);
+                }
+            }
+            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException) { }
+            catch (Exception ex) { Console.WriteLine($"[Remote] Phone failed: {ex.Message}"); }
+            finally
+            {
+                lock (_gate) { _phones.Remove(phone); count = _phones.Count; }
+                Console.WriteLine($"[Remote] Phone disconnected ({count} open)");
+                foreach (var key in held) Deliver(new KeyCommand(key, false));
+                Changed();
+                socket.Dispose();
+            }
+        }
+
+        private void Handle(string message, HashSet<RemoteKey> held)
+        {
+            RemoteCommand? command;
+            try { command = RemoteProtocol.Parse(message); }
+            catch (Exception) { return; } // junk (a lone surrogate, say) is ignored like any other
+            if (command == null) return;
+            if (command is KeyCommand key)
+            {
+                if (key.Down) held.Add(key.Key);
+                else held.Remove(key.Key);
+            }
+            Deliver(command);
+        }
+
+        private void Deliver(RemoteCommand command)
+        {
+            try { _onCommand(command); }
+            catch (Exception ex) { Console.WriteLine($"[Remote] Handling {command} failed: {ex}"); }
+        }
+
+        private void Changed()
+        {
+            try { CountChanged?.Invoke(); }
+            catch (Exception ex) { Console.WriteLine($"[Remote] CountChanged failed: {ex}"); }
+        }
+
+        /// <summary>Sends what is playing to every phone, and keeps it for phones that connect later.</summary>
+        public void Broadcast(RemoteState state)
+        {
+            var message = Encoding.UTF8.GetBytes(RemoteProtocol.Serialize(state));
+            Phone[] phones;
+            lock (_gate) { _lastState = message; phones = _phones.ToArray(); }
+            foreach (var phone in phones) _ = SendAsync(phone, message);
+        }
+
+        private static async Task SendAsync(Phone phone, byte[] message)
+        {
+            await phone.Sending.WaitAsync().ConfigureAwait(false);
+            try { await SendLockedAsync(phone, message).ConfigureAwait(false); }
+            finally { phone.Sending.Release(); }
+        }
+
+        /// <summary>A send that fails or stalls drops the phone: aborting ends its receive loop, which removes it.</summary>
+        private static async Task SendLockedAsync(Phone phone, byte[] message)
+        {
+            if (phone.Socket.State != WebSocketState.Open) return;
+            try
+            {
+                using var timeout = new CancellationTokenSource(SendTimeout);
+                await phone.Socket.SendAsync(message, WebSocketMessageType.Text, true, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception) { Abort(phone); }
+        }
+
+        /// <summary>Closes every phone's socket ("Forget phones": their tokens no longer work).</summary>
+        public void CloseAll()
+        {
+            Phone[] phones;
+            lock (_gate) phones = _phones.ToArray();
+            foreach (var phone in phones) _ = CloseAsync(phone, "Forgotten");
+        }
+
+        private static async Task CloseAsync(Phone phone, string reason)
+        {
+            await phone.Sending.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (phone.Socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                {
+                    using var timeout = new CancellationTokenSource(SendTimeout);
+                    await phone.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, timeout.Token).ConfigureAwait(false);
+                    // A phone that never answers our close would otherwise stay counted for good.
+                    if (phone.Socket.State == WebSocketState.CloseSent)
+                        _ = Task.Delay(SendTimeout).ContinueWith(_ => { if (phone.Socket.State != WebSocketState.Closed) Abort(phone); }, TaskScheduler.Default);
+                }
+            }
+            catch (Exception) { Abort(phone); }
+            finally { phone.Sending.Release(); }
+        }
+
+        private static void Abort(Phone phone)
+        {
+            try { phone.Socket.Abort(); } catch { }
+        }
+
+        public void Dispose()
+        {
+            Phone[] phones;
+            lock (_gate) phones = _phones.ToArray();
+            foreach (var phone in phones) Abort(phone);
+        }
+    }
+}

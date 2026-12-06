@@ -13,7 +13,7 @@ namespace Baird.Services.Cast
 {
     /// <summary>
     /// Baird's phone server: plain HTTP on the home network (port Baird:PhonePort, 8099 by default), carrying requests to
-    /// <see cref="CastApi"/>. Off with Baird:Phones = false.
+    /// <see cref="CastApi"/>, and the phone remote's WebSockets to its <see cref="Remote.RemoteHub"/>. Off with Baird:Phones = false.
     /// </summary>
     public sealed class CastServer : IDisposable
     {
@@ -120,6 +120,17 @@ namespace Baird.Services.Cast
             try
             {
                 var req = ctx.Request;
+                if (req.IsWebSocketRequest && CastApi.RemoteSocketToken(req.Url?.AbsolutePath ?? "/") is { } token)
+                {
+                    if (_api.Remote is not { } remote || !_api.AcceptsRemote(token))
+                    {
+                        ctx.Response.StatusCode = 403;
+                        return;
+                    }
+                    var ws = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
+                    await remote.RunAsync(ws.WebSocket, _stop.Token).ConfigureAwait(false);
+                    return;
+                }
                 var body = "";
                 if (req.HasEntityBody)
                 {

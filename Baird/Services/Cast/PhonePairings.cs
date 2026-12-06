@@ -63,9 +63,25 @@ namespace Baird.Services.Cast
             }
         }
 
+        /// <summary>Raised after "Forget phones", so phones still connected (the remote's sockets) can be closed.</summary>
+        public event Action? Forgotten;
+
+        /// <summary>Is this a token Baird issued and still knows? Unlike <see cref="Accept"/>, doesn't mark it used.</summary>
+        public bool Knows(string? token)
+        {
+            if (string.IsNullOrEmpty(token)) return false;
+            var given = Encoding.UTF8.GetBytes(token);
+            lock (_gate)
+            {
+                Prune();
+                return _entries.Any(e => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(e.Token), given));
+            }
+        }
+
         public void ForgetAll()
         {
             lock (_gate) { _entries.Clear(); Save(); }
+            Forgotten?.Invoke();
         }
 
         private void Prune() => _entries.RemoveAll(e => e.LastUsed == null && _now() - e.Issued > UnusedLifetime);

@@ -237,6 +237,61 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Remote_page_for_a_paired_phone()
+        {
+            var token = _pairings.Issue();
+            var page = await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote", ""));
+            Assert.Equal(200, page.Status);
+            Assert.StartsWith("text/html", page.ContentType);
+            Assert.Empty(_played);
+        }
+
+        [Fact]
+        public async Task Remote_page_for_an_unknown_phone_is_403()
+        {
+            _pairings.Issue();
+            var page = await Api().HandleAsync(new CastRequest("GET", "/phone/nope/remote", ""));
+            Assert.Equal(403, page.Status);
+            Assert.StartsWith("text/html", page.ContentType);
+        }
+
+        [Fact]
+        public async Task Manifest_start_url_is_the_phones_remote()
+        {
+            var token = _pairings.Issue();
+            var r = await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/manifest.webmanifest", ""));
+            Assert.Equal(200, r.Status);
+            using var doc = JsonDocument.Parse(r.Body);
+            Assert.Equal($"/phone/{token}/remote", doc.RootElement.GetProperty("start_url").GetString());
+            Assert.Equal("standalone", doc.RootElement.GetProperty("display").GetString());
+            Assert.Equal($"/phone/{token}/remote/icon.png", doc.RootElement.GetProperty("icons")[0].GetProperty("src").GetString());
+
+            var icon = await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/icon.png", ""));
+            Assert.Equal(200, icon.Status);
+            Assert.Equal("image/png", icon.ContentType);
+            Assert.Equal(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }, icon.Body[..4]);
+        }
+
+        [Fact]
+        public async Task Setup_page_links_to_the_remote()
+        {
+            var token = _pairings.Issue();
+            var page = Encoding.UTF8.GetString((await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}", ""))).Body);
+            Assert.Contains($"href=\"/phone/{token}/remote\"", page);
+            var bare = Encoding.UTF8.GetString((await Api().HandleAsync(new CastRequest("GET", "/", ""))).Body);
+            Assert.DoesNotContain("/remote", bare);
+        }
+
+        [Fact]
+        public async Task Nothing_else_lives_under_a_phones_address()
+        {
+            var token = _pairings.Issue();
+            Assert.Equal(404, (await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/other", ""))).Status);
+            Assert.Equal(404, (await Api().HandleAsync(new CastRequest("POST", $"/phone/{token}/remote", "https://youtu.be/dQw4w9WgXcQ"))).Status);
+            Assert.Empty(_played);
+        }
+
+        [Fact]
         public async Task The_shortcut_is_missing_until_a_build_ships_it() =>
             Assert.Equal(404, (await Api().HandleAsync(new CastRequest("GET", "/shortcut", ""))).Status);
 

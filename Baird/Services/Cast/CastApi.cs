@@ -1,9 +1,11 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Baird.Services.Remote;
 
 namespace Baird.Services.Cast
 {
@@ -20,6 +22,8 @@ namespace Baird.Services.Cast
     /// <item>GET /phone/&lt;token&gt; — what the TV's code opens in the camera: a button that adds the "Play on Baird" Shortcut.</item>
     /// <item>GET /shortcut — the signed Shortcut file.</item>
     /// <item>POST /phone/&lt;token&gt; — {"url": "…"} (or the link as plain text): plays it.</item>
+    /// <item>GET /phone/&lt;token&gt;/remote — the phone remote (with its manifest.webmanifest and icon.png beside it, so it
+    /// can be added to the home screen); its WebSocket is /phone/&lt;token&gt;/remote/ws, which <see cref="CastServer"/> upgrades.</item>
     /// </list>
     /// One code does both: the camera opens it to install the Shortcut, and the Shortcut scans the same code on its first run
     /// and keeps the address, token and all. The token is in the path rather than a header: on plain HTTP it's no more exposed
@@ -42,15 +46,40 @@ namespace Baird.Services.Cast
         private readonly Func<string?> _shortcutPath;
         private readonly Func<string?> _shortcutLink;
 
+        /// <summary>The phones using Baird as a remote, or null when there is no remote.</summary>
+        public RemoteHub? Remote { get; }
+
         /// <param name="play">Plays the link on the TV; returns what to tell the phone ("Playing “…” on Baird").</param>
         /// <param name="shortcutPath">Where the signed Shortcut is, or null when this build has none.</param>
         /// <param name="shortcutLink">
         /// An iCloud link to the Shortcut (Baird:ShortcutLink), for a Shortcut built by hand on an iPhone (its iCloud link is
         /// signed by its owner's account). Wins over the file; read each time, so a changed config.ini takes effect at once.
         /// </param>
-        public CastApi(PhonePairings pairings, Func<CastLink, Task<string>> play, Func<string?> shortcutPath, Func<string?>? shortcutLink = null)
+        /// <param name="remote">Carries the phone remote's WebSockets; null serves no remote socket.</param>
+        public CastApi(PhonePairings pairings, Func<CastLink, Task<string>> play, Func<string?> shortcutPath, Func<string?>? shortcutLink = null,
+            RemoteHub? remote = null)
         {
             _pairings = pairings; _play = play; _shortcutPath = shortcutPath; _shortcutLink = shortcutLink ?? (() => null);
+            Remote = remote;
+        }
+
+        /// <summary>May this phone open the remote's WebSocket? Marks it used, like a shared link.</summary>
+        public bool AcceptsRemote(string token) => _pairings.Accept(token);
+
+        /// <summary>The token in a remote WebSocket's path (/phone/&lt;token&gt;/remote/ws), or null for any other path.</summary>
+        public static string? RemoteSocketToken(string path)
+        {
+            if (!path.StartsWith(PhonePath, StringComparison.Ordinal)) return null;
+            var (token, rest) = SplitPhonePath(path.TrimEnd('/'));
+            return rest == "remote/ws" && token.Length > 0 ? token : null;
+        }
+
+        /// <summary>/phone/&lt;token&gt;/&lt;rest&gt; → (token, rest); rest is "" for the phone's own address.</summary>
+        private static (string Token, string Sub) SplitPhonePath(string path)
+        {
+            var after = path.Length > PhonePath.Length ? path[PhonePath.Length..] : "";
+            var slash = after.IndexOf('/');
+            return slash < 0 ? (after, "") : (after[..slash], after[(slash + 1)..]);
         }
 
         /// <summary>
@@ -70,13 +99,22 @@ namespace Baird.Services.Cast
             var method = r.Method.ToUpperInvariant();
             if ((path + "/").StartsWith(PhonePath, StringComparison.Ordinal))
             {
-                var token = path.Length > PhonePath.Length ? path[PhonePath.Length..] : "";
-                if (method == "POST") return await PlayAsync(token, r.Body);
-                if (method == "GET") return CastResponse.Html(200, SetupPage(InstallHref()));
+                var (token, rest) = SplitPhonePath(path);
+                switch (method, rest)
+                {
+                    case ("POST", ""): return await PlayAsync(token, r.Body);
+                    case ("GET", ""): return CastResponse.Html(200, SetupPage(InstallHref(), _pairings.Knows(token) ? token : null));
+                    case ("GET", "remote"):
+                        if (!_pairings.Accept(token))
+                            return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more. Scan the code in Baird's Settings › Connect a phone.</p>"));
+                        return new CastResponse(200, "text/html; charset=utf-8", RemotePage.Value);
+                    case ("GET", "remote/manifest.webmanifest"): return Manifest(token);
+                    case ("GET", "remote/icon.png"): return new CastResponse(200, "image/png", RemoteIcon.Value);
+                }
             }
             switch (method, path)
             {
-                case ("GET", ""): return CastResponse.Html(200, SetupPage(InstallHref()));
+                case ("GET", ""): return CastResponse.Html(200, SetupPage(InstallHref(), null));
                 case ("GET", "/shortcut"):
                     if (_shortcutPath() is not { } file) return CastResponse.Html(404, Page("Not ready yet", "<p>This version of Baird doesn't have the Shortcut. Update Baird, then try again.</p>"));
                     return new CastResponse(200, "application/octet-stream", await File.ReadAllBytesAsync(file), ShortcutFile);
@@ -132,6 +170,44 @@ namespace Baird.Services.Cast
             return new CastResponse(200, "application/json; charset=utf-8", stream.ToArray());
         }
 
+        private static readonly Lazy<byte[]> RemotePage = new(() => Resource("phone-remote.html"));
+        private static readonly Lazy<byte[]> RemoteIcon = new(() => Resource("phone-remote-icon.png"));
+
+        private static byte[] Resource(string name)
+        {
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Baird.Resources." + name)
+                ?? throw new InvalidOperationException($"Missing embedded resource {name}");
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
+
+        /// <summary>Lets the phone add the remote to its home screen, opening straight onto this phone's own remote.</summary>
+        private static CastResponse Manifest(string token)
+        {
+            var remote = PhonePath + token + "/remote";
+            using var stream = new MemoryStream();
+            using (var w = new Utf8JsonWriter(stream))
+            {
+                w.WriteStartObject();
+                w.WriteString("name", "Baird remote");
+                w.WriteString("short_name", "Baird");
+                w.WriteString("start_url", remote);
+                w.WriteString("display", "standalone");
+                w.WriteString("background_color", "#0a0a0c");
+                w.WriteString("theme_color", "#0a0a0c");
+                w.WriteStartArray("icons");
+                w.WriteStartObject();
+                w.WriteString("src", remote + "/icon.png");
+                w.WriteString("sizes", "180x180");
+                w.WriteString("type", "image/png");
+                w.WriteEndObject();
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            return new CastResponse(200, "application/manifest+json", stream.ToArray());
+        }
+
         /// <summary>Where "Add the Shortcut" goes: the iCloud link if one is set, else the shipped file, else nowhere.</summary>
         private string? InstallHref()
         {
@@ -140,7 +216,8 @@ namespace Baird.Services.Cast
             return _shortcutPath() != null ? "/shortcut" : null;
         }
 
-        private static string SetupPage(string? installHref) => Page("Play on Baird", installHref != null
+        /// <param name="token">The phone's token when it is one Baird knows: adds the link to its remote.</param>
+        private static string SetupPage(string? installHref, string? token) => Page("Play on Baird", (installHref != null
             ? $"""
               <p>Send videos from this phone to the TV.</p>
               <a class="button" href="{WebUtility.HtmlEncode(installHref)}">Add the “{ShortcutName}” Shortcut</a>
@@ -150,7 +227,8 @@ namespace Baird.Services.Cast
                 <li>The first time, it asks to scan: point it at the same code on the TV.</li>
               </ol>
               """
-            : "<p>This version of Baird doesn't have the Shortcut yet. Update Baird, then scan the code again.</p>");
+            : "<p>This version of Baird doesn't have the Shortcut yet. Update Baird, then scan the code again.</p>")
+            + (token != null ? $"<a class=\"button\" href=\"{WebUtility.HtmlEncode(PhonePath + token + "/remote")}\">Use this phone as a remote</a>" : ""));
 
         private static string Page(string title, string body) => $$"""
             <!doctype html>
