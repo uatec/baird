@@ -158,6 +158,33 @@ namespace Baird.Tests.Services
             await UntilCountAsync(0);
         }
 
+        [Fact]
+        public async Task A_phone_forgotten_while_joining_is_closed()
+        {
+            // A connected pair of sockets with no HTTP in between, so "Forget phones" can land exactly between the
+            // token check (reading Generation) and the phone joining the hub.
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            using var tcpClient = new System.Net.Sockets.TcpClient();
+            await tcpClient.ConnectAsync(System.Net.IPAddress.Loopback, ((System.Net.IPEndPoint)listener.LocalEndpoint).Port);
+            using var tcpServer = await listener.AcceptTcpClientAsync();
+            listener.Stop();
+            using var phone = WebSocket.CreateFromStream(tcpClient.GetStream(), false, null, TimeSpan.Zero);
+            var baird = WebSocket.CreateFromStream(tcpServer.GetStream(), true, null, TimeSpan.Zero);
+
+            _hub.Broadcast(new RemoteState("Secret", null, false, null));
+            var admittedAt = _hub.Generation;
+            _pairings.ForgetAll();
+            var run = _hub.RunAsync(baird, CancellationToken.None, admittedAt);
+
+            using var cts = new CancellationTokenSource(Wait);
+            var r = await phone.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), cts.Token);
+            Assert.Equal(WebSocketMessageType.Close, r.MessageType); // closed, and never sent the state
+            await phone.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+            await run.WaitAsync(Wait);
+            Assert.Equal(0, _hub.Count);
+        }
+
         private static int FreePort()
         {
             var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);

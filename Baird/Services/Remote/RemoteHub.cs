@@ -31,6 +31,7 @@ namespace Baird.Services.Remote
         private readonly object _gate = new();
         private readonly List<Phone> _phones = new();
         private byte[]? _lastState;
+        private int _generation;
 
         public RemoteHub(Action<RemoteCommand> onCommand) => _onCommand = onCommand;
 
@@ -38,8 +39,15 @@ namespace Baird.Services.Remote
 
         public event Action? CountChanged;
 
+        /// <summary>
+        /// Bumped by <see cref="CloseAll"/>. Read it before checking a phone's token and pass it to <see cref="RunAsync"/>:
+        /// a phone forgotten between the check and joining is then closed rather than missed.
+        /// </summary>
+        public int Generation { get { lock (_gate) return _generation; } }
+
         /// <summary>Reads one phone until its socket closes, then lets go of any keys it was holding.</summary>
-        public async Task RunAsync(WebSocket socket, CancellationToken ct)
+        /// <param name="admittedAt">The <see cref="Generation"/> read before the phone's token was checked.</param>
+        public async Task RunAsync(WebSocket socket, CancellationToken ct, int? admittedAt = null)
         {
             var phone = new Phone(socket);
             var held = new HashSet<RemoteKey>();
@@ -47,16 +55,22 @@ namespace Baird.Services.Remote
             await phone.Sending.WaitAsync().ConfigureAwait(false);
             byte[]? last;
             int count;
-            lock (_gate) { _phones.Add(phone); last = _lastState; count = _phones.Count; }
+            bool forgotten;
+            lock (_gate)
+            {
+                _phones.Add(phone); last = _lastState; count = _phones.Count;
+                forgotten = admittedAt is { } admitted && admitted != _generation;
+            }
             Console.WriteLine($"[Remote] Phone connected ({count} open)");
             Changed();
             try
             {
                 try
                 {
-                    if (last != null) await SendLockedAsync(phone, last).ConfigureAwait(false);
+                    if (last != null && !forgotten) await SendLockedAsync(phone, last).ConfigureAwait(false);
                 }
                 finally { phone.Sending.Release(); }
+                if (forgotten) await CloseAsync(phone, "Forgotten").ConfigureAwait(false);
 
                 var buffer = new byte[MaxMessage];
                 while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
@@ -109,13 +123,13 @@ namespace Baird.Services.Remote
         private void Deliver(RemoteCommand command)
         {
             try { _onCommand(command); }
-            catch (Exception ex) { Console.WriteLine($"[Remote] Handling {command} failed: {ex}"); }
+            catch (Exception ex) { Console.WriteLine($"[Remote] Handling {command} failed: {ex.Message}"); }
         }
 
         private void Changed()
         {
             try { CountChanged?.Invoke(); }
-            catch (Exception ex) { Console.WriteLine($"[Remote] CountChanged failed: {ex}"); }
+            catch (Exception ex) { Console.WriteLine($"[Remote] CountChanged failed: {ex.Message}"); }
         }
 
         /// <summary>Sends what is playing to every phone, and keeps it for phones that connect later.</summary>
@@ -150,7 +164,7 @@ namespace Baird.Services.Remote
         public void CloseAll()
         {
             Phone[] phones;
-            lock (_gate) phones = _phones.ToArray();
+            lock (_gate) { _generation++; phones = _phones.ToArray(); }
             foreach (var phone in phones) _ = CloseAsync(phone, "Forgotten");
         }
 

@@ -122,13 +122,14 @@ namespace Baird.Services.Cast
                 var req = ctx.Request;
                 if (req.IsWebSocketRequest && CastApi.RemoteSocketToken(req.Url?.AbsolutePath ?? "/") is { } token)
                 {
+                    var admittedAt = _api.Remote?.Generation; // before the check, so a "Forget phones" racing it still closes this one
                     if (_api.Remote is not { } remote || !_api.AcceptsRemote(token))
                     {
                         ctx.Response.StatusCode = 403;
                         return;
                     }
                     var ws = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
-                    await remote.RunAsync(ws.WebSocket, _stop.Token).ConfigureAwait(false);
+                    await remote.RunAsync(ws.WebSocket, _stop.Token, admittedAt).ConfigureAwait(false);
                     return;
                 }
                 var body = "";
