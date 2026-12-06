@@ -256,6 +256,15 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Remote_page_has_the_controls()
+        {
+            var token = _pairings.Issue();
+            var page = Encoding.UTF8.GetString((await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote", ""))).Body);
+            foreach (var part in new[] { "id=\"touchpad\"", "id=\"digits\"", "id=\"scrub\"", "autocorrect=\"off\"", "rel=\"manifest\"", "\"chup\"", "\"power\"", "\"mute\"" })
+                Assert.Contains(part, page);
+        }
+
+        [Fact]
         public async Task Manifest_start_url_is_the_phones_remote()
         {
             var token = _pairings.Issue();
