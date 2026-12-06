@@ -192,6 +192,76 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public void Search_input_follows_the_active_screen()
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Timers = rig.Timers;
+            SearchScreen? search = null;
+            var shell = new Shell(new ShellDeps(new Border(), rig.Ctx.Nav,
+                p => p == Place.Search ? search = new SearchScreen(rig.Ctx) : new PlainScreen(),
+                _ => new PlainScreen(), _ => new PlainScreen(), (_, _) => true, () => "BBC One"));
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                Assert.Null(PhoneRemote.StateOf(rig.Ctx, shell.ActiveScreen).Input);
+                PhoneRemote.TypeFromPhone(shell, "gav");
+                Assert.Equal(new InputEcho("search", "gav", null), PhoneRemote.StateOf(rig.Ctx, shell.ActiveScreen).Input);
+            }
+            finally { w.Close(); }
+        }
+
+        private static NumberPanel Number(int first)
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Channels = new[] { new Baird.NewUi.Model.Channel("ch1", "101", "BBC One", null, "http://tvh/101"), new Baird.NewUi.Model.Channel("ch4", "104", "Channel 4", null, "http://tvh/104") };
+            return new NumberPanel(rig.Ctx, rig.Timers, first);
+        }
+
+        [AvaloniaFact]
+        public void Channel_input_hint_is_match_or_error()
+        {
+            var panel = Number(1);
+            panel.OnAction(UiAction.Digit0, false);
+            panel.OnAction(UiAction.Digit4, false);
+            Assert.NotNull(panel.Match);
+            Assert.Equal(new InputEcho("channel", "104", panel.Match!.Name), PhoneRemote.InputOf(panel));
+            var unknown = Number(9);
+            Assert.NotNull(unknown.Error);
+            Assert.Equal(new InputEcho("channel", "9", unknown.Error, true), PhoneRemote.InputOf(unknown));
+        }
+
+        [AvaloniaFact]
+        public void Code_input_has_length_hint()
+        {
+            var code = new CodeEntry(() => null, _ => System.Threading.Tasks.Task.CompletedTask, () => { });
+            code.OnAction(UiAction.Digit4, false);
+            Assert.Equal(new InputEcho("code", "4", "6"), PhoneRemote.InputOf(code));
+            Assert.Null(PhoneRemote.InputOf(new PlainScreen()));
+            Assert.Null(PhoneRemote.InputOf(null));
+        }
+
+        [AvaloniaFact]
+        public void Phone_typing_pushes_state_at_once()
+        {
+            var rig = HomeScreenTests.Context();
+            var typed = "";
+            var seen = new List<string>();
+            using var hub = new RemoteHub(_ => { });
+            using var remote = new PhoneRemote((_, _) => { }, t => typed += t, () => { seen.Add(typed); return new RemoteState(null, null, false, null); }, _ => { }, a => a());
+            remote.Handle(new TextCommand("a")); // no hub attached: nothing pushed
+            Assert.Empty(seen);
+            remote.PushTo(hub, rig.Ctx.Playback);
+            seen.Clear();
+            remote.Handle(new TextCommand("b"));
+            Assert.Equal(new[] { "ab" }, seen);
+            remote.Handle(new KeyCommand(RemoteKey.Ok, true));
+            remote.Handle(new BackspaceCommand());
+            Assert.Equal(3, seen.Count);
+        }
+
+        [AvaloniaFact]
         public void A_state_that_cannot_be_sent_does_not_break_playback_changed()
         {
             var rig = HomeScreenTests.Context();

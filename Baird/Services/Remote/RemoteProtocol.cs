@@ -28,8 +28,14 @@ namespace Baird.Services.Remote
     /// <summary>Jump to a point on the scrub bar (0 = left end, 1 = right end).</summary>
     public sealed record SeekCommand(double Fraction) : RemoteCommand;
 
-    /// <summary>What the phone shows: what is playing and its scrub bar (null when nothing is playing).</summary>
-    public sealed record RemoteState(string? Title, string? Subtitle, bool Paused, ScrubBar? Bar);
+    /// <summary>
+    /// What the TV is asking for: the search so far ("search"), a channel number ("channel") or a sign-in code ("code"). The hint is
+    /// the matched channel's name or the error for a channel number, or the code's length.
+    /// </summary>
+    public sealed record InputEcho(string Kind, string Text, string? Hint, bool IsError = false);
+
+    /// <summary>What the phone shows: what is playing, its scrub bar (null when nothing is playing) and the TV's current input, if any.</summary>
+    public sealed record RemoteState(string? Title, string? Subtitle, bool Paused, ScrubBar? Bar, InputEcho? Input = null);
 
     /// <summary>The JSON the phone and Baird exchange over the remote's WebSocket.</summary>
     public static class RemoteProtocol
@@ -130,6 +136,16 @@ namespace Baird.Services.Remote
                     w.WriteEndObject();
                 }
                 else w.WriteNull("bar");
+                if (s.Input is { } input)
+                {
+                    w.WriteStartObject("input");
+                    w.WriteString("kind", input.Kind);
+                    w.WriteString("text", input.Text);
+                    w.WriteString("hint", input.Hint);
+                    w.WriteBoolean("error", input.IsError);
+                    w.WriteEndObject();
+                }
+                else w.WriteNull("input");
                 w.WriteEndObject();
             }
             return System.Text.Encoding.UTF8.GetString(stream.ToArray());

@@ -24,6 +24,7 @@ namespace Baird.NewUi.Remote
         private readonly Action<Action> _post;
         private readonly Func<bool> _wakeFirst;
         private Action? _stopPushing;
+        private Action? _push;
         private bool _disposed;
 
         /// <param name="post">Runs an action on the UI thread: commands arrive on the hub's pool threads.</param>
@@ -53,6 +54,8 @@ namespace Baird.NewUi.Remote
                 case BackspaceCommand: if (!_wakeFirst()) _typeText(null); break;
                 case SeekCommand s: if (!_wakeFirst()) _seekFraction(s.Fraction); break;
             }
+            // The phone shows what the TV is asking for, so a key or typing is echoed back now rather than at the next tick.
+            if (c is KeyCommand or TextCommand or BackspaceCommand) _push?.Invoke();
         });
 
         /// <summary>The key the physical remote sends for the same button, so the phone needs no input handling of its own.</summary>
@@ -95,18 +98,30 @@ namespace Baird.NewUi.Remote
             return ScrubBar.Of(p.Current, p.Position, p.Duration, p.EffectiveBehindLive, ctx.Programme, ctx.Now());
         }
 
-        /// <summary>What the phones show: the programme or item, its channel or episode, and the scrub bar.</summary>
-        internal static RemoteState StateOf(NewUiContext ctx)
+        /// <summary>What the TV is asking the viewer to type, if the screen in front is doing so.</summary>
+        internal static InputEcho? InputOf(IScreen? active) => active switch
         {
+            SearchScreen s => new InputEcho("search", s.Query, null),
+            NumberPanel n => new InputEcho("channel", n.Text, n.Error ?? n.Match?.Name, n.Error != null),
+            CodeEntry c => new InputEcho("code", c.Code, CodeEntry.Length.ToString()),
+            _ => null,
+        };
+
+        /// <summary>What the phones show: the programme or item, its channel or episode, the scrub bar, and the TV's input.</summary>
+        /// <param name="active">The screen in front (<c>Shell.ActiveScreen</c>), for the input.</param>
+        internal static RemoteState StateOf(NewUiContext ctx, IScreen? active = null)
+        {
+            var input = InputOf(active);
             var p = ctx.Playback;
-            if (p.Current is not { } cur) return new RemoteState(null, null, false, null);
+            if (p.Current is not { } cur) return new RemoteState(null, null, false, null, input);
             var live = cur.Kind == "live";
             var channel = cur.Channel?.Name;
             return new RemoteState(
                 live ? ctx.Programme?.Title ?? channel ?? cur.Title : cur.Title,
                 live ? channel : ctx.NowPlaying?.Sublabel,
                 p.IsPaused,
-                BarOf(ctx));
+                BarOf(ctx),
+                input);
         }
 
         /// <summary>A tap on the phone's scrub bar: a point in the item, or how far behind live; nothing when nothing plays.</summary>
@@ -131,6 +146,7 @@ namespace Baird.NewUi.Remote
                 try { hub.Broadcast(_snapshot()); }
                 catch (Exception ex) { Console.WriteLine($"[Remote] Pushing the state failed: {ex.Message}"); }
             }
+            _push = Push;
             void Tick(object? s, EventArgs e) => Push();
             void Connected() => _post(() =>
             {
@@ -143,6 +159,7 @@ namespace Baird.NewUi.Remote
             hub.CountChanged += Connected;
             _stopPushing = () =>
             {
+                _push = null;
                 timer.Stop();
                 timer.Tick -= Tick;
                 playback.Changed -= Push;

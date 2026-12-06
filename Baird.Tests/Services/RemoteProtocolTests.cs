@@ -80,6 +80,22 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void Serialize_input()
+        {
+            using var with = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState(null, null, false, null, new InputEcho("channel", "10", "No channel 10", true))));
+            var i = with.RootElement.GetProperty("input");
+            Assert.Equal("channel", i.GetProperty("kind").GetString());
+            Assert.Equal("10", i.GetProperty("text").GetString());
+            Assert.Equal("No channel 10", i.GetProperty("hint").GetString());
+            Assert.True(i.GetProperty("error").GetBoolean());
+            using var hintless = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState(null, null, false, null, new InputEcho("search", "gav", null))));
+            Assert.Equal(JsonValueKind.Null, hintless.RootElement.GetProperty("input").GetProperty("hint").ValueKind);
+            Assert.False(hintless.RootElement.GetProperty("input").GetProperty("error").GetBoolean());
+            using var none = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState(null, null, false, null)));
+            Assert.Equal(JsonValueKind.Null, none.RootElement.GetProperty("input").ValueKind);
+        }
+
+        [Fact]
         public void Serialize_vod_state()
         {
             var bar = new ScrubBar(false, 0.25, TimeSpan.FromMinutes(40), default, "10:00", "20:00", "40:00");
