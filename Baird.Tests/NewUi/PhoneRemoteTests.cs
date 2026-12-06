@@ -100,6 +100,39 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { (Key.Up, true) }, r.Keys);
         }
 
+        [Fact]
+        public void Typing_or_seeking_that_only_wakes_the_tv_does_nothing_else()
+        {
+            var r = new Recorder();
+            var wakes = 0;
+            var asleep = true;
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                () => { wakes++; var woke = asleep; asleep = false; return woke; });
+            remote.Handle(new TextCommand("g"));      // wakes the TV: not typed
+            remote.Handle(new TextCommand("gav"));
+            remote.Handle(new BackspaceCommand());
+            remote.Handle(new SeekCommand(0.4));
+            Assert.Equal(new[] { "gav", null }, r.Typed);
+            Assert.Equal(new[] { 0.4 }, r.Seeks);
+            Assert.Equal(4, wakes);
+            // Keys get the lifecycle as key presses (OnKeyDown), so they don't ask here too.
+            remote.Handle(new KeyCommand(RemoteKey.Up, true));
+            Assert.Equal(4, wakes);
+            Assert.Single(r.Keys);
+        }
+
+        [Fact]
+        public void Locked_input_neither_types_nor_seeks()
+        {
+            var r = new Recorder();
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(), () => true);
+            remote.Handle(new TextCommand("gav"));
+            remote.Handle(new BackspaceCommand());
+            remote.Handle(new SeekCommand(0.4));
+            Assert.Empty(r.Typed);
+            Assert.Empty(r.Seeks);
+        }
+
         private sealed class PlainScreen : IScreen
         {
             public Control View { get; } = new Border();

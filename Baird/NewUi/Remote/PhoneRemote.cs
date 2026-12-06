@@ -22,12 +22,19 @@ namespace Baird.NewUi.Remote
         private readonly Func<RemoteState> _snapshot;
         private readonly Action<double> _seekFraction;
         private readonly Action<Action> _post;
+        private readonly Func<bool> _wakeFirst;
         private Action? _stopPushing;
         private bool _disposed;
 
         /// <param name="post">Runs an action on the UI thread: commands arrive on the hub's pool threads.</param>
-        public PhoneRemote(Action<Key, bool> raiseKey, Action<string?> typeText, Func<RemoteState> snapshot, Action<double> seekFraction, Action<Action> post)
+        /// <param name="wakeFirst">
+        /// The TV lifecycle's say before typing or seeking (keys get it as key presses): true when the input only woke the TV or
+        /// screensaver, or is locked out, and should do nothing else.
+        /// </param>
+        public PhoneRemote(Action<Key, bool> raiseKey, Action<string?> typeText, Func<RemoteState> snapshot, Action<double> seekFraction, Action<Action> post,
+            Func<bool>? wakeFirst = null)
         {
+            _wakeFirst = wakeFirst ?? (() => false);
             _raiseKey = raiseKey;
             _typeText = typeText;
             _snapshot = snapshot;
@@ -42,9 +49,9 @@ namespace Baird.NewUi.Remote
             switch (c)
             {
                 case KeyCommand k: _raiseKey(KeyOf(k.Key), k.Down); break;
-                case TextCommand t: _typeText(t.Text); break;
-                case BackspaceCommand: _typeText(null); break;
-                case SeekCommand s: _seekFraction(s.Fraction); break;
+                case TextCommand t: if (!_wakeFirst()) _typeText(t.Text); break;
+                case BackspaceCommand: if (!_wakeFirst()) _typeText(null); break;
+                case SeekCommand s: if (!_wakeFirst()) _seekFraction(s.Fraction); break;
             }
         });
 
@@ -111,13 +118,14 @@ namespace Baird.NewUi.Remote
         }
 
         /// <summary>
-        /// Sends the state to the phones whenever playback changes, and every second while any phone is connected (the bar
-        /// moves on by itself). Call on the UI thread; <see cref="Dispose"/> stops it.
+        /// Sends the state to the phones whenever playback changes (even with none connected, so the hub's copy for a phone
+        /// that joins is current), and every second while any phone is connected (the bar moves on by itself). Call on the UI
+        /// thread; <see cref="Dispose"/> stops it.
         /// </summary>
         public void PushTo(RemoteHub hub, PlaybackController playback)
         {
             var timer = new DispatcherTimer { Interval = PushEvery };
-            void Push() { if (hub.Count > 0) hub.Broadcast(_snapshot()); }
+            void Push() => hub.Broadcast(_snapshot());
             void Tick(object? s, EventArgs e) => Push();
             void Connected() => _post(() =>
             {

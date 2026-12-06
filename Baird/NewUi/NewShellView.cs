@@ -537,7 +537,8 @@ namespace Baird.NewUi
                 {
                     var remote = new PhoneRemote((key, down) => global::Baird.Controls.SyntheticKeyInput.Raise(top, key, down),
                         text => PhoneRemote.TypeFromPhone(_shell, text), () => PhoneRemote.StateOf(_ctx),
-                        f => PhoneRemote.SeekFromPhone(_ctx, f), a => Dispatcher.UIThread.Post(a));
+                        f => PhoneRemote.SeekFromPhone(_ctx, f), a => Dispatcher.UIThread.Post(a),
+                        wakeFirst: () => _life.HandleInput(RemoteInput.Other)); // as a key would: wakes the TV, honours the input lock
                     remote.PushTo(hub, _ctx.Playback);
                     _phoneRemote = remote;
                 }
