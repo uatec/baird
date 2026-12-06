@@ -13,9 +13,11 @@ using Baird.NewUi.Adapters;
 using Baird.NewUi.Core;
 using Baird.NewUi.Lifecycle;
 using Baird.NewUi.Playback;
+using Baird.NewUi.Remote;
 using Baird.NewUi.Screens;
 using Baird.Services;
 using Baird.Services.Cast;
+using Baird.Services.Remote;
 using Microsoft.Extensions.Configuration;
 
 namespace Baird.NewUi
@@ -478,7 +480,10 @@ namespace Baird.NewUi
 
             if (phonesOn)
             {
-                _phones = new CastServer(new CastApi(pairings, link => PlayFromPhoneAsync(link, router), CastApi.FindShortcut, () => config["Baird:ShortcutLink"]), phonePort);
+                // The phone remote: its sockets live with the server; what they drive is attached once Baird is on screen.
+                _remoteHub = new RemoteHub(cmd => _phoneRemote?.Handle(cmd));
+                pairings.Forgotten += _remoteHub.CloseAll;
+                _phones = new CastServer(new CastApi(pairings, link => PlayFromPhoneAsync(link, router), CastApi.FindShortcut, () => config["Baird:ShortcutLink"], _remoteHub), phonePort);
                 _phones.Start();
             }
 
@@ -489,6 +494,8 @@ namespace Baird.NewUi
         public const string PhoneItemPrefix = "phone:";
         private const string PhonesPageName = "phones";
         private CastServer? _phones; // lives as long as Baird does
+        private RemoteHub? _remoteHub; // the phone remote's sockets; lives as long as _phones
+        private volatile PhoneRemote? _phoneRemote; // while on screen (keys need the TopLevel); phones' commands before then are dropped
 
         /// <summary>A link shared from a phone: wake the TV, then play it like any card (it replaces what's playing, as casting does).</summary>
         private async System.Threading.Tasks.Task<string> PlayFromPhoneAsync(CastLink link, EngineRouter router)
@@ -525,6 +532,15 @@ namespace Baird.NewUi
                 top.AddHandler(PointerWheelChangedEvent, (_, e) => e.Handled = true, RoutingStrategies.Tunnel);
                 // The TV's own remote: keys it passes on over CEC arrive as the same key presses as the USB remote's.
                 _tvRemote = new CecRemoteControl(_cec, (key, down) => Dispatcher.UIThread.Post(() => global::Baird.Controls.SyntheticKeyInput.Raise(top, key, down)));
+                // A phone used as the remote: the same key presses again, plus typing, seeking and what's playing sent back.
+                if (_remoteHub is { } hub)
+                {
+                    var remote = new PhoneRemote((key, down) => global::Baird.Controls.SyntheticKeyInput.Raise(top, key, down),
+                        text => PhoneRemote.TypeFromPhone(_shell, text), () => PhoneRemote.StateOf(_ctx),
+                        f => PhoneRemote.SeekFromPhone(_ctx, f), a => Dispatcher.UIThread.Post(a));
+                    remote.PushTo(hub, _ctx.Playback);
+                    _phoneRemote = remote;
+                }
             }
         }
 
@@ -549,6 +565,8 @@ namespace Baird.NewUi
             }
             _tvRemote?.Dispose();
             _tvRemote = null;
+            _phoneRemote?.Dispose();
+            _phoneRemote = null;
             _ctx.Work?.Dispose();
             base.OnDetachedFromVisualTree(e);
         }

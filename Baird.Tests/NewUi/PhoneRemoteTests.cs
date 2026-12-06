@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Baird.NewUi.Core;
+using Baird.NewUi.Remote;
+using Baird.NewUi.Screens;
+using Baird.NewUi.Shell;
+using Baird.Services.Remote;
+using Xunit;
+
+namespace Baird.Tests.NewUi
+{
+    public class PhoneRemoteTests
+    {
+        private sealed class Recorder
+        {
+            public readonly List<(Key Key, bool Down)> Keys = new();
+            public readonly List<string?> Typed = new();
+            public readonly List<double> Seeks = new();
+            public PhoneRemote Remote() => new((k, d) => Keys.Add((k, d)), Typed.Add, () => new RemoteState(null, null, false, null), Seeks.Add, a => a());
+        }
+
+        [Theory]
+        [InlineData(RemoteKey.Up, Key.Up)]
+        [InlineData(RemoteKey.Down, Key.Down)]
+        [InlineData(RemoteKey.Left, Key.Left)]
+        [InlineData(RemoteKey.Right, Key.Right)]
+        [InlineData(RemoteKey.Ok, Key.Enter)]
+        [InlineData(RemoteKey.Back, Key.Escape)]
+        [InlineData(RemoteKey.Home, Key.BrowserHome)]
+        [InlineData(RemoteKey.Guide, Key.Apps)]
+        [InlineData(RemoteKey.PlayPause, Key.MediaPlayPause)]
+        [InlineData(RemoteKey.ChannelUp, Key.PageUp)]
+        [InlineData(RemoteKey.ChannelDown, Key.PageDown)]
+        [InlineData(RemoteKey.VolumeUp, Key.VolumeUp)]
+        [InlineData(RemoteKey.VolumeDown, Key.VolumeDown)]
+        [InlineData(RemoteKey.Mute, Key.VolumeMute)]
+        [InlineData(RemoteKey.Power, Key.Sleep)]
+        [InlineData(RemoteKey.D0, Key.D0)]
+        [InlineData(RemoteKey.D1, Key.D1)]
+        [InlineData(RemoteKey.D2, Key.D2)]
+        [InlineData(RemoteKey.D3, Key.D3)]
+        [InlineData(RemoteKey.D4, Key.D4)]
+        [InlineData(RemoteKey.D5, Key.D5)]
+        [InlineData(RemoteKey.D6, Key.D6)]
+        [InlineData(RemoteKey.D7, Key.D7)]
+        [InlineData(RemoteKey.D8, Key.D8)]
+        [InlineData(RemoteKey.D9, Key.D9)]
+        public void Keys_map_like_the_physical_remote(RemoteKey phone, Key expected)
+        {
+            Assert.Equal(expected, PhoneRemote.KeyOf(phone));
+        }
+
+        [Fact]
+        public void Every_phone_key_has_a_mapping()
+        {
+            foreach (var k in Enum.GetValues<RemoteKey>()) Assert.NotEqual(Key.None, PhoneRemote.KeyOf(k));
+        }
+
+        [Fact]
+        public void Key_down_and_up_pass_through()
+        {
+            var r = new Recorder();
+            var remote = r.Remote();
+            remote.Handle(new KeyCommand(RemoteKey.Ok, true));
+            remote.Handle(new KeyCommand(RemoteKey.Ok, false));
+            Assert.Equal(new[] { (Key.Enter, true), (Key.Enter, false) }, r.Keys);
+        }
+
+        [Fact]
+        public void Text_and_backspace_go_to_typing()
+        {
+            var r = new Recorder();
+            var remote = r.Remote();
+            remote.Handle(new TextCommand("gav"));
+            remote.Handle(new BackspaceCommand());
+            Assert.Equal(new[] { "gav", null }, r.Typed);
+        }
+
+        [Fact]
+        public void Seek_forwards_the_fraction()
+        {
+            var r = new Recorder();
+            r.Remote().Handle(new SeekCommand(0.4));
+            Assert.Equal(new[] { 0.4 }, r.Seeks);
+        }
+
+        [Fact]
+        public void Commands_wait_for_the_ui_thread()
+        {
+            var r = new Recorder();
+            var posted = new List<Action>();
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, posted.Add);
+            remote.Handle(new KeyCommand(RemoteKey.Up, true));
+            Assert.Empty(r.Keys);
+            posted.ForEach(a => a());
+            Assert.Equal(new[] { (Key.Up, true) }, r.Keys);
+        }
+
+        private sealed class PlainScreen : IScreen
+        {
+            public Control View { get; } = new Border();
+            public bool OnAction(UiAction a, bool repeat) => false;
+        }
+
+        [AvaloniaFact]
+        public void Typed_h_goes_to_search_not_home()
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Timers = rig.Timers;
+            var nav = rig.Ctx.Nav;
+            SearchScreen? search = null;
+            var shell = new Shell(new ShellDeps(new Border(), nav,
+                p => p == Place.Search ? search = new SearchScreen(rig.Ctx) : new PlainScreen(),
+                _ => new PlainScreen(), _ => new PlainScreen(), (_, _) => true, () => "BBC One"));
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                Assert.Equal(Place.Home, nav.State.Place);
+                PhoneRemote.TypeFromPhone(shell, "h");
+                Assert.Equal(Place.Search, nav.State.Place);
+                Assert.Equal("h", search!.Query);
+                PhoneRemote.TypeFromPhone(shell, "i");
+                Assert.Equal("hi", search.Query);
+            }
+            finally { w.Close(); }
+        }
+
+        [Fact]
+        public void Seek_with_nothing_playing_does_nothing()
+        {
+            var rig = HomeScreenTests.Context();
+            var playback = rig.Ctx.Playback;
+            playback.SeekTo(TimeSpan.FromMinutes(5));
+            playback.SeekBehindLive(TimeSpan.FromMinutes(5));
+            PhoneRemote.SeekFromPhone(rig.Ctx, 0.5);
+            Assert.Empty(rig.Engine.Calls);
+            Assert.Null(PhoneRemote.StateOf(rig.Ctx).Bar);
+        }
+
+        [Fact]
+        public void Seek_on_demand_goes_to_that_point_of_the_item()
+        {
+            var rig = HomeScreenTests.Context();
+            var playback = rig.Ctx.Playback;
+            playback.PlayItem("ep1", "http://jf/ep1", TimeSpan.Zero, "Loki");
+            rig.Engine.Loaded();
+            rig.Engine.Duration(1000);
+            PhoneRemote.SeekFromPhone(rig.Ctx, 0.25);
+            Assert.Contains("rel 250", rig.Engine.Calls);
+            var state = PhoneRemote.StateOf(rig.Ctx);
+            Assert.Equal("Loki", state.Title);
+            Assert.False(state.Bar!.Value.Live);
+        }
+    }
+}
