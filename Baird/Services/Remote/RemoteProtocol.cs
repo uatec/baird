@@ -38,12 +38,31 @@ namespace Baird.Services.Remote
 
         private static readonly Dictionary<string, RemoteKey> Keys = new()
         {
-            ["up"] = RemoteKey.Up, ["down"] = RemoteKey.Down, ["left"] = RemoteKey.Left, ["right"] = RemoteKey.Right,
-            ["ok"] = RemoteKey.Ok, ["back"] = RemoteKey.Back, ["home"] = RemoteKey.Home, ["guide"] = RemoteKey.Guide,
-            ["playpause"] = RemoteKey.PlayPause, ["chup"] = RemoteKey.ChannelUp, ["chdown"] = RemoteKey.ChannelDown,
-            ["volup"] = RemoteKey.VolumeUp, ["voldown"] = RemoteKey.VolumeDown, ["mute"] = RemoteKey.Mute, ["power"] = RemoteKey.Power,
-            ["0"] = RemoteKey.D0, ["1"] = RemoteKey.D1, ["2"] = RemoteKey.D2, ["3"] = RemoteKey.D3, ["4"] = RemoteKey.D4,
-            ["5"] = RemoteKey.D5, ["6"] = RemoteKey.D6, ["7"] = RemoteKey.D7, ["8"] = RemoteKey.D8, ["9"] = RemoteKey.D9,
+            ["up"] = RemoteKey.Up,
+            ["down"] = RemoteKey.Down,
+            ["left"] = RemoteKey.Left,
+            ["right"] = RemoteKey.Right,
+            ["ok"] = RemoteKey.Ok,
+            ["back"] = RemoteKey.Back,
+            ["home"] = RemoteKey.Home,
+            ["guide"] = RemoteKey.Guide,
+            ["playpause"] = RemoteKey.PlayPause,
+            ["chup"] = RemoteKey.ChannelUp,
+            ["chdown"] = RemoteKey.ChannelDown,
+            ["volup"] = RemoteKey.VolumeUp,
+            ["voldown"] = RemoteKey.VolumeDown,
+            ["mute"] = RemoteKey.Mute,
+            ["power"] = RemoteKey.Power,
+            ["0"] = RemoteKey.D0,
+            ["1"] = RemoteKey.D1,
+            ["2"] = RemoteKey.D2,
+            ["3"] = RemoteKey.D3,
+            ["4"] = RemoteKey.D4,
+            ["5"] = RemoteKey.D5,
+            ["6"] = RemoteKey.D6,
+            ["7"] = RemoteKey.D7,
+            ["8"] = RemoteKey.D8,
+            ["9"] = RemoteKey.D9,
         };
 
         /// <summary>Reads one message from the phone; anything malformed or unknown is null (the hub just ignores it).</summary>
