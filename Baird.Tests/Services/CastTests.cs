@@ -260,7 +260,7 @@ namespace Baird.Tests.Services
         {
             var token = _pairings.Issue();
             var page = Encoding.UTF8.GetString((await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote", ""))).Body);
-            foreach (var part in new[] { "id=\"touchpad\"", "id=\"digits\"", "id=\"scrub\"", "autocorrect=\"off\"", "rel=\"manifest\"", "\"chup\"", "\"power\"", "\"mute\"" })
+            foreach (var part in new[] { "id=\"touchpad\"", "id=\"digits\"", "id=\"scrub\"", "id=\"echo\"", "autocorrect=\"off\"", "rel=\"manifest\"", "\"chup\"", "\"power\"", "\"mute\"" })
                 Assert.Contains(part, page);
         }
 

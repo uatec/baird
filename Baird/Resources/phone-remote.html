@@ -91,6 +91,16 @@
   button.pressed { background: #3a3a42; }
   #digits button { font-size: 24px; font-variant-numeric: tabular-nums; }
 
+  /* What the TV holds while you type: one line, scrolled to the end so the caret side is always visible. */
+  #echo {
+    padding: 10px 14px; border-radius: 12px; background: #121216; color: #f4f4f6; font-size: 16px;
+    white-space: pre; overflow: hidden; font-variant-numeric: tabular-nums;
+  }
+  #echo[hidden] { display: none; }
+  #echo .hint { color: #9a9aa2; }
+  #echo .hint.error { color: #ff6b6b; }
+  #surface #echo { position: absolute; top: 8px; left: 10px; right: 76px; z-index: 1; padding: 7px 12px; font-size: 15px; }
+
   #keyboard { position: relative; display: block; }
   #kb {
     width: 100%; border: 0; border-radius: 14px; padding: 14px; background: #1d1d22;
@@ -146,6 +156,8 @@
     <button data-key="chup">Ch +</button>
     <button data-key="power" class="big" aria-label="Power">⏻</button>
   </div>
+
+  <div id="echo" hidden></div>
 
   <label id="keyboard">
     <input id="kb" type="text" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"
@@ -260,7 +272,38 @@
     $("touchpad").hidden = digits;
     $("mode").textContent = digits ? "Pad" : "123";
     $("mode").setAttribute("aria-label", digits ? "Touchpad" : "Number keys");
+    placeEcho();
   });
+
+  // ---- Echo strip ---------------------------------------------------------------------------------------------------
+  // Shows exactly what Baird says it holds (state.input); the page keeps no copy and never edits it. It sits at the top of
+  // the digit pad while that is shown, otherwise just above the keyboard field.
+  const echo = $("echo");
+  function placeEcho() {
+    if (!$("digits").hidden) $("surface").appendChild(echo);
+    else $("keyboard").before(echo);
+    echo.scrollLeft = echo.scrollWidth;
+  }
+  function showInput(input) {
+    echo.hidden = !input;
+    if (!input) { echo.textContent = ""; return; }
+    const text = input.text || "", hint = input.hint || "";
+    echo.textContent = "";
+    if (input.kind === "code") {
+      const boxes = parseInt(hint, 10) || 0, digits = Array.from(text);
+      while (digits.length < boxes) digits.push("_");
+      echo.textContent = "Code " + digits.join(" ");
+    } else {
+      echo.textContent = (input.kind === "search" ? "🔍 " : "") + text + "▏";
+      if (input.kind === "channel" && hint) {
+        const h = document.createElement("span");
+        h.className = input.error ? "hint error" : "hint";
+        h.textContent = input.error ? "  " + hint : "  → " + hint;
+        echo.appendChild(h);
+      }
+    }
+    echo.scrollLeft = echo.scrollWidth;
+  }
 
   // ---- Touchpad -----------------------------------------------------------------------------------------------------
   // Nothing is sent at touchstart: the touch may become a swipe. Still after 200 ms = OK held down (re-sent every 250 ms so
@@ -383,6 +426,7 @@
     let m;
     try { m = JSON.parse(data); } catch (_) { return; }
     if (!m || m.t !== "state") return;
+    showInput(m.input);
     const title = $("title");
     title.textContent = m.title || "Nothing playing";
     title.classList.toggle("none", !m.title);
