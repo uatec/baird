@@ -163,6 +163,7 @@
     s.onmessage = e => { if (ws === s) receive(e.data); };
     s.onclose = () => {
       if (ws !== s) return;
+      letGo(false); // Baird let go of this phone's keys when the socket dropped; re-sending a held OK could land twice
       $("offline").textContent = "Reconnecting…";
       $("offline").hidden = false;
       retryTimer = setTimeout(connect, retryDelay);
@@ -337,6 +338,10 @@
     if (seek) send({ t: "seek", fraction: fraction });
     else if (bar) place(bar.fraction);
   }
+  /** Drop a drag without seeking (the page was hidden mid-drag). */
+  function cancelDrag() {
+    if (drag) endDrag({ pointerId: drag.id }, false);
+  }
   scrub.addEventListener("pointerup", e => endDrag(e, true));
   scrub.addEventListener("pointercancel", e => endDrag(e, false));
 
@@ -349,8 +354,8 @@
     title.textContent = m.title || "Nothing playing";
     title.classList.toggle("none", !m.title);
     $("subtitle").textContent = m.subtitle || "";
-    $("playpause").textContent = m.paused ? "▶" : "❚❚";
     bar = m.bar || null;
+    $("playpause").textContent = !bar ? "⏯" : m.paused ? "▶" : "❚❚";
     scrub.hidden = !bar;
     if (!bar) { drag = null; scrub.classList.remove("dragging"); $("target").hidden = true; return; }
     $("left").textContent = bar.left || "";
@@ -362,10 +367,14 @@
   // ---- Keyboard field -----------------------------------------------------------------------------------------------
   // The field only sends: the TV shows what is typed. It always holds one zero-width space so iOS still fires a delete when
   // there is "nothing" left to delete.
+  // While a keyboard is composing (IME, live dictation) the field is left alone; what was composed is sent at compositionend.
   const kb = $("kb"), ZWSP = "​", MAX_TEXT = 200;
+  let composing = false;
   function keepField() {
+    if (composing) return;
     if (kb.value !== ZWSP) kb.value = ZWSP;
-    if (document.activeElement === kb) try { kb.setSelectionRange(1, 1); } catch (_) {}
+    if (document.activeElement === kb && (kb.selectionStart !== 1 || kb.selectionEnd !== 1))
+      try { kb.setSelectionRange(1, 1); } catch (_) {}
   }
   function sendText(text) {
     if (!text) return;
@@ -374,12 +383,14 @@
   function enter() { press("ok"); }
 
   kb.addEventListener("beforeinput", e => {
+    if (composing || e.isComposing) return;
     e.preventDefault();
     switch (e.inputType) {
       case "insertText": case "insertReplacementText": case "insertFromPaste": case "insertFromDictation":
         sendText(e.data != null ? e.data : (e.dataTransfer ? e.dataTransfer.getData("text/plain") : ""));
         break;
-      case "deleteContentBackward":
+      case "deleteContentBackward": case "deleteWordBackward": case "deleteSoftLineBackward": case "deleteHardLineBackward":
+        // A held backspace speeds up into word and line deletes: each is still one backspace on the TV.
         send({ t: "backspace" });
         break;
       case "insertLineBreak": case "insertParagraph":
@@ -392,24 +403,39 @@
     if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(); }
   });
   // Input that beforeinput can't cancel (a composing keyboard): send what was composed, then put the field back.
-  kb.addEventListener("compositionend", e => { sendText(e.data); keepField(); });
+  kb.addEventListener("compositionstart", () => { composing = true; });
+  kb.addEventListener("compositionend", e => { composing = false; sendText(e.data); keepField(); });
   kb.addEventListener("input", keepField);
+  // The caret can be moved before the zero-width space without any input event; put it back after it.
+  document.addEventListener("selectionchange", () => { if (document.activeElement === kb) keepField(); });
   kb.addEventListener("focus", () => { $("kbtext").textContent = "Typing on the TV…"; keepField(); });
   kb.addEventListener("blur", () => { $("kbtext").textContent = "Type to search…"; });
   keepField();
 
   // ---- Page lifecycle -----------------------------------------------------------------------------------------------
-  /** Let go of everything: a hidden page never sees the finger lift. */
-  function releaseAll() {
+  /** Let go of everything mid-press: telling Baird (a hidden page never sees the finger lift) or not (the socket is gone). */
+  function letGo(tellBaird) {
+    if (!tellBaird) held.clear();
     resetGesture();
+    if (tellBaird) cancelDrag(); // a drag outlives a short drop: its seek goes once reconnected
     document.querySelectorAll("button[data-key]").forEach(b => { b._down = false; b.classList.remove("pressed"); });
     Array.from(held).forEach(k => key(k, false));
   }
+  /** iOS can leave a suspended page's socket claiming OPEN though it is dead; after this long hidden, start a fresh one. */
+  const STALE_AFTER_HIDDEN_MS = 3000;
+  let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") releaseAll();
-    else { retryDelay = 1000; connect(); }
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); letGo(true); return; }
+    if (hiddenAt && Date.now() - hiddenAt > STALE_AFTER_HIDDEN_MS && ws) {
+      const old = ws;
+      ws = null; // its close is not a drop to react to
+      old.close();
+    }
+    hiddenAt = 0;
+    retryDelay = 1000;
+    connect();
   });
-  window.addEventListener("pagehide", releaseAll);
+  window.addEventListener("pagehide", () => letGo(true));
 
   connect();
 })();
