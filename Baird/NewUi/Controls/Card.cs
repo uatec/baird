@@ -19,7 +19,10 @@ namespace Baird.NewUi.Controls
     {
         public static Size SizeOf(CardShape s) => s == CardShape.Wide ? new Size(384, 216) : new Size(216, 324);
 
-        public HomeCard Data { get; }
+        public HomeCard Data { get; private set; }
+        private readonly Size _size;
+        private Grid? _progress;
+        private TextBlock? _sub;
         private readonly Border _art;
         private readonly Border _ring;
         private readonly Border _dim;
@@ -29,7 +32,7 @@ namespace Baird.NewUi.Controls
         public Card(HomeCard data, CardShape shape, Size? customSize = null, bool fallbackTitle = true)
         {
             Data = data;
-            var size = customSize ?? SizeOf(shape);
+            var size = _size = customSize ?? SizeOf(shape);
             Spacing = 16;
             Width = size.Width;
             RenderTransformOrigin = new RelativePoint(0.5, 0.4, RelativeUnit.Relative);
@@ -96,13 +99,11 @@ namespace Baird.NewUi.Controls
             if (data.Badge == "missing") layers.Children.Add(Pill("Not streaming", T.Pill, T.Text, HorizontalAlignment.Left));
             // Downloading: the percentage, like a film's (episodes too).
             if (data.Badge is { } b && b.StartsWith("dl:", StringComparison.Ordinal)) layers.Children.Add(Pill(shape == CardShape.Poster ? $"⤓ {b[3..]}%" : $"⤓ Downloading {b[3..]}%", T.Downloading, T.FocusInk, HorizontalAlignment.Left));
-            if (data.Progress is { } p and > 0)
-            {
-                var track = new Grid { Height = 5, Margin = new Thickness(14, 0, 14, 12), VerticalAlignment = VerticalAlignment.Bottom, ClipToBounds = true };
-                track.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#4DFFFFFF")), CornerRadius = new CornerRadius(3) });
-                track.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, Width = (size.Width - 28) * Math.Clamp(p, 0, 1) });
-                layers.Children.Add(track);
-            }
+            _progress = new Grid { Height = 5, Margin = new Thickness(14, 0, 14, 12), VerticalAlignment = VerticalAlignment.Bottom, ClipToBounds = true };
+            _progress.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#4DFFFFFF")), CornerRadius = new CornerRadius(3) });
+            _progress.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left });
+            layers.Children.Add(_progress);
+            ShowProgress(data.Progress);
             _dim = new Border { Background = Brushes.Black, Opacity = 0 };
             Motion.Animate(_dim, T.Fast);
             if (data.Badge == "watched")
@@ -128,14 +129,39 @@ namespace Baird.NewUi.Controls
             Children.Add(artStack);
 
             var label = data.Kind == CardKind.Channel ? data.Sublabel ?? "No programme information" : data.Label;
-            var sub = data.Kind == CardKind.Channel
-                ? data.Programme is { NoInfo: false } p2 && (int)Math.Ceiling((p2.End - DateTimeOffset.Now).TotalMinutes) is var left and > 0 and < 600 ? $"{left} min left" : null
-                : data.Sublabel;
             _text = new StackPanel { Opacity = 0.55, Spacing = 4 };
             _text.Children.Add(new TextBlock { Text = label, FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (!string.IsNullOrEmpty(sub)) _text.Children.Add(new TextBlock { Text = sub, FontSize = 21, Foreground = T.Text2, TextTrimming = TextTrimming.CharacterEllipsis });
+            _sub = new TextBlock { FontSize = 21, Foreground = T.Text2, TextTrimming = TextTrimming.CharacterEllipsis };
+            _text.Children.Add(_sub);
+            ShowSub(data);
             Motion.Animate(_text, T.Fast);
             Children.Add(_text);
+        }
+
+        /// <summary>
+        /// The same title with what moves on by itself brought up to date (how far through it is, a channel's minutes left,
+        /// the synopsis the hero shows), without remaking the card: a new card fades its picture in again, which flickers.
+        /// </summary>
+        public void Update(HomeCard data)
+        {
+            Data = data;
+            ShowProgress(data.Progress);
+            ShowSub(data);
+        }
+
+        private void ShowProgress(double? progress)
+        {
+            _progress!.IsVisible = progress is > 0;
+            ((Border)_progress.Children[1]).Width = (_size.Width - 28) * Math.Clamp(progress ?? 0, 0, 1);
+        }
+
+        private void ShowSub(HomeCard data)
+        {
+            var sub = data.Kind == CardKind.Channel
+                ? data.Programme is { NoInfo: false } p && (int)Math.Ceiling((p.End - DateTimeOffset.Now).TotalMinutes) is var left and > 0 and < 600 ? $"{left} min left" : null
+                : data.Sublabel;
+            _sub!.Text = sub;
+            _sub.IsVisible = !string.IsNullOrEmpty(sub);
         }
 
         /// <summary>Diagnostic only (BAIRD_HOME_FX=noshadow): cards drawn without their blurred shadow.</summary>

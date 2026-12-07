@@ -44,10 +44,11 @@ namespace Baird.NewUi.Adapters
                 if (p == null || !string.IsNullOrEmpty(p.ImageUrl)) return p;
                 try { return await _art.ForAsync(p, cts.Token).ConfigureAwait(false) is { } url ? p with { ImageUrl = url } : p; }
                 catch { return p; }
-            });
-            var all = Task.WhenAll(looked);
-            var done = await Task.WhenAny(all, Task.Delay(ArtBudget + TimeSpan.FromMilliseconds(200))).ConfigureAwait(false);
-            return done == all ? await all.ConfigureAwait(false) : programmes;
+            }).ToArray();
+            await Task.WhenAny(Task.WhenAll(looked), Task.Delay(ArtBudget + TimeSpan.FromMilliseconds(200))).ConfigureAwait(false);
+            // One slow title only goes without its picture: the rest (mostly answered at once from the cache) keep theirs, or every
+            // On now card would lose its picture for a refresh and fade it back in at the next.
+            return looked.Select((t, i) => t.IsCompletedSuccessfully ? t.Result : programmes[i]).ToArray();
         }
 
         public static PlayVia ViaOf(string source) =>

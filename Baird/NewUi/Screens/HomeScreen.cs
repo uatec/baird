@@ -234,9 +234,10 @@ namespace Baird.NewUi.Screens
         public List<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> CurrentRows() =>
             _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(c => c.Data).ToList())).ToList();
 
-        /// <summary>Everything a kept card draws (the row compare skips progress, so it isn't a rebuild on its own).</summary>
-        private static object SameLook(HomeCard c) => (Key(c), c.Progress, c.Synopsis);
-
+        /// <summary>
+        /// What makes a card a different card. Progress (which moves on at every refresh of On now), minutes left and the synopsis
+        /// are left out: a kept card is updated with them in place (<see cref="Card.Update"/>), as remaking it fades its picture in again.
+        /// </summary>
         private static object Key(HomeCard c) => (c.Id, c.Badge, c.Programme?.Id, c.Programme?.ImageUrl, c.ImageUrl, c.Label, c.Sublabel);
 
         /// <summary>
@@ -248,7 +249,12 @@ namespace Baird.NewUi.Screens
             var wanted = WithNowPlaying(rows).Where(r => r.Cards.Count > 0).ToList();
             var same = wanted.Count == _rowList.Count && wanted.Zip(_rowList).All(p =>
                 p.First.Title == p.Second.Title && p.First.Cards.Select(Key).SequenceEqual(p.Second.Cards.Select(c => Key(c.Data))));
-            if (same) return false;
+            if (same)
+            {
+                foreach (var (want, row) in wanted.Zip(_rowList))
+                    foreach (var (data, card) in want.Cards.Zip(row.Cards)) card.Update(data);
+                return false;
+            }
             Build(rows);
             return true;
         }
@@ -269,7 +275,7 @@ namespace Baird.NewUi.Screens
                 old.Track.Children.Clear();
                 foreach (var c in old.Cards)
                 {
-                    var k = (old.Title, old.Shape, SameLook(c.Data));
+                    var k = (old.Title, old.Shape, Key(c.Data));
                     if (!reusable.TryGetValue(k, out var q)) reusable[k] = q = new Queue<Card>();
                     q.Enqueue(c);
                 }
@@ -277,7 +283,13 @@ namespace Baird.NewUi.Screens
             _rowList = rows.Where(r => r.Cards.Count > 0).Select(r =>
             {
                 var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape };
-                row.Cards = r.Cards.Select(c => reusable.TryGetValue((r.Title, r.Shape, SameLook(c)), out var q) && q.Count > 0 ? q.Dequeue() : new Card(c, r.Shape)).ToList();
+                row.Cards = r.Cards.Select(c =>
+                {
+                    if (!reusable.TryGetValue((r.Title, r.Shape, Key(c)), out var q) || q.Count == 0) return new Card(c, r.Shape);
+                    var kept = q.Dequeue();
+                    kept.Update(c);
+                    return kept;
+                }).ToList();
                 row.Track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
                 foreach (var c in row.Cards) row.Track.Children.Add(c);
                 Motion.Animate(row.Track, Motion.Med);
@@ -579,7 +591,7 @@ namespace Baird.NewUi.Screens
                 var i = _rowList.FindIndex(r => r.Title == "On now");
                 if (i < 0) return;
                 var same = cards.Select(c => (c.Id, c.Programme?.Id, c.Programme?.ImageUrl)).SequenceEqual(_rowList[i].Cards.Select(c => (c.Data.Id, c.Data.Programme?.Id, c.Data.Programme?.ImageUrl)));
-                if (same) return;
+                if (same) { foreach (var (data, card) in cards.Zip(_rowList[i].Cards)) card.Update(data); return; } // progress moves on in place
                 _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
                 var rows = CurrentRows();
                 rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
