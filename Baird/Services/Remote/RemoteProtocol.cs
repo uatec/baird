@@ -28,6 +28,21 @@ namespace Baird.Services.Remote
     /// <summary>Jump to a point on the scrub bar (0 = left end, 1 = right end).</summary>
     public sealed record SeekCommand(double Fraction) : RemoteCommand;
 
+    /// <summary>The phone app's search: results stream back as <c>results</c> messages with the same id.</summary>
+    public sealed record SearchRequest(int Id, string Query) : RemoteCommand;
+
+    /// <summary>A show page (or an episode's series page) for a ref from earlier results.</summary>
+    public sealed record ShowRequest(int Id, string Ref) : RemoteCommand;
+
+    /// <summary>Play what a ref stands for on the TV.</summary>
+    public sealed record PlayRequest(int Id, string Ref) : RemoteCommand;
+
+    /// <summary>
+    /// One of a title's actions ("watchlist", "request", "delete", ...). Destructive ones only happen when
+    /// <paramref name="Confirmed"/>; <paramref name="Seasons"/> are the seasons a request asks for (null: all missing).
+    /// </summary>
+    public sealed record ActionRequest(int Id, string Ref, string Action, bool Confirmed, IReadOnlyList<int>? Seasons) : RemoteCommand;
+
     /// <summary>
     /// What the TV is asking for: the search so far ("search"), a channel number ("channel") or a sign-in code ("code"). The hint is
     /// the matched channel's name or the error for a channel number, or the code's length.
@@ -101,6 +116,16 @@ namespace Baird.Services.Remote
                             && f.TryGetDouble(out var fraction) && double.IsFinite(fraction))
                             return new SeekCommand(Math.Clamp(fraction, 0, 1));
                         return null;
+                    case "search":
+                        if (!TryId(root, out var sid) || !root.TryGetProperty("q", out var q) || q.ValueKind != JsonValueKind.String) return null;
+                        var query = q.GetString()!;
+                        return query.Length > MaxTextLength ? null : new SearchRequest(sid, query);
+                    case "show":
+                        return TryId(root, out var shid) && TryRef(root, out var shref) ? new ShowRequest(shid, shref) : null;
+                    case "play":
+                        return TryId(root, out var pid) && TryRef(root, out var pref) ? new PlayRequest(pid, pref) : null;
+                    case "action":
+                        return ParseAction(root);
                     default:
                         return null;
                 }
@@ -109,6 +134,49 @@ namespace Baird.Services.Remote
             {
                 return null;
             }
+        }
+
+        private const int MaxRef = 64;
+        private const int MaxSeasons = 200;
+
+        private static bool TryId(JsonElement root, out int id)
+        {
+            id = 0;
+            return root.TryGetProperty("id", out var e) && e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out id);
+        }
+
+        private static bool TryRef(JsonElement root, out string value) => TryString(root, "ref", MaxRef, out value);
+
+        private static bool TryString(JsonElement root, string name, int max, out string value)
+        {
+            value = "";
+            if (!root.TryGetProperty(name, out var e) || e.ValueKind != JsonValueKind.String) return false;
+            value = e.GetString()!;
+            return value.Length > 0 && value.Length <= max;
+        }
+
+        /// <summary>An action; "confirmed" and "seasons" may be left out (not confirmed; all missing seasons) but not be junk.</summary>
+        private static ActionRequest? ParseAction(JsonElement root)
+        {
+            if (!TryId(root, out var id) || !TryRef(root, out var @ref) || !TryString(root, "action", 32, out var action)) return null;
+            var confirmed = false;
+            if (root.TryGetProperty("confirmed", out var c))
+            {
+                if (c.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
+                confirmed = c.GetBoolean();
+            }
+            List<int>? seasons = null;
+            if (root.TryGetProperty("seasons", out var s) && s.ValueKind != JsonValueKind.Null)
+            {
+                if (s.ValueKind != JsonValueKind.Array || s.GetArrayLength() > MaxSeasons) return null;
+                seasons = new List<int>();
+                foreach (var n in s.EnumerateArray())
+                {
+                    if (n.ValueKind != JsonValueKind.Number || !n.TryGetInt32(out var season) || season < 0) return null;
+                    seasons.Add(season);
+                }
+            }
+            return new ActionRequest(id, @ref, action, confirmed, seasons);
         }
 
         /// <summary>The state message sent to every phone; numbers are always finite so it is always valid JSON.</summary>

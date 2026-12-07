@@ -12,6 +12,7 @@ namespace Baird.Tests.Services
 
         private readonly PhonePairings _pairings = new(null, () => DateTimeOffset.Now);
         private readonly BlockingCollection<RemoteCommand> _commands = new();
+        private readonly BlockingCollection<(IPhoneLink Link, RemoteCommand Request)> _requests = new();
         private readonly RemoteHub _hub;
         private readonly CastServer _server;
         private readonly int _port;
@@ -22,7 +23,7 @@ namespace Baird.Tests.Services
         {
             _port = FreePort();
             _token = _pairings.Issue();
-            _hub = new RemoteHub(_commands.Add);
+            _hub = new RemoteHub(_commands.Add, (link, r) => _requests.Add((link, r)));
             _pairings.Forgotten += _hub.CloseAll;
             _server = new CastServer(new CastApi(_pairings, _ => Task.FromResult("ok"), () => null, remote: _hub), _port);
             _server.Start();
@@ -79,6 +80,22 @@ namespace Baird.Tests.Services
         public async Task Paired_phone_commands_arrive()
         {
             var ws = await ConnectAsync();
+            await SendAsync(ws, """{"t":"key","key":"ok","down":true}""");
+            Assert.Equal(new KeyCommand(RemoteKey.Ok, true), NextCommand());
+        }
+
+        [Fact]
+        public async Task Requests_reach_onRequest_with_a_reply_link()
+        {
+            var ws = await ConnectAsync();
+            await SendAsync(ws, """{"t":"search","id":1,"q":"gav"}""");
+            Assert.True(_requests.TryTake(out var got, Wait), "no request arrived");
+            Assert.Equal(new SearchRequest(1, "gav"), got.Request);
+            Assert.False(_commands.TryTake(out var c, TimeSpan.FromMilliseconds(100)), $"also went to onCommand: {c}");
+            got.Link.Send("""{"t":"done","id":1,"ok":true,"message":"hi"}""");
+            var reply = await ReceiveAsync(ws);
+            Assert.Equal("""{"t":"done","id":1,"ok":true,"message":"hi"}""", reply.Text);
+            // Keys still go to onCommand.
             await SendAsync(ws, """{"t":"key","key":"ok","down":true}""");
             Assert.Equal(new KeyCommand(RemoteKey.Ok, true), NextCommand());
         }

@@ -8,6 +8,13 @@ using System.Threading.Tasks;
 
 namespace Baird.Services.Remote
 {
+    /// <summary>The way back to the phone that asked: answers to its requests go to it alone.</summary>
+    public interface IPhoneLink
+    {
+        /// <summary>Queues a message for the phone (from any thread); a phone that has gone just doesn't get it.</summary>
+        void Send(string json);
+    }
+
     /// <summary>
     /// The phones using Baird as a remote: one WebSocket each. Their messages become <see cref="RemoteCommand"/>s; what is
     /// playing goes back to all of them. Sockets come and go on pool threads while Broadcast is called from the UI thread.
@@ -20,22 +27,33 @@ namespace Baird.Services.Remote
         /// <summary>A phone that stops reading is dropped rather than queueing states forever.</summary>
         private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(5);
 
-        private sealed class Phone(WebSocket socket)
+        private sealed class Phone(WebSocket socket) : IPhoneLink
         {
             public WebSocket Socket { get; } = socket;
             /// <summary>A WebSocket allows one send at a time.</summary>
             public SemaphoreSlim Sending { get; } = new(1, 1);
             /// <summary>Set once Baird starts closing it: a forgotten phone's last frames are not obeyed.</summary>
             public volatile bool Closing;
+
+            public void Send(string json) => _ = SendAsync(this, Encoding.UTF8.GetBytes(json));
         }
 
         private readonly Action<RemoteCommand> _onCommand;
+        private readonly Action<IPhoneLink, RemoteCommand>? _onRequest;
         private readonly object _gate = new();
         private readonly List<Phone> _phones = new();
         private byte[]? _lastState;
         private int _generation;
 
-        public RemoteHub(Action<RemoteCommand> onCommand) => _onCommand = onCommand;
+        /// <param name="onCommand">Keys, typing and seeking.</param>
+        /// <param name="onRequest">
+        /// The phone app's requests (search, show, play, action), with the phone to answer. Called on the phone's reading thread, in
+        /// the order they came, so it should start the work and return; without it they are ignored.
+        /// </param>
+        public RemoteHub(Action<RemoteCommand> onCommand, Action<IPhoneLink, RemoteCommand>? onRequest = null)
+        {
+            _onCommand = onCommand; _onRequest = onRequest;
+        }
 
         public int Count { get { lock (_gate) return _phones.Count; } }
 
@@ -93,7 +111,7 @@ namespace Baird.Services.Remote
                         break;
                     }
                     if (r.MessageType == WebSocketMessageType.Text && !tooLong && !phone.Closing && socket.State == WebSocketState.Open)
-                        Handle(Encoding.UTF8.GetString(buffer, 0, length), held);
+                        Handle(phone, Encoding.UTF8.GetString(buffer, 0, length), held);
                 }
             }
             catch (Exception ex) when (ex is WebSocketException or OperationCanceledException) { }
@@ -108,12 +126,18 @@ namespace Baird.Services.Remote
             }
         }
 
-        private void Handle(string message, HashSet<RemoteKey> held)
+        private void Handle(Phone phone, string message, HashSet<RemoteKey> held)
         {
             RemoteCommand? command;
             try { command = RemoteProtocol.Parse(message); }
             catch (Exception) { return; } // junk (a lone surrogate, say) is ignored like any other
             if (command == null) return;
+            if (command is SearchRequest or ShowRequest or PlayRequest or ActionRequest)
+            {
+                try { _onRequest?.Invoke(phone, command); }
+                catch (Exception ex) { Console.WriteLine($"[Remote] Handling {command} failed: {ex.Message}"); }
+                return;
+            }
             if (command is KeyCommand key)
             {
                 if (key.Down) held.Add(key.Key);

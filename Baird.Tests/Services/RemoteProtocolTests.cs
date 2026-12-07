@@ -73,6 +73,46 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void Parses_the_phone_apps_requests()
+        {
+            Assert.Equal(new SearchRequest(3, "gavin"), RemoteProtocol.Parse("""{"t":"search","id":3,"q":"gavin"}"""));
+            Assert.Equal(new SearchRequest(4, ""), RemoteProtocol.Parse("""{"t":"search","id":4,"q":""}"""));
+            Assert.Equal(new ShowRequest(5, "0123456789abcdef"), RemoteProtocol.Parse("""{"t":"show","id":5,"ref":"0123456789abcdef"}"""));
+            Assert.Equal(new PlayRequest(6, "0123456789abcdef"), RemoteProtocol.Parse("""{"t":"play","id":6,"ref":"0123456789abcdef"}"""));
+            var a = Assert.IsType<ActionRequest>(RemoteProtocol.Parse("""{"t":"action","id":7,"ref":"r","action":"request","confirmed":false,"seasons":[3,4]}"""));
+            Assert.Equal((7, "r", "request", false), (a.Id, a.Ref, a.Action, a.Confirmed));
+            Assert.Equal(new[] { 3, 4 }, a.Seasons);
+            var d = Assert.IsType<ActionRequest>(RemoteProtocol.Parse("""{"t":"action","id":8,"ref":"r","action":"delete","confirmed":true,"seasons":null}"""));
+            Assert.True(d.Confirmed);
+            Assert.Null(d.Seasons);
+            var bare = Assert.IsType<ActionRequest>(RemoteProtocol.Parse("""{"t":"action","id":9,"ref":"r","action":"watchlist"}"""));
+            Assert.False(bare.Confirmed); // not confirmed unless it says so
+            Assert.Null(bare.Seasons);
+        }
+
+        [Theory]
+        [InlineData("""{"t":"search","q":"x"}""")]                                 // no id
+        [InlineData("""{"t":"search","id":"1","q":"x"}""")]                        // id not a number
+        [InlineData("""{"t":"search","id":1.5,"q":"x"}""")]
+        [InlineData("""{"t":"search","id":1}""")]                                  // no query
+        [InlineData("""{"t":"search","id":1,"q":5}""")]
+        [InlineData("""{"t":"show","id":1}""")]                                    // no ref
+        [InlineData("""{"t":"show","id":1,"ref":""}""")]
+        [InlineData("""{"t":"play","id":1,"ref":7}""")]
+        [InlineData("""{"t":"action","id":1,"ref":"r"}""")]                        // no action
+        [InlineData("""{"t":"action","id":1,"ref":"r","action":"delete","confirmed":"yes"}""")]
+        [InlineData("""{"t":"action","id":1,"ref":"r","action":"request","seasons":["1"]}""")]
+        [InlineData("""{"t":"action","id":1,"ref":"r","action":"request","seasons":5}""")]
+        public void Malformed_requests_parse_to_null(string json) => Assert.Null(RemoteProtocol.Parse(json));
+
+        [Fact]
+        public void Search_over_200_chars_parses_to_null()
+        {
+            Assert.Null(RemoteProtocol.Parse("{\"t\":\"search\",\"id\":1,\"q\":\"" + new string('a', 201) + "\"}"));
+            Assert.NotNull(RemoteProtocol.Parse("{\"t\":\"search\",\"id\":1,\"q\":\"" + new string('a', 200) + "\"}"));
+        }
+
+        [Fact]
         public void Seek_fraction_is_clamped()
         {
             Assert.Equal(new SeekCommand(1), RemoteProtocol.Parse("{\"t\":\"seek\",\"fraction\":1.7}"));
