@@ -230,7 +230,7 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task A_programme_changing_remakes_only_its_card_so_the_rest_of_home_doesnt_flicker()
+        public async Task A_programme_changing_updates_its_card_in_place_and_remakes_none()
         {
             var (home, rig, _) = await Shown();
             var before = Cards(home.View).ToList();
@@ -240,9 +240,8 @@ namespace Baird.Tests.NewUi
             await home.RefreshOnNowAsync();
             Dispatcher.UIThread.RunJobs();
             var after = Cards(home.View).ToList();
-            var changed = after.Single(c => c.Data.Programme?.Title == "Regional News");
-            Assert.DoesNotContain(changed, before);                       // the changed card is new…
-            Assert.All(after.Where(c => c != changed), c => Assert.Contains(c, before)); // …every other card is the same one, artwork already shown
+            Assert.Single(after, c => c.Data.Programme?.Title == "Regional News");    // the new programme is shown…
+            Assert.All(after, c => Assert.Contains(c, before));                       // …by the same cards: nothing fades in from nothing
         }
 
         [AvaloniaFact]
