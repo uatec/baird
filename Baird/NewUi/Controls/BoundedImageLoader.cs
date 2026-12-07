@@ -84,6 +84,9 @@ namespace Baird.NewUi.Controls
             global::AsyncImageLoader.ImageLoader.AsyncImageLoader = loader;
         }
 
+        /// <summary>The picture if it's decoded and in memory now, else null (no load is started).</summary>
+        public Bitmap? InMemory(string url) => _cache.TryGet(url, out var hit) ? hit : null;
+
         public override async Task<Bitmap?> ProvideImageAsync(string url)
         {
             if (string.IsNullOrEmpty(url)) return null;

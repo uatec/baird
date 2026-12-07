@@ -42,6 +42,16 @@ namespace Baird.NewUi.Controls
             }
         }
 
+        /// <summary>Pictures the loader has decoded and kept (tests replace it).</summary>
+        public static Func<string, Bitmap?> Memory { get; set; } = url => BoundedImageLoader.Current?.InMemory(url);
+
+        /// <summary>
+        /// The picture if it can be drawn right now: kept here, or already decoded by the loader. Drawn at once it needs no
+        /// fade, so a card remade with a picture it had before doesn't flash.
+        /// </summary>
+        public static Bitmap? Now(string? url) =>
+            string.IsNullOrEmpty(url) ? null : TryGet(url, out var kept) && kept != null ? kept : Memory(url);
+
         public static bool Contains(string url) { lock (Order) return ByUrl.ContainsKey(url); }
 
         /// <summary>Fetch and keep one image (nothing if it's already here or can't be loaded).</summary>

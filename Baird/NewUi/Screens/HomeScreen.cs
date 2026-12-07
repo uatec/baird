@@ -234,23 +234,26 @@ namespace Baird.NewUi.Screens
         public List<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> CurrentRows() =>
             _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(c => c.Data).ToList())).ToList();
 
-        /// <summary>Everything a kept card draws (the row compare skips progress, so it isn't a rebuild on its own).</summary>
-        private static object SameLook(HomeCard c) => (Key(c), c.Progress, c.Synopsis);
-
-        private static object Key(HomeCard c) => (c.Id, c.Badge, c.Programme?.Id, c.Programme?.ImageUrl, c.ImageUrl, c.Label, c.Sublabel);
-
         /// <summary>
-        /// Rebuilds only if something would look different. Rebuilding every card is heavy on the Pi (input lag), and
-        /// needless rebuilds were also moving the highlight back to the first card.
+        /// Brings Home up to date. If the rows still hold the same titles in the same order, each card is updated in place (a new
+        /// programme, a download's percentage, progress); only rows gaining, losing or reordering titles are laid out again, and
+        /// even then the cards are kept. Rebuilding every card is heavy on the Pi (input lag) and moved the highlight back to the first card.
         /// </summary>
         private bool RebuildIfChanged(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
             var wanted = WithNowPlaying(rows).Where(r => r.Cards.Count > 0).ToList();
             var same = wanted.Count == _rowList.Count && wanted.Zip(_rowList).All(p =>
-                p.First.Title == p.Second.Title && p.First.Cards.Select(Key).SequenceEqual(p.Second.Cards.Select(c => Key(c.Data))));
-            if (same) return false;
-            Build(rows);
-            return true;
+                p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Cards.Select(c => c.Data.Id)));
+            if (!same) { Build(rows); return true; }
+            var changed = false;
+            foreach (var (want, row) in wanted.Zip(_rowList))
+                foreach (var (data, card) in want.Cards.Zip(row.Cards))
+                {
+                    changed |= card.Data with { Progress = null } != data with { Progress = null };
+                    card.Update(data);
+                }
+            if (changed) Layout(); // the hero describes the lit card, which may now be something else (a new programme)
+            return false;
         }
 
         public void Build(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
@@ -261,15 +264,15 @@ namespace Baird.NewUi.Screens
             var oldPos = _pos;
             var hadRows = _rowList.Count > 0;
             rows = WithNowPlaying(rows);
-            // Cards that look the same are kept, not remade: a new card fades its artwork in from nothing, so remaking
-            // every card whenever one changed (a programme ending, a download's percentage) made all of Home flicker.
-            var reusable = new Dictionary<(string, CardShape, object), Queue<Card>>();
+            // A title's card is kept, and updated with what's new, not remade: a new card fades its artwork in from nothing, so
+            // remaking cards whenever something changed (a programme ending, a download's percentage) made Home flicker.
+            var reusable = new Dictionary<(string, CardShape, string), Queue<Card>>();
             foreach (var old in _rowList)
             {
                 old.Track.Children.Clear();
                 foreach (var c in old.Cards)
                 {
-                    var k = (old.Title, old.Shape, SameLook(c.Data));
+                    var k = (old.Title, old.Shape, c.Data.Id);
                     if (!reusable.TryGetValue(k, out var q)) reusable[k] = q = new Queue<Card>();
                     q.Enqueue(c);
                 }
@@ -277,7 +280,13 @@ namespace Baird.NewUi.Screens
             _rowList = rows.Where(r => r.Cards.Count > 0).Select(r =>
             {
                 var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape };
-                row.Cards = r.Cards.Select(c => reusable.TryGetValue((r.Title, r.Shape, SameLook(c)), out var q) && q.Count > 0 ? q.Dequeue() : new Card(c, r.Shape)).ToList();
+                row.Cards = r.Cards.Select(c =>
+                {
+                    if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape);
+                    var kept = q.Dequeue();
+                    kept.Update(c);
+                    return kept;
+                }).ToList();
                 row.Track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
                 foreach (var c in row.Cards) row.Track.Children.Add(c);
                 Motion.Animate(row.Track, Motion.Med);
@@ -374,7 +383,8 @@ namespace Baird.NewUi.Screens
             var eyebrow = c.Kind == CardKind.Channel ? $"● Live   {c.Label}" : $"{row.Eyebrow}{(c.Source is { Length: > 0 } s && s != "Seerr" && s != "TV" ? $" · {s.Split(':')[0]}" : "")}";
             var title = c.Kind == CardKind.Channel ? c.Programme?.Title ?? c.Label : c.Label;
             var meta = c.Kind == CardKind.Channel ? (c.Programme is { } p ? $"{p.Start.LocalDateTime:HH:mm}–{p.End.LocalDateTime:HH:mm}{MinLeft(p)}" : "No programme information") : c.Sublabel;
-            SetHero(c.Id, c.Kind == CardKind.Channel ? c.Programme?.ImageUrl : c.ImageUrl, eyebrow, title, meta, c.Synopsis);
+            var image = c.Kind == CardKind.Channel ? c.Programme?.ImageUrl : c.ImageUrl;
+            SetHero($"{c.Id}|{image}", image, eyebrow, title, meta, c.Synopsis); // the backdrop crossfades when the lit card's picture changes
         }
 
         private string MinLeft(Programme p)
@@ -578,12 +588,11 @@ namespace Baird.NewUi.Screens
             {
                 var i = _rowList.FindIndex(r => r.Title == "On now");
                 if (i < 0) return;
-                var same = cards.Select(c => (c.Id, c.Programme?.Id, c.Programme?.ImageUrl)).SequenceEqual(_rowList[i].Cards.Select(c => (c.Data.Id, c.Data.Programme?.Id, c.Data.Programme?.ImageUrl)));
-                if (same) return;
-                _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
+                if (!cards.Select(c => c.Id).SequenceEqual(_rowList[i].Cards.Select(c => c.Data.Id)) || cards.Zip(_rowList[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Data.Programme?.Id))
+                    _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
                 var rows = CurrentRows();
                 rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
-                if (RebuildIfChanged(rows)) { _heroKey = null; Layout(); }
+                RebuildIfChanged(rows);
             }
             if (Dispatcher.UIThread.CheckAccess()) Apply(); else Dispatcher.UIThread.Post(Apply);
         }

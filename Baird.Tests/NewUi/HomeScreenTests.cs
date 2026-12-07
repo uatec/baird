@@ -230,7 +230,7 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task A_programme_changing_remakes_only_its_card_so_the_rest_of_home_doesnt_flicker()
+        public async Task A_programme_changing_updates_its_card_in_place_and_remakes_none()
         {
             var (home, rig, _) = await Shown();
             var before = Cards(home.View).ToList();
@@ -240,9 +240,25 @@ namespace Baird.Tests.NewUi
             await home.RefreshOnNowAsync();
             Dispatcher.UIThread.RunJobs();
             var after = Cards(home.View).ToList();
-            var changed = after.Single(c => c.Data.Programme?.Title == "Regional News");
-            Assert.DoesNotContain(changed, before);                       // the changed card is new…
-            Assert.All(after.Where(c => c != changed), c => Assert.Contains(c, before)); // …every other card is the same one, artwork already shown
+            Assert.Single(after, c => c.Data.Programme?.Title == "Regional News");    // the new programme is shown…
+            Assert.All(after, c => Assert.Contains(c, before));                       // …by the same cards: nothing fades in from nothing
+        }
+
+        [AvaloniaFact]
+        public async Task A_channel_whose_programme_moved_on_is_kept_when_another_channel_changes()
+        {
+            // BBC One's programme is part-way through, so its progress is a little further on at every refresh: that alone
+            // mustn't remake its card (a remade card fades its picture in again, so the whole On now row flickered).
+            var (home, rig, _) = await Shown();
+            var bbc = Cards(home.View).First(c => c.Data.Id == "ch1" && c.Data.Progress > 0);
+            await Wait(50);
+            var epg = (Baird.Tests.Mocks.MockEpgService)typeof(Baird.NewUi.Adapters.HomeData).GetField("_epg", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(rig.Ctx.Home)!;
+            var now = DateTimeOffset.UtcNow;
+            epg.MockSchedules["ch4"] = new System.Collections.Generic.List<Baird.Models.EpgProgram> { new() { Id = "p9", ChannelId = "ch4", Title = "Countdown", StartUnix = now.AddMinutes(-1).ToUnixTimeSeconds(), StopUnix = now.AddMinutes(29).ToUnixTimeSeconds() } };
+            await home.RefreshOnNowAsync();
+            Dispatcher.UIThread.RunJobs();
+            var after = Cards(home.View).Where(c => c.Data.Id == "ch1" && c.Data.Progress > 0).ToList();
+            Assert.Contains(bbc, after);
         }
 
         [AvaloniaFact]

@@ -37,6 +37,27 @@ namespace Baird.Tests.NewUi
         private static JellyseerrSearchResult R(string title, string type = "tv", string? backdrop = "/b.jpg", string? poster = "/p.jpg") =>
             new() { Title = title, MediaType = type, BackdropPath = backdrop, PosterPath = poster };
 
+        private sealed class OneSlowTitle : IJellyseerrService
+        {
+            public Task<IEnumerable<JellyseerrSearchResult>> SearchAsync(string q, int p, CancellationToken ct = default) =>
+                q == "Slow" ? new TaskCompletionSource<IEnumerable<JellyseerrSearchResult>>().Task // never answers, whatever the token says
+                : Task.FromResult<IEnumerable<JellyseerrSearchResult>>(new[] { R(q, backdrop: "/" + q + ".jpg") });
+            public Task<IEnumerable<JellyseerrSearchResult>> GetTrendingAsync(int p, CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
+            public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
+            public Task<IEnumerable<JellyseerrRequest>> GetRequestsAsync(CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrRequest>());
+        }
+
+        [Fact]
+        public async Task One_slow_title_doesnt_take_the_other_channels_pictures_away()
+        {
+            // Every On now card losing its picture for one refresh (and fading it back in at the next) flickered the whole row.
+            var home = new HomeData(null!, null!, null, new ProgrammeArt(new OneSlowTitle(), CachePath));
+            var got = await home.WithArtAsync(new Programme?[] { P("Pointless"), P("Slow"), null });
+            Assert.Equal("https://image.tmdb.org/t/p/w1280/Pointless.jpg", got[0]!.ImageUrl);
+            Assert.Null(got[1]!.ImageUrl);
+            Assert.Null(got[2]);
+        }
+
         [Fact]
         public async Task The_guides_own_picture_wins_and_nothing_is_looked_up()
         {
