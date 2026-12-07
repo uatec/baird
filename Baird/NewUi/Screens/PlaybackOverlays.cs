@@ -581,6 +581,7 @@ namespace Baird.NewUi.Screens
     {
         private readonly NewUiContext _ctx;
         private readonly HomeCard _card;
+        private readonly Action<string>? _openSchedule;
         private readonly Panel _root = new();
         private readonly StackPanel _list = new() { Spacing = 8 };
         private readonly List<(string Label, Action Run)> _items = new();
@@ -593,66 +594,14 @@ namespace Baird.NewUi.Screens
 
         public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false)
         {
-            _ctx = ctx; _card = card;
-            var playable = card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series;
-            if (card.Kind == CardKind.Channel && card.Channel is { } ch)
-            {
-                _items.Add(("Watch now", () => ctx.PlayLive(ch)));
-                // What is on is often a film or an episode of a series: go straight to its page, or to the guide.
-                if (card.Programme is { NoInfo: false } prog && !string.IsNullOrWhiteSpace(prog.Title) && ctx.Search != null && ctx.Shows != null)
-                    _items.Add(($"Open “{prog.Title}”", (Action)(async () =>
-                    {
-                        ctx.Toast($"Looking for {prog.Title}…");
-                        var title = await ctx.Search.FindProgrammeAsync(prog, ctx.Channels, ctx.Now());
-                        if (title != null) ctx.OpenShow(title);
-                        else ctx.Toast($"Baird can't find {prog.Title} in your library, on a streaming service or in Seerr.");
-                    })));
-                if (openSchedule != null) _items.Add(("This channel's schedule", () => openSchedule(ch.Id)));
-            }
-            else
-            {
-                if (playable && card.Resume > TimeSpan.Zero)
-                {
-                    _items.Add(("Resume", () => ctx.Activate(card)));
-                    _items.Add(("Play from the start", () => ctx.PlayItem(card with { Resume = TimeSpan.Zero })));
-                }
-                else if (playable) _items.Add(("Play", () => ctx.Activate(card)));
-                // An episode from watch history doesn't know its show, so it can't open the show's page.
-                var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == Adapters.ShowData.FromCard(card).Key;
-                if (ctx.Shows != null && card.Kind != CardKind.Episode && !onItsPage)
-                    _items.Add(("Open the page", () => ctx.OpenShow(Adapters.ShowData.FromCard(card))));
-                // An episode: its series' page, opened on that season and that episode.
-                else if (ctx.Shows != null && card.Kind == CardKind.Episode && ctx.SeriesOf is { } seriesOf && ctx.Nav.State.Pages.Count == 0)
-                    _items.Add(("Open the series", (Action)(async () =>
-                    {
-                        if (await seriesOf(card) is { } series) ctx.OpenShow(series with { FocusItemId = card.Id });
-                        else ctx.Toast($"Baird can't find which series {card.Label} is from.");
-                    })));
-                if (ctx.Shows != null && card.Source != "Seerr")
-                {
-                    var title = Adapters.ShowData.FromCard(card);
-                    var inList = ctx.Shows.InWatchlist(title);
-                    _items.Add((inList ? "Remove from watchlist" : "Add to watchlist", async () =>
-                    {
-                        var now = await ctx.Shows.ToggleWatchlistAsync(title);
-                        ctx.Toast(now ? $"{card.Label} is in your watchlist." : $"{card.Label} is off your watchlist.");
-                    }
-                    ));
-                }
-                else if (card.Source == "Seerr") _items.Add((card.Badge == "get" ? "Open the page to request it" : "Open the page", () => ctx.Activate(card)));
-                if (ctx.Deleter is { } discarder && discarder.CanDiscard(card) && card.Badge != "playing")
-                    _items.Add(("Discard this download…", (Action)(() => ConfirmDiscard(ctx, discarder, card))));
-                else if (ctx.Deleter is { } deleter && deleter.CanDelete(card) && card.Badge != "playing")
-                    _items.Add(("Delete from the server…", (Action)(() => ConfirmDelete(ctx, deleter, card))));
-                if (fromUpNext && card.Badge != "playing")
-                    _items.Add(("Forget this", async () =>
-                    {
-                        await ctx.Home.HideFromUpNextAsync(card.Id);
-                        ctx.RaiseUpNextChanged();
-                        ctx.Toast($"{card.Label} is off Continue watching. It comes back if you watch it again.");
-                    }
-                    ));
-            }
+            _ctx = ctx; _card = card; _openSchedule = openSchedule;
+            var title = Adapters.ShowData.FromCard(card);
+            var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == title.Key;
+            var inWatchlist = ctx.Shows != null && card.Source != "Seerr" ? ctx.Shows.InWatchlist(title) : (bool?)null;
+            var actions = Adapters.CardActions.For(card, inWatchlist, ctx.Deleter, fromUpNext,
+                canFindProgramme: ctx.Search != null && ctx.Shows != null, hasSchedule: openSchedule != null, onItsPage: onItsPage,
+                canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && ctx.Nav.State.Pages.Count == 0);
+            foreach (var a in actions) _items.Add((a.Label, Run(a)));
             // Dim what's behind, so the panel reads as on top of it.
             _root.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#66000000")), IsHitTestVisible = false });
             _root.Children.Add(new Border
@@ -673,6 +622,55 @@ namespace Baird.NewUi.Screens
                 },
             });
             Draw();
+        }
+
+        /// <summary>What an action does on the TV (<see cref="Adapters.CardActions"/> decides which there are).</summary>
+        private Action Run(Adapters.CardAction a)
+        {
+            var ctx = _ctx;
+            var card = _card;
+            return a.Kind switch
+            {
+                Adapters.CardActionKind.WatchNow => () => ctx.PlayLive(card.Channel!),
+                Adapters.CardActionKind.OpenProgramme => async () =>
+                {
+                    var prog = card.Programme!;
+                    ctx.Toast($"Looking for {prog.Title}…");
+                    var found = await ctx.Search!.FindProgrammeAsync(prog, ctx.Channels, ctx.Now());
+                    if (found != null) ctx.OpenShow(found);
+                    else ctx.Toast($"Baird can't find {prog.Title} in your library, on a streaming service or in Seerr.");
+                }
+                ,
+                Adapters.CardActionKind.ChannelSchedule => () => _openSchedule!(card.Channel!.Id),
+                Adapters.CardActionKind.Resume => () => ctx.Activate(card),
+                Adapters.CardActionKind.PlayFromStart => () => ctx.PlayItem(card with { Resume = TimeSpan.Zero }),
+                Adapters.CardActionKind.Play => () => ctx.Activate(card),
+                // A Seerr card's own entry goes the way OK on it goes; any other card opens its page.
+                Adapters.CardActionKind.OpenPage when card.Source == "Seerr" => () => ctx.Activate(card),
+                Adapters.CardActionKind.OpenPage => () => ctx.OpenShow(Adapters.ShowData.FromCard(card)),
+                Adapters.CardActionKind.OpenSeries => async () =>
+                {
+                    if (await ctx.SeriesOf!(card) is { } series) ctx.OpenShow(series with { FocusItemId = card.Id });
+                    else ctx.Toast($"Baird can't find which series {card.Label} is from.");
+                }
+                ,
+                Adapters.CardActionKind.Watchlist => async () =>
+                {
+                    var now = await ctx.Shows!.ToggleWatchlistAsync(Adapters.ShowData.FromCard(card));
+                    ctx.Toast(now ? $"{card.Label} is in your watchlist." : $"{card.Label} is off your watchlist.");
+                }
+                ,
+                Adapters.CardActionKind.Discard => () => ConfirmDiscard(ctx, ctx.Deleter!, card),
+                Adapters.CardActionKind.Delete => () => ConfirmDelete(ctx, ctx.Deleter!, card),
+                Adapters.CardActionKind.Forget => async () =>
+                {
+                    await ctx.Home.HideFromUpNextAsync(card.Id);
+                    ctx.RaiseUpNextChanged();
+                    ctx.Toast($"{card.Label} is off Continue watching. It comes back if you watch it again.");
+                }
+                ,
+                _ => throw new ArgumentOutOfRangeException(nameof(a), a.Kind, "No TV behaviour for this card action."),
+            };
         }
 
         /// <summary>"Discard …?": cancels a request that hasn't arrived. Nothing in the library is touched (Keep it is lit).</summary>
