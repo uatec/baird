@@ -77,8 +77,7 @@ namespace Baird.NewUi.Screens
         public bool IsLoading => _details == null && _failure == null && _ctx.Shows != null;
         /// <summary>Set when the page learnt nothing in time: OK tries again.</summary>
         public string? FailureMessage => _failure;
-        // A series card's own source doesn't say which seasons are there (a kept record lists them all as unknown); a film's does.
-        private bool Checking => _details?.CheckingLibrary == true && (_title.Sources.Count == 0 || _title.Kind == TitleKind.Series);
+        private bool Checking => _details is { } d && Adapters.ShowActions.Checking(d);
 
         public Control View => _root;
         public Task Loaded { get; private set; }
@@ -375,79 +374,44 @@ namespace Baird.NewUi.Screens
         private static string EpisodeMeta(Episode e) =>
             $"Season {e.Season}, episode {e.Number}{(e.Source?.Duration is { TotalMinutes: >= 1 } d ? $" · {d.TotalMinutes:0} min" : "")}";
 
-        private HomeCard EpisodeCard(Episode e)
-        {
-            var next = _details?.Next?.Episode;
-            var sub = string.Join("  ·  ", new[] { e.Sublabel, e.Watched ? "Watched" : e == next ? "Up next" : null }.Where(x => x != null));
-            var badge = e.State switch
-            {
-                EpisodeState.Requested => e.Download is { } d ? $"dl:{d * 100:0}" : "requested",
-                EpisodeState.Missing => Checking || _details?.Seasons.FirstOrDefault(x => x.Number == e.Season)?.Pending == true ? null : "missing",
-                _ => e.Watched ? "watched" : null,
-            };
-            var src = e.Source;
-            return new HomeCard(CardKind.Episode, src?.ItemId ?? $"{_title.Key}:{e.Code}", e.Label, sub.Length > 0 ? sub : null, e.ImageUrl,
-                e.Watched ? 1 : src?.Progress, badge, src?.Service ?? "", src?.Via ?? PlayVia.None, src?.StreamUrl, src?.Resume ?? TimeSpan.Zero, Synopsis: e.Synopsis, Show: _title.Name, Code: e.Code);
-        }
+        private HomeCard EpisodeCard(Episode e) => Adapters.ShowActions.EpisodeCard(_details!, e);
 
-        private HomeCard FilmCard(TitleSource b) =>
-            new(CardKind.Film, b.ItemId, _title.Name, null, _title.ImageUrl, b.Progress, null, b.Service, b.Via, b.StreamUrl, b.Resume, Synopsis: _title.Synopsis);
-
+        /// <summary>The show's buttons (<see cref="Adapters.ShowActions"/> decides them) with what each does on the TV.</summary>
         private List<ButtonDef> Buttons()
         {
-            var list = new List<ButtonDef>();
             var d = _details;
-            if (d == null) return list;
+            if (d == null) return new();
             var t = d.Title;
             var canRequest = _ctx.Shows?.CanRequest == true && t.Seerr != null;
-            if (Checking)
-            {
-                // Never "not in your library" (nor Request) while a library source is still answering.
-                list.Add(new(ShowDetails.Checking, null, true, () => _ctx.Toast($"Still looking for {t.Name} in your library…")));
-                return list;
-            }
-            if (t.Kind == TitleKind.Series && d.Seasons.Count > 0)
-            {
-                if (d.Next is { } n) list.Add(new(n.Label, Icon.Play, true, () => PlayEpisode(n.Episode)));
-                var downloading = d.Seasons.Where(s => s.State == SeasonState.Requested).ToList();
-                if (list.Count == 0 && downloading.Count > 0)
-                {
-                    var pct = downloading.Select(s => s.Download).FirstOrDefault(x => x != null);
-                    list.Add(new($"Requested{(pct is { } p ? $" · {p * 100:0}%" : "")}", Icon.Get, true,
-                        () => _ctx.Toast($"{ShowDetails.Label(downloading.Select(s => s.Number))} of {t.Name} {(downloading.Count == 1 ? "is" : "are")} on the way. New episodes appear in Up next when they're ready.")));
-                }
-                if (canRequest && d.MissingSeasons.Any()) list.Add(new("Request…", Icon.Get, list.Count == 0, () => OpenRequest(null, null)));
-            }
-            else if (t.Best is { } b)
-                list.Add(new(b.Resume > TimeSpan.Zero ? "Resume" : "Play", Icon.Play, true, () => _ctx.Activate(FilmCard(b))));
-            else if (d.FilmState == SeasonState.Requested)
-                list.Add(new($"Requested{(d.FilmDownload is { } p ? $" · {p * 100:0}%" : "")}", Icon.Get, true,
-                    () => _ctx.Toast(d.FilmDownload is { } p2 ? $"{t.Name} is downloading ({p2 * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")));
-            else if (d.FilmState == SeasonState.Available)
-                list.Add(new("In your library", Icon.Check, true, () => _ctx.Toast($"Seerr says {t.Name} is in your library, but Baird can't find it to play yet.")));
-            else if (canRequest)
-                list.Add(new("Request…", Icon.Get, true, () => OpenRequest(null, null)));
+            var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
+            return Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now())
+                .Select(a => Button(a, d, inWatchlist == true)).ToList();
+        }
 
-            if (_onTv is { } air)
-                list.Add(new($"On TV {Adapters.CatalogueSearch.When(air.Programme, _ctx.Now())} · {air.Channel.Name}", Icon.Series, false, () => _ctx.OpenGuide(air.Channel.Id, air.Programme.Start)));
-            if (t.Best != null && _ctx.Shows != null)
+        private ButtonDef Button(Adapters.TitleAction a, ShowDetails d, bool inWatchlist)
+        {
+            var t = d.Title;
+            var deleter = _ctx.Deleter;
+            return a.Kind switch
             {
-                var on = _ctx.Shows.InWatchlist(t);
-                list.Add(new(on ? "In watchlist" : "Watchlist", on ? Icon.Check : Icon.Plus, false, ToggleWatchlist));
-            }
-            // A film in Jellyfin can be deleted from the server here too (it asks first; Seerr's record goes with it).
-            if (t.Kind == TitleKind.Film && t.Best is { Service: "Jellyfin" } jf && _ctx.Deleter is { } deleter
-                && FilmCard(jf) with { Title = t } is var card && deleter.CanDelete(card))
-                list.Add(new("Delete…", null, false, () => ItemActions.ConfirmDelete(_ctx, deleter, card)));
-            // A download in progress (nothing of it in the library yet) can be dropped without waiting for it to finish.
-            if (t.Seerr is { Status: 2 or 3 } sr && t.Sources.Count == 0 && _ctx.Deleter is { } discarder
-                && (t.Kind == TitleKind.Film ? d.FilmState == SeasonState.Requested
-                    : d.Seasons.Any(s => s.State == SeasonState.Requested) && d.Seasons.All(s => s.State is not (SeasonState.Available or SeasonState.Partial)))
-                && new HomeCard(t.Kind == TitleKind.Film ? CardKind.Film : CardKind.Series, $"tmdb:{sr.MediaType}:{sr.TmdbId}", t.Name, null, t.ImageUrl, null, null, "Seerr", PlayVia.None, Title: t) is var asked
-                && discarder.CanDiscard(asked))
-                list.Add(new("Discard download…", null, false, () => ItemActions.ConfirmDiscard(_ctx, discarder, asked)));
-            if (list.Count == 0) list.Add(new("Not available", null, false, () => _ctx.Toast($"{t.Name} isn't streaming anywhere Baird knows, and Seerr doesn't know it.")));
-            return list;
+                Adapters.TitleActionKind.Checking => new(a.Label, null, a.Primary, () => _ctx.Toast($"Still looking for {t.Name} in your library…")),
+                Adapters.TitleActionKind.Play when a.Episode is { } e => new(a.Label, Icon.Play, a.Primary, () => PlayEpisode(e)),
+                Adapters.TitleActionKind.Play => new(a.Label, Icon.Play, a.Primary, () => _ctx.Activate(a.Card!)),
+                Adapters.TitleActionKind.Requested when t.Kind == TitleKind.Series && d.Seasons.Count > 0 => new(a.Label, Icon.Get, a.Primary, () =>
+                {
+                    var downloading = d.Seasons.Where(s => s.State == SeasonState.Requested).ToList();
+                    _ctx.Toast($"{ShowDetails.Label(downloading.Select(s => s.Number))} of {t.Name} {(downloading.Count == 1 ? "is" : "are")} on the way. New episodes appear in Up next when they're ready.");
+                }),
+                Adapters.TitleActionKind.Requested => new(a.Label, Icon.Get, a.Primary,
+                    () => _ctx.Toast(d.FilmDownload is { } p ? $"{t.Name} is downloading ({p * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")),
+                Adapters.TitleActionKind.RequestSeasons => new(a.Label, Icon.Get, a.Primary, () => OpenRequest(null, null)),
+                Adapters.TitleActionKind.InLibrary => new(a.Label, Icon.Check, a.Primary, () => _ctx.Toast($"Seerr says {t.Name} is in your library, but Baird can't find it to play yet.")),
+                Adapters.TitleActionKind.OnTv => new(a.Label, Icon.Series, a.Primary, () => _ctx.OpenGuide(a.Air!.Value.Channel.Id, a.Air.Value.Programme.Start)),
+                Adapters.TitleActionKind.Watchlist => new(a.Label, inWatchlist ? Icon.Check : Icon.Plus, a.Primary, ToggleWatchlist),
+                Adapters.TitleActionKind.Delete => new(a.Label, null, a.Primary, () => ItemActions.ConfirmDelete(_ctx, deleter!, a.Card!)),
+                Adapters.TitleActionKind.Discard => new(a.Label, null, a.Primary, () => ItemActions.ConfirmDiscard(_ctx, deleter!, a.Card!)),
+                _ => new(a.Label, null, a.Primary, () => _ctx.Toast($"{t.Name} isn't streaming anywhere Baird knows, and Seerr doesn't know it.")),
+            };
         }
 
         private async void ToggleWatchlist()

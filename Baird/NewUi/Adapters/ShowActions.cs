@@ -1,0 +1,105 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Baird.NewUi.Model;
+
+namespace Baird.NewUi.Adapters
+{
+    public enum TitleActionKind { Checking, Play, Requested, RequestSeasons, InLibrary, OnTv, Watchlist, Delete, Discard, NotAvailable }
+
+    /// <summary>
+    /// One of a show page's buttons: what it is and says, and what it acts on (the card to play, delete or discard, the
+    /// episode to play, the showing on TV). What pressing it does is up to the screen.
+    /// </summary>
+    public sealed record TitleAction(TitleActionKind Kind, string Label, bool Primary, HomeCard? Card = null, Episode? Episode = null,
+        (Channel Channel, Programme Programme)? Air = null);
+
+    /// <summary>
+    /// The show page's rules, without a screen: which buttons a show or film has, and the cards it plays. The TV's show
+    /// page draws them; the phone lists the same ones.
+    /// </summary>
+    public static class ShowActions
+    {
+        /// <summary>
+        /// A library source hasn't answered yet, so nothing may be called missing. A series card's own source doesn't say
+        /// which seasons are there (a kept record lists them all as unknown); a film's does.
+        /// </summary>
+        public static bool Checking(ShowDetails d) =>
+            d.CheckingLibrary && (d.Title.Sources.Count == 0 || d.Title.Kind == TitleKind.Series);
+
+        /// <summary>
+        /// The buttons, in order. <paramref name="inWatchlist"/> is null when the watchlist can't be read (no button for it);
+        /// <paramref name="canRequest"/> is whether Seerr can take a request for this title.
+        /// </summary>
+        public static IReadOnlyList<TitleAction> For(ShowDetails d, bool checking, bool canRequest, bool? inWatchlist, Deletion? deleter,
+            (Channel Channel, Programme Programme)? onTv, DateTimeOffset now)
+        {
+            var list = new List<TitleAction>();
+            var t = d.Title;
+            if (checking)
+            {
+                // Never "not in your library" (nor Request) while a library source is still answering.
+                list.Add(new(TitleActionKind.Checking, ShowDetails.Checking, true));
+                return list;
+            }
+            if (t.Kind == TitleKind.Series && d.Seasons.Count > 0)
+            {
+                if (d.Next is { } n) list.Add(new(TitleActionKind.Play, n.Label, true, Episode: n.Episode));
+                var downloading = d.Seasons.Where(s => s.State == SeasonState.Requested).ToList();
+                if (list.Count == 0 && downloading.Count > 0)
+                {
+                    var pct = downloading.Select(s => s.Download).FirstOrDefault(x => x != null);
+                    list.Add(new(TitleActionKind.Requested, $"Requested{(pct is { } p ? $" · {p * 100:0}%" : "")}", true));
+                }
+                if (canRequest && d.MissingSeasons.Any()) list.Add(new(TitleActionKind.RequestSeasons, "Request…", list.Count == 0));
+            }
+            else if (t.Best is { } b)
+                list.Add(new(TitleActionKind.Play, b.Resume > TimeSpan.Zero ? "Resume" : "Play", true, FilmCard(t, b)));
+            else if (d.FilmState == SeasonState.Requested)
+                list.Add(new(TitleActionKind.Requested, $"Requested{(d.FilmDownload is { } p ? $" · {p * 100:0}%" : "")}", true));
+            else if (d.FilmState == SeasonState.Available)
+                list.Add(new(TitleActionKind.InLibrary, "In your library", true));
+            else if (canRequest)
+                list.Add(new(TitleActionKind.RequestSeasons, "Request…", true));
+
+            if (onTv is { } air)
+                list.Add(new(TitleActionKind.OnTv, $"On TV {CatalogueSearch.When(air.Programme, now)} · {air.Channel.Name}", false, Air: air));
+            if (t.Best != null && inWatchlist is { } on)
+                list.Add(new(TitleActionKind.Watchlist, on ? "In watchlist" : "Watchlist", false));
+            // A film in Jellyfin can be deleted from the server too (Seerr's record goes with it).
+            if (t.Kind == TitleKind.Film && t.Best is { Service: "Jellyfin" } jf && deleter != null
+                && FilmCard(t, jf) with { Title = t } is var card && deleter.CanDelete(card))
+                list.Add(new(TitleActionKind.Delete, "Delete…", false, card));
+            // A download in progress (nothing of it in the library yet) can be dropped without waiting for it to finish.
+            if (t.Seerr is { Status: 2 or 3 } sr && t.Sources.Count == 0 && deleter != null
+                && (t.Kind == TitleKind.Film ? d.FilmState == SeasonState.Requested
+                    : d.Seasons.Any(s => s.State == SeasonState.Requested) && d.Seasons.All(s => s.State is not (SeasonState.Available or SeasonState.Partial)))
+                && new HomeCard(t.Kind == TitleKind.Film ? CardKind.Film : CardKind.Series, $"tmdb:{sr.MediaType}:{sr.TmdbId}", t.Name, null, t.ImageUrl, null, null, "Seerr", PlayVia.None, Title: t) is var asked
+                && deleter.CanDiscard(asked))
+                list.Add(new(TitleActionKind.Discard, "Discard download…", false, asked));
+            if (list.Count == 0) list.Add(new(TitleActionKind.NotAvailable, "Not available", false));
+            return list;
+        }
+
+        /// <summary>An episode as a card to play (or act on): its progress, badge and "Up next" from the show around it.</summary>
+        public static HomeCard EpisodeCard(ShowDetails d, Episode e)
+        {
+            var title = d.Title;
+            var next = d.Next?.Episode;
+            var sub = string.Join("  ·  ", new[] { e.Sublabel, e.Watched ? "Watched" : e == next ? "Up next" : null }.Where(x => x != null));
+            var badge = e.State switch
+            {
+                EpisodeState.Requested => e.Download is { } dl ? $"dl:{dl * 100:0}" : "requested",
+                EpisodeState.Missing => Checking(d) || d.Seasons.FirstOrDefault(x => x.Number == e.Season)?.Pending == true ? null : "missing",
+                _ => e.Watched ? "watched" : null,
+            };
+            var src = e.Source;
+            return new HomeCard(CardKind.Episode, src?.ItemId ?? $"{title.Key}:{e.Code}", e.Label, sub.Length > 0 ? sub : null, e.ImageUrl,
+                e.Watched ? 1 : src?.Progress, badge, src?.Service ?? "", src?.Via ?? PlayVia.None, src?.StreamUrl, src?.Resume ?? TimeSpan.Zero, Synopsis: e.Synopsis, Show: title.Name, Code: e.Code);
+        }
+
+        /// <summary>A film's source as a card to play.</summary>
+        public static HomeCard FilmCard(CatalogueTitle title, TitleSource b) =>
+            new(CardKind.Film, b.ItemId, title.Name, null, title.ImageUrl, b.Progress, null, b.Service, b.Via, b.StreamUrl, b.Resume, Synopsis: title.Synopsis);
+    }
+}
