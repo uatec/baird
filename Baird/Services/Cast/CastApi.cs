@@ -11,7 +11,7 @@ namespace Baird.Services.Cast
 {
     public sealed record CastRequest(string Method, string Path, string Body);
 
-    public sealed record CastResponse(int Status, string ContentType, byte[] Body, string? FileName = null)
+    public sealed record CastResponse(int Status, string ContentType, byte[] Body, string? FileName = null, string? CacheControl = null)
     {
         public static CastResponse Html(int status, string html) => new(status, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html));
     }
@@ -45,6 +45,7 @@ namespace Baird.Services.Cast
         private readonly Func<CastLink, Task<string>> _play;
         private readonly Func<string?> _shortcutPath;
         private readonly Func<string?> _shortcutLink;
+        private readonly Func<string, Task<(byte[] Bytes, string ContentType)?>>? _art;
 
         /// <summary>The phones using Baird as a remote, or null when there is no remote.</summary>
         public RemoteHub? Remote { get; }
@@ -56,9 +57,11 @@ namespace Baird.Services.Cast
         /// signed by its owner's account). Wins over the file; read each time, so a changed config.ini takes effect at once.
         /// </param>
         /// <param name="remote">Carries the phone remote's WebSockets; null serves no remote socket.</param>
+        /// <param name="art">The picture for a ref (GET remote/art/&lt;ref&gt;), or null when there is none; null serves no artwork.</param>
         public CastApi(PhonePairings pairings, Func<CastLink, Task<string>> play, Func<string?> shortcutPath, Func<string?>? shortcutLink = null,
-            RemoteHub? remote = null)
+            RemoteHub? remote = null, Func<string, Task<(byte[] Bytes, string ContentType)?>>? art = null)
         {
+            _art = art;
             _pairings = pairings; _play = play; _shortcutPath = shortcutPath; _shortcutLink = shortcutLink ?? (() => null);
             Remote = remote;
         }
@@ -110,6 +113,12 @@ namespace Baird.Services.Cast
                         return new CastResponse(200, "text/html; charset=utf-8", RemotePage.Value);
                     case ("GET", "remote/manifest.webmanifest"): return Manifest(token);
                     case ("GET", "remote/icon.png"): return new CastResponse(200, "image/png", RemoteIcon.Value);
+                    case ("GET", var sub) when sub.StartsWith("remote/art/", StringComparison.Ordinal):
+                        if (!_pairings.Accept(token)) return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more.</p>"));
+                        var picture = _art == null ? null : await _art(Uri.UnescapeDataString(sub["remote/art/".Length..])).ConfigureAwait(false);
+                        return picture is { } p
+                            ? new CastResponse(200, p.ContentType, p.Bytes, CacheControl: "max-age=86400")
+                            : CastResponse.Html(404, Page("Not found", "<p>Nothing here.</p>"));
                 }
             }
             switch (method, path)

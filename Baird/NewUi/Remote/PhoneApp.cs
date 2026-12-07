@@ -41,13 +41,13 @@ namespace Baird.NewUi.Remote
         public const string PlayingNow = "That's playing on the TV — stop it first.";
 
         /// <summary>A film, series or episode from the results, or a show page's own title.</summary>
-        private sealed record TitleRef(CatalogueTitle Title, HomeCard Card);
+        internal sealed record TitleRef(CatalogueTitle Title, HomeCard Card);
 
         /// <summary>An episode row of a show page.</summary>
-        private sealed record EpisodeRef(HomeCard Card, CatalogueTitle Series);
+        internal sealed record EpisodeRef(HomeCard Card, CatalogueTitle Series);
 
         /// <summary>A guide listing from the results ("On TV").</summary>
-        private sealed record ListingRef(Channel Channel, Programme Programme);
+        internal sealed record ListingRef(Channel Channel, Programme Programme);
 
         private sealed record Outcome(bool Ok, string Message, string? Confirm = null);
 

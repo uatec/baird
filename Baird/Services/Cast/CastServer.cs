@@ -144,6 +144,7 @@ namespace Baird.Services.Cast
                 var res = await _api.HandleAsync(new CastRequest(req.HttpMethod, req.Url?.AbsolutePath ?? "/", body)).ConfigureAwait(false);
                 ctx.Response.StatusCode = res.Status;
                 ctx.Response.ContentType = res.ContentType;
+                if (res.CacheControl != null) ctx.Response.AddHeader("Cache-Control", res.CacheControl);
                 if (res.FileName != null) ctx.Response.AddHeader("Content-Disposition", $"attachment; filename=\"{res.FileName}\"");
                 ctx.Response.ContentLength64 = res.Body.Length;
                 await ctx.Response.OutputStream.WriteAsync(res.Body).ConfigureAwait(false);

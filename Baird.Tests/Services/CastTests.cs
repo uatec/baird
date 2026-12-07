@@ -246,6 +246,42 @@ namespace Baird.Tests.Services
             Assert.Empty(_played);
         }
 
+        private CastApi ArtApi(Func<string, Task<(byte[], string)?>> art) =>
+            new(_pairings, _ => Task.FromResult(""), () => null, remote: null, art: art);
+
+        [Fact]
+        public async Task Art_from_cache()
+        {
+            var token = _pairings.Issue();
+            string? asked = null;
+            var api = ArtApi(r => { asked = r; return Task.FromResult<(byte[], string)?>((new byte[] { 1, 2, 3 }, "image/png")); });
+            var res = await api.HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/art/abc123", ""));
+            Assert.Equal(200, res.Status);
+            Assert.Equal("image/png", res.ContentType);
+            Assert.Equal(new byte[] { 1, 2, 3 }, res.Body);
+            Assert.Equal("abc123", asked);
+            Assert.Equal("max-age=86400", res.CacheControl);
+        }
+
+        [Fact]
+        public async Task Art_for_unknown_ref_is_404()
+        {
+            var token = _pairings.Issue();
+            var api = ArtApi(_ => Task.FromResult<(byte[], string)?>(null));
+            Assert.Equal(404, (await api.HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/art/nope", ""))).Status);
+            Assert.Equal(404, (await new CastApi(_pairings, _ => Task.FromResult(""), () => null).HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/art/x", ""))).Status);
+        }
+
+        [Fact]
+        public async Task Art_for_unpaired_token_is_403()
+        {
+            _pairings.Issue();
+            var called = false;
+            var api = ArtApi(_ => { called = true; return Task.FromResult<(byte[], string)?>((new byte[] { 1 }, "image/png")); });
+            Assert.Equal(403, (await api.HandleAsync(new CastRequest("GET", "/phone/nope/remote/art/abc", ""))).Status);
+            Assert.False(called);
+        }
+
         [Fact]
         public async Task Remote_page_for_an_unknown_phone_is_403()
         {
