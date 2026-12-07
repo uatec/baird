@@ -54,6 +54,22 @@ namespace Baird.NewUi
             catch (Exception ex) { Console.WriteLine($"[NewUi] Couldn't find {card.Label}'s show: {ex.Message}"); }
         }
 
+        /// <summary>An episode of this show is about to play: its playable episodes, in order, become what Up next offers.</summary>
+        public void Follow(ShowDetails details, string show)
+        {
+            var playable = details.Seasons.SelectMany(s => s.Episodes).Where(x => x.State == EpisodeState.Available && x.Source != null).ToList();
+            Following = playable.Select(e => ShowActions.EpisodeCard(details, e)).ToList();
+            FollowingShow = show;
+            FollowingInfo = playable.Zip(Following).GroupBy(x => x.Second.Id).ToDictionary(g => g.Key, g => (EpisodeTitle(g.First().First), EpisodeMeta(g.First().First)));
+        }
+
+        /// <summary>"The Variant" (the label without its number).</summary>
+        private static string EpisodeTitle(Episode e) => e.Label.StartsWith($"{e.Number}. ", StringComparison.Ordinal) ? e.Label[$"{e.Number}. ".Length..] : e.Label;
+
+        /// <summary>"Season 1, episode 2 · 45 min".</summary>
+        private static string EpisodeMeta(Episode e) =>
+            $"Season {e.Season}, episode {e.Number}{(e.Source?.Duration is { TotalMinutes: >= 1 } d ? $" · {d.TotalMinutes:0} min" : "")}";
+
         public HomeCard? NextEpisode()
         {
             var id = Playback.Current?.ItemId;

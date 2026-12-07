@@ -35,7 +35,8 @@ namespace Baird.Tests.NewUi
             public int LibraryChanges;
             public string? PlayingId { get; set; }
             public Func<HomeCard, CatalogueTitle?> Series = _ => null;
-            public Task PlayAsync(HomeCard card) { lock (Played) Played.Add(card); return Task.CompletedTask; }
+            public readonly List<ShowDetails?> PlayedFrom = new();
+            public Task PlayAsync(HomeCard card, ShowDetails? show = null) { lock (Played) { Played.Add(card); PlayedFrom.Add(show); } return Task.CompletedTask; }
             public Task WatchAsync(Channel channel) { lock (Watched) Watched.Add(channel); return Task.CompletedTask; }
             public void LibraryChanged() => LibraryChanges++;
             public Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode) => Task.FromResult(Series(episode));
@@ -207,6 +208,7 @@ namespace Baird.Tests.NewUi
             var done = await DoneAsync(rig, new PlayRequest(3, e1.GetProperty("ref").GetString()!), 3);
             Assert.True(done.GetProperty("ok").GetBoolean());
             Assert.Equal("s1e1", Assert.Single(rig.Player.Played).Id);
+            Assert.Equal("The Simpsons", Assert.Single(rig.Player.PlayedFrom)?.Title.Name); // its page, for Up next
         }
 
         [Fact]

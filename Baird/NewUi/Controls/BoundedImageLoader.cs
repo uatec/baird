@@ -46,6 +46,9 @@ namespace Baird.NewUi.Controls
         private readonly Func<DateTime> _now;
 
         private readonly IDiskImageStore? _disk;
+
+        /// <summary>The disk cache under this loader, for others that keep artwork there (the phone app): one store per folder.</summary>
+        public IDiskImageStore? Disk => _disk;
         private readonly HashSet<Task> _writes = new();
 
         /// <summary>Completes when the background disk writes started so far are done (tests wait on this instead of sleeping).</summary>

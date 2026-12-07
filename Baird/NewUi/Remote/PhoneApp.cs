@@ -13,8 +13,9 @@ namespace Baird.NewUi.Remote
     /// <summary>What the phone app may do to the TV: play, watch, and say the library changed. Implemented over the shell (UI thread).</summary>
     public interface IPhonePlayer
     {
-        /// <summary>Wakes the TV and plays the card (as Play on Baird does).</summary>
-        Task PlayAsync(HomeCard card);
+        /// <summary>Wakes the TV and plays the card (as Play on Baird does). <paramref name="show"/>: the page an episode was played from, whose
+        /// episodes Up next then offers (as the TV's show page does); without it the TV finds the episode's show itself.</summary>
+        Task PlayAsync(HomeCard card, ShowDetails? show = null);
 
         /// <summary>Wakes the TV and tunes to the channel.</summary>
         Task WatchAsync(Channel channel);
@@ -43,8 +44,8 @@ namespace Baird.NewUi.Remote
         /// <summary>A film, series or episode from the results, or a show page's own title.</summary>
         internal sealed record TitleRef(CatalogueTitle Title, HomeCard Card);
 
-        /// <summary>An episode row of a show page.</summary>
-        internal sealed record EpisodeRef(HomeCard Card, CatalogueTitle Series);
+        /// <summary>An episode row of a show page (the page as it was sent, for Up next).</summary>
+        internal sealed record EpisodeRef(HomeCard Card, ShowDetails Show);
 
         /// <summary>A guide listing from the results ("On TV").</summary>
         internal sealed record ListingRef(Channel Channel, Programme Programme);
@@ -185,7 +186,7 @@ namespace Baird.NewUi.Remote
             else if (_refs.TryGet<EpisodeRef>(r.Ref, out var e))
             {
                 var code = e.Card.Code;
-                await PageAsync(link, r.Id, PageRef(e.Series), e.Series, x => x.Code == code).ConfigureAwait(false);
+                await PageAsync(link, r.Id, PageRef(e.Show.Title), e.Show.Title, x => x.Code == code).ConfigureAwait(false);
             }
             else if (_refs.TryGet<Channel>(r.Ref, out _) || _refs.TryGet<ListingRef>(r.Ref, out _))
                 Send(link, r.Id, new Outcome(false, "Channels don't have a page on the phone yet — tap to watch."));
@@ -217,7 +218,7 @@ namespace Baird.NewUi.Remote
             var seasons = d.Seasons.Select(s => new PhoneSeason(s.Number, s.Label, s.StateLabel, s.State == SeasonState.Missing, s.Episodes.Select(e =>
             {
                 var card = ShowActions.EpisodeCard(d, e);
-                var @ref = _refs.Add(new EpisodeRef(card, t), $"episode:{CatalogueSearch.IdentityOf(t)}:{e.Season}:{e.Number}");
+                var @ref = _refs.Add(new EpisodeRef(card, d), $"episode:{CatalogueSearch.IdentityOf(t)}:{e.Season}:{e.Number}");
                 if (focused == null && focus?.Invoke(e) == true) focused = @ref;
                 return new PhoneEpisode(@ref, e.Number, e.Label, card.Sublabel, card.Progress, e.Watched, StateOf(e, card),
                     CardActionsOf(card).Select(Wire).OfType<PhoneAction>().ToList());
@@ -296,23 +297,23 @@ namespace Baird.NewUi.Remote
         {
             if (_refs.TryGet<Channel>(@ref, out var channel)) return await WatchAsync(channel).ConfigureAwait(false);
             if (_refs.TryGet<ListingRef>(@ref, out var listing)) return await WatchListingAsync(listing).ConfigureAwait(false);
-            if (_refs.TryGet<EpisodeRef>(@ref, out var episode)) return await PlayEpisodeAsync(episode.Card).ConfigureAwait(false);
+            if (_refs.TryGet<EpisodeRef>(@ref, out var episode)) return await PlayEpisodeAsync(episode.Card, episode.Show).ConfigureAwait(false);
             if (!_refs.TryGet<TitleRef>(@ref, out var t)) return new(false, OutOfDate);
             if (t.Title.Kind == TitleKind.Episode) return await PlayEpisodeAsync(t.Card).ConfigureAwait(false);
             var d = await _shows.DetailsAsync(t.Title).ConfigureAwait(false);
             var play = ShowActionsOf(d).FirstOrDefault(a => a.Kind == TitleActionKind.Play);
-            return play == null ? new(false, $"There's nothing of {t.Title.Name} to play.") : await StartAsync(CardOf(d, play)).ConfigureAwait(false);
+            return play == null ? new(false, $"There's nothing of {t.Title.Name} to play.") : await StartAsync(CardOf(d, play), d).ConfigureAwait(false);
         }
 
-        private async Task<Outcome> PlayEpisodeAsync(HomeCard card) =>
+        private async Task<Outcome> PlayEpisodeAsync(HomeCard card, ShowDetails? show = null) =>
             CardActionsOf(card).Any(a => a.Kind is CardActionKind.Resume or CardActionKind.Play)
-                ? await StartAsync(card).ConfigureAwait(false)
+                ? await StartAsync(card, show).ConfigureAwait(false)
                 : new(false, $"{card.Label} can't be played.");
 
-        private async Task<Outcome> StartAsync(HomeCard card)
+        private async Task<Outcome> StartAsync(HomeCard card, ShowDetails? page = null)
         {
             var name = card.Kind == CardKind.Episode && card.Show is { Length: > 0 } show && card.Code != null ? $"{show} {card.Code}" : card.Label;
-            await _player.PlayAsync(card).ConfigureAwait(false);
+            await _player.PlayAsync(card, page).ConfigureAwait(false);
             return new(true, $"Playing {name} on the TV.");
         }
 
@@ -337,7 +338,7 @@ namespace Baird.NewUi.Remote
                 return r.Action == "watch" ? await WatchAsync(channel).ConfigureAwait(false) : NotOffered(channel.Name);
             if (_refs.TryGet<ListingRef>(r.Ref, out var listing))
                 return r.Action == "watch" ? await WatchListingAsync(listing).ConfigureAwait(false) : NotOffered(listing.Programme.Title);
-            if (_refs.TryGet<EpisodeRef>(r.Ref, out var episode)) return await CardActAsync(episode.Card, r).ConfigureAwait(false);
+            if (_refs.TryGet<EpisodeRef>(r.Ref, out var episode)) return await CardActAsync(episode.Card, r, episode.Show).ConfigureAwait(false);
             if (!_refs.TryGet<TitleRef>(r.Ref, out var t)) return new(false, OutOfDate);
             if (t.Title.Kind == TitleKind.Episode) return await CardActAsync(t.Card, r).ConfigureAwait(false);
             return await TitleActAsync(t.Title, r).ConfigureAwait(false);
@@ -355,7 +356,7 @@ namespace Baird.NewUi.Remote
             switch (a.Kind)
             {
                 case TitleActionKind.Play:
-                    return await StartAsync(CardOf(d, a)).ConfigureAwait(false);
+                    return await StartAsync(CardOf(d, a), d).ConfigureAwait(false);
                 case TitleActionKind.RequestSeasons:
                     {
                         // Only seasons that are missing (as the TV's Request… sheet offers); a film has none to choose.
@@ -385,7 +386,7 @@ namespace Baird.NewUi.Remote
         }
 
         /// <summary>An episode's action (or an episode result's), as holding OK on it offers.</summary>
-        private async Task<Outcome> CardActAsync(HomeCard card, ActionRequest r)
+        private async Task<Outcome> CardActAsync(HomeCard card, ActionRequest r, ShowDetails? show = null)
         {
             var a = CardActionsOf(card).FirstOrDefault(x => Asks(r.Action, WireId(x)));
             if (a == null) return NotOffered(card.Label);
@@ -393,9 +394,9 @@ namespace Baird.NewUi.Remote
             {
                 case CardActionKind.Resume:
                 case CardActionKind.Play:
-                    return await StartAsync(card).ConfigureAwait(false);
+                    return await StartAsync(card, show).ConfigureAwait(false);
                 case CardActionKind.PlayFromStart:
-                    return await StartAsync(card with { Resume = TimeSpan.Zero }).ConfigureAwait(false);
+                    return await StartAsync(card with { Resume = TimeSpan.Zero }, show).ConfigureAwait(false);
                 case CardActionKind.Watchlist:
                     {
                         var on = await _shows.ToggleWatchlistAsync(ShowData.FromCard(card)).ConfigureAwait(false);

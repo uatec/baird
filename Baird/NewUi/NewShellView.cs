@@ -481,9 +481,17 @@ namespace Baird.NewUi
             if (phonesOn)
             {
                 // The phone remote: its sockets live with the server; what they drive is attached once Baird is on screen.
-                _remoteHub = new RemoteHub(cmd => _phoneRemote?.Handle(cmd));
+                // The phone app: search, show pages, play and actions over the same sockets, answered from the TV's own adapters and rules.
+                var refs = new PhoneRefs();
+                var phonePlayer = new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run()));
+                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs);
+                // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.
+                var phoneArt = Controls.BoundedImageLoader.Current?.Disk is { } disk ? new PhoneArt(disk, PhoneArt.HttpFetchAsync, refs) : null;
+                // Called on the phone's reading thread, in order: never block it.
+                _remoteHub = new RemoteHub(cmd => _phoneRemote?.Handle(cmd), (link, r) => _ = phoneApp.HandleAsync(link, r));
                 pairings.Forgotten += _remoteHub.CloseAll;
-                _phones = new CastServer(new CastApi(pairings, link => PlayFromPhoneAsync(link, router), CastApi.FindShortcut, () => config["Baird:ShortcutLink"], _remoteHub), phonePort);
+                _phones = new CastServer(new CastApi(pairings, link => PlayFromPhoneAsync(link, router), CastApi.FindShortcut, () => config["Baird:ShortcutLink"], _remoteHub,
+                    phoneArt != null ? phoneArt.GetAsync : null), phonePort);
                 _phones.Start();
             }
 

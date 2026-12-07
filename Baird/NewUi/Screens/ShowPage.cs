@@ -357,22 +357,9 @@ namespace Baird.NewUi.Screens
         /// <summary>Plays an episode, telling the player the show's order so the end card can offer the next one.</summary>
         private void PlayEpisode(Episode e)
         {
-            if (_details != null)
-            {
-                var playable = _details.Seasons.SelectMany(s => s.Episodes).Where(x => x.State == EpisodeState.Available && x.Source != null).ToList();
-                _ctx.Following = playable.Select(EpisodeCard).ToList();
-                _ctx.FollowingShow = _title.Name;
-                _ctx.FollowingInfo = playable.Zip(_ctx.Following).GroupBy(x => x.Second.Id).ToDictionary(g => g.Key, g => (EpisodeTitle(g.First().First), EpisodeMeta(g.First().First)));
-            }
+            if (_details != null) _ctx.Follow(_details, _title.Name);
             _ctx.Activate(EpisodeCard(e));
         }
-
-        /// <summary>"The Variant" (the label without its number).</summary>
-        private static string EpisodeTitle(Episode e) => e.Label.StartsWith($"{e.Number}. ", StringComparison.Ordinal) ? e.Label[$"{e.Number}. ".Length..] : e.Label;
-
-        /// <summary>"Season 1, episode 2 · 45 min".</summary>
-        private static string EpisodeMeta(Episode e) =>
-            $"Season {e.Season}, episode {e.Number}{(e.Source?.Duration is { TotalMinutes: >= 1 } d ? $" · {d.TotalMinutes:0} min" : "")}";
 
         private HomeCard EpisodeCard(Episode e) => Adapters.ShowActions.EpisodeCard(_details!, e);
 
