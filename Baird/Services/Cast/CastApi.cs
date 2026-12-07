@@ -22,8 +22,8 @@ namespace Baird.Services.Cast
     /// <item>GET /phone/&lt;token&gt; — what the TV's code opens in the camera: a button that adds the "Play on Baird" Shortcut.</item>
     /// <item>GET /shortcut — the signed Shortcut file.</item>
     /// <item>POST /phone/&lt;token&gt; — {"url": "…"} (or the link as plain text): plays it.</item>
-    /// <item>GET /phone/&lt;token&gt;/remote — the phone remote (with its manifest.webmanifest and icon.png beside it, so it
-    /// can be added to the home screen); its WebSocket is /phone/&lt;token&gt;/remote/ws, which <see cref="CastServer"/> upgrades.</item>
+    /// <item>GET /phone/&lt;token&gt;/remote — the phone app, Search and Remote (its app.js and app.css, manifest.webmanifest and
+    /// icon.png beside it, so it can be added to the home screen); its WebSocket is /phone/&lt;token&gt;/remote/ws, which <see cref="CastServer"/> upgrades.</item>
     /// </list>
     /// One code does both: the camera opens it to install the Shortcut, and the Shortcut scans the same code on its first run
     /// and keeps the address, token and all. The token is in the path rather than a header: on plain HTTP it's no more exposed
@@ -113,6 +113,12 @@ namespace Baird.Services.Cast
                         return new CastResponse(200, "text/html; charset=utf-8", RemotePage.Value);
                     case ("GET", "remote/manifest.webmanifest"): return Manifest(token);
                     case ("GET", "remote/icon.png"): return new CastResponse(200, "image/png", RemoteIcon.Value);
+                    case ("GET", "remote/app.js"):
+                        if (!_pairings.Accept(token)) return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more.</p>"));
+                        return new CastResponse(200, "text/javascript; charset=utf-8", AppScript.Value);
+                    case ("GET", "remote/app.css"):
+                        if (!_pairings.Accept(token)) return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more.</p>"));
+                        return new CastResponse(200, "text/css; charset=utf-8", AppStyle.Value);
                     case ("GET", var sub) when sub.StartsWith("remote/art/", StringComparison.Ordinal):
                         if (!_pairings.Accept(token)) return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more.</p>"));
                         var picture = _art == null ? null : await _art(Uri.UnescapeDataString(sub["remote/art/".Length..])).ConfigureAwait(false);
@@ -181,6 +187,8 @@ namespace Baird.Services.Cast
 
         private static readonly Lazy<byte[]> RemotePage = new(() => Resource("phone-remote.html"));
         private static readonly Lazy<byte[]> RemoteIcon = new(() => Resource("phone-remote-icon.png"));
+        private static readonly Lazy<byte[]> AppScript = new(() => Resource("phone-app.js"));
+        private static readonly Lazy<byte[]> AppStyle = new(() => Resource("phone-app.css"));
 
         private static byte[] Resource(string name)
         {

@@ -43,6 +43,8 @@
     <EmbeddedResource Include="Resources/netflix-search-query.json" />
     <EmbeddedResource Include="Resources/phone-remote.html" />
     <EmbeddedResource Include="Resources/phone-remote-icon.png" />
+    <EmbeddedResource Include="Resources/phone-app.js" />
+    <EmbeddedResource Include="Resources/phone-app.css" />
     <AvaloniaResource Include="Assets/**" />
   </ItemGroup>
 

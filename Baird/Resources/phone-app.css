@@ -1,0 +1,213 @@
+/* The phone app: Search (results and show pages) and Remote tabs, dark like the TV. */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: #0a0a0c; color: #f4f4f6; font: 15px -apple-system, system-ui, sans-serif;
+  overflow: hidden; overscroll-behavior: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; touch-action: manipulation; }
+
+#app { height: 100%; display: flex; flex-direction: column; }
+.view { flex: 1; min-height: 0; position: relative; }
+.pane {
+  position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left));
+}
+
+/* ---- Tabs ------------------------------------------------------------------------------------------------------- */
+#tabs {
+  display: flex; border-top: 1px solid #222; background: #0d0d10;
+  padding: 0 env(safe-area-inset-right) max(8px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+}
+#tabs button { flex: 1; border: 0; background: none; padding: 8px 0 6px; color: #8a8a92; font-size: 11px; }
+#tabs button b { display: block; font-size: 20px; font-weight: 400; line-height: 1.2; }
+#tabs button.on { color: #fff; font-weight: 600; }
+
+/* ---- Toast and sheets ------------------------------------------------------------------------------------------- */
+#toast {
+  position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20;
+  max-width: calc(100% - 40px); padding: 10px 16px; border-radius: 14px; background: #f4f4f6; color: #0a0a0c;
+  font-size: 14px; font-weight: 600; text-align: center; box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
+}
+#sheet { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, .6); display: flex; align-items: flex-end; }
+#sheet-panel {
+  width: 100%; max-height: 80%; overflow-y: auto; background: #16161a; border-radius: 18px 18px 0 0;
+  padding: 18px 16px max(16px, env(safe-area-inset-bottom));
+}
+#sheet-panel h2 { font-size: 17px; margin: 0 0 12px; }
+#sheet-panel p { margin: 0 0 14px; line-height: 1.4; color: #c8c8d0; }
+.choice { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-bottom: 1px solid #222; font-size: 15px; }
+.choice input { width: 20px; height: 20px; accent-color: #f4f4f6; }
+
+/* Buttons on the search side (the remote has its own, below). */
+.btn {
+  display: block; width: 100%; border: 0; border-radius: 12px; padding: 13px; margin: 8px 0 0; background: #1d1d22; color: #f4f4f6;
+  font-size: 15px; font-weight: 600; text-align: center;
+}
+.btn.primary { background: #f4f4f6; color: #0a0a0c; font-weight: 700; }
+.btn.danger { background: #5a1f22; color: #ffd9d9; }
+.btn:active { opacity: .7; }
+.btn:disabled { opacity: .4; }
+.btn.off { background: #141418; color: #8a8a92; font-weight: 500; }
+
+/* ---- Search ----------------------------------------------------------------------------------------------------- */
+#results-pane h1 { font-size: 24px; margin: 4px 2px 10px; }
+#search-field {
+  width: 100%; border: 0; border-radius: 12px; padding: 11px 14px; background: #1d1d22; color: #f4f4f6;
+  font: inherit; font-size: 16px; /* 16px stops iOS zooming in on focus */
+  -webkit-user-select: text; user-select: text; outline: none; -webkit-appearance: none; appearance: none;
+}
+#search-field:focus { box-shadow: 0 0 0 2px #3a3a42; }
+#search-field::placeholder { color: #6a6a72; }
+.status { color: #8a8a92; font-size: 13px; margin: 10px 4px 0; min-height: 1.2em; }
+.status:empty { display: none; }
+.empty { color: #8a8a92; text-align: center; margin: 40px 16px; line-height: 1.4; }
+.group { font-weight: 600; font-size: 14px; margin: 18px 4px 4px; color: #c8c8d0; }
+
+.res {
+  display: flex; gap: 12px; align-items: center; width: 100%; padding: 8px 4px; border: 0; border-bottom: 1px solid #18181c;
+  background: none; text-align: left;
+}
+.res:active { background: #141418; }
+.res.later { opacity: .55; }
+.res .meta { flex: 1; min-width: 0; }
+.res .meta b, .ep .meta b { display: block; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res .meta span, .ep .meta span { display: block; color: #8a8a92; font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge {
+  flex: 0 0 auto; font-size: 11px; padding: 3px 8px; border-radius: 10px; background: #25252b; color: #c8c8d0; white-space: nowrap;
+}
+.live { color: #ff6b6b; font-size: 12px; font-weight: 700; }
+
+/* Artwork: the picture over a placeholder, which shows when there is none (or it fails). */
+.art {
+  position: relative; flex: 0 0 auto; overflow: hidden; border-radius: 6px; background: linear-gradient(135deg, #3a2f5c, #1d2b45);
+  display: flex; align-items: center; justify-content: center; color: #c8c8d0; font-weight: 700; font-size: 12px;
+}
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.art.poster { width: 46px; height: 68px; }
+.art.wide { width: 86px; height: 48px; }
+.art.square { width: 46px; height: 46px; border-radius: 10px; background: #25252b; }
+.art.square img { object-fit: contain; padding: 4px; }
+.art .bar, .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, .2); }
+.bar i { display: block; height: 100%; background: #fff; border-radius: 0 2px 2px 0; }
+
+/* ---- Show page -------------------------------------------------------------------------------------------------- */
+#show-pane { padding-top: 0; padding-left: 0; padding-right: 0; }
+.back {
+  position: sticky; top: 0; z-index: 2; margin: 0; border: 0; padding: max(12px, env(safe-area-inset-top)) 16px 10px;
+  background: linear-gradient(#0a0a0c, rgba(10, 10, 12, .85) 70%, rgba(10, 10, 12, 0)); color: #f4f4f6; font-size: 16px; font-weight: 600;
+  width: 100%; text-align: left;
+}
+.hero {
+  position: relative; margin-top: -48px; min-height: 230px; display: flex; flex-direction: column; justify-content: flex-end;
+  padding: 60px 16px 12px; background: linear-gradient(180deg, #3a2f5c, #0a0a0c); overflow: hidden;
+}
+.hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10, 10, 12, 0) 30%, #0a0a0c); }
+.hero h1, .hero .sub { position: relative; z-index: 1; margin: 0; }
+.hero h1 { font-size: 26px; line-height: 1.15; }
+.hero .sub { color: #b0b0ba; font-size: 13px; margin-top: 4px; }
+.page-body { padding: 0 16px; }
+.info { margin: 8px 0 0; padding: 12px; border-radius: 12px; background: #141418; color: #8a8a92; text-align: center; font-size: 14px; }
+.synopsis {
+  color: #b0b0ba; font-size: 14px; line-height: 1.45; margin: 14px 0 0;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.synopsis.open { display: block; }
+.loading { color: #8a8a92; font-size: 13px; margin: 14px 0 0; }
+
+.seasons { display: flex; gap: 8px; overflow-x: auto; margin: 22px -16px 0; padding: 0 16px 4px; scrollbar-width: none; }
+.seasons::-webkit-scrollbar { display: none; }
+.seasons button {
+  flex: 0 0 auto; border: 0; border-radius: 16px; padding: 7px 14px; background: #1d1d22; color: #c8c8d0; font-size: 14px; white-space: nowrap;
+}
+.seasons button.missing { color: #6a6a72; }
+.seasons button.on { background: #f4f4f6; color: #0a0a0c; font-weight: 600; }
+.season-state { color: #8a8a92; font-size: 13px; margin: 10px 2px 4px; }
+
+.ep { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #18181c; }
+.ep.focus { background: #15151a; border-radius: 10px; }
+.ep .meta { flex: 1; min-width: 0; }
+.ep.unavailable .meta b, .ep.unavailable .art { opacity: .45; }
+.ep .watched { position: absolute; top: 3px; right: 4px; font-size: 12px; color: #fff; text-shadow: 0 0 3px #000; }
+.ep .more {
+  flex: 0 0 auto; width: 40px; height: 36px; border: 0; border-radius: 10px; background: #1d1d22; color: #f4f4f6; font-size: 18px;
+}
+
+/* ---- Remote ------------------------------------------------------------------------------------------------------ */
+#remote {
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left));
+}
+
+#remote header { position: relative; padding: 4px 4px 0; }
+#title { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#title.none { color: #9a9aa2; font-weight: 400; }
+#subtitle { color: #9a9aa2; font-size: 13px; margin-top: 2px; min-height: 1.2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#offline {
+  position: absolute; inset: -4px; display: flex; align-items: center; justify-content: center;
+  background: rgba(10, 10, 12, .88); border-radius: 12px; color: #f4f4f6; font-weight: 600;
+}
+#gone { margin: auto; max-width: 22em; padding: 0 8px; text-align: center; line-height: 1.4; }
+
+#scrub { padding-top: 14px; touch-action: none; }
+#track { position: relative; height: 28px; }
+#rail, #fill { position: absolute; left: 0; top: 11px; height: 6px; border-radius: 3px; }
+#rail { right: 0; background: #2a2a30; }
+#fill { width: 0; background: #f4f4f6; }
+#knob {
+  position: absolute; top: 4px; left: 0; width: 20px; height: 20px; margin-left: -10px; border-radius: 10px;
+  background: #fff; box-shadow: 0 0 0 4px rgba(255, 255, 255, .15);
+}
+#scrub.dragging #knob { transform: scale(1.25); }
+#target {
+  position: absolute; bottom: 30px; left: 0; transform: translateX(-50%); padding: 3px 8px; border-radius: 8px;
+  background: #f4f4f6; color: #0a0a0c; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#labels { display: flex; justify-content: space-between; gap: 8px; color: #9a9aa2; font-size: 12px; font-variant-numeric: tabular-nums; }
+#labels span { white-space: nowrap; }
+
+#surface { position: relative; flex: 1; min-height: 160px; }
+#touchpad {
+  position: absolute; inset: 0; border-radius: 22px; background: linear-gradient(#18181d, #121216);
+  display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.7;
+  color: #55555e; font-size: 13px; touch-action: none; transition: background .1s;
+}
+#touchpad.pressed { background: linear-gradient(#26262d, #1d1d23); }
+#digits {
+  position: absolute; inset: 0; padding: 46px 10px 10px; display: grid; gap: 10px;
+  grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr);
+}
+#digits .zero { grid-column: 2; }
+#remote #mode {
+  position: absolute; top: 8px; right: 8px; z-index: 1; padding: 7px 12px; min-width: 0; border-radius: 10px;
+  font-size: 13px; font-weight: 600; background: #2a2a30;
+}
+
+#remote .row { display: flex; gap: 10px; }
+#remote button {
+  flex: 1; min-width: 0; border: 0; border-radius: 14px; padding: 13px 0; background: #1d1d22; color: #f4f4f6;
+  font: inherit; font-size: 15px; touch-action: manipulation; transition: background .1s;
+}
+#remote button.big { font-size: 19px; }
+#remote button.pressed { background: #3a3a42; }
+#remote #digits button { font-size: 24px; font-variant-numeric: tabular-nums; }
+
+/* The keyboard field only sends; what it shows (over it) is the TV's text from Baird, else a prompt. */
+#keyboard { position: relative; display: block; }
+#kb {
+  width: 100%; border: 0; border-radius: 14px; padding: 14px; background: #1d1d22;
+  color: transparent; caret-color: transparent; font: inherit; font-size: 16px; /* 16px stops iOS zooming in on focus */
+  -webkit-user-select: text; user-select: text; outline: none;
+}
+#kb:focus { box-shadow: 0 0 0 2px #3a3a42; }
+#kbhint {
+  position: absolute; inset: 0; padding: 14px; display: flex; gap: 10px; justify-content: space-between;
+  color: #9a9aa2; pointer-events: none; font-size: 16px;
+}
+#kbtext { flex: 1; min-width: 0; overflow: hidden; white-space: pre; font-variant-numeric: tabular-nums; }
+#kbtext.tv { color: #f4f4f6; }
+#kbtext .hint { color: #9a9aa2; }
+#kbtext .hint.error { color: #ff6b6b; }

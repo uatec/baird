@@ -297,8 +297,34 @@ namespace Baird.Tests.Services
         {
             var token = _pairings.Issue();
             var page = Encoding.UTF8.GetString((await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote", ""))).Body);
-            foreach (var part in new[] { "id=\"touchpad\"", "id=\"digits\"", "id=\"scrub\"", "id=\"echo\"", "autocorrect=\"off\"", "rel=\"manifest\"", "\"chup\"", "\"power\"", "\"mute\"" })
+            foreach (var part in new[] { "id=\"touchpad\"", "id=\"digits\"", "id=\"scrub\"", "id=\"kb\"", "autocorrect=\"off\"", "rel=\"manifest\"", "\"chup\"", "\"power\"", "\"mute\"" })
                 Assert.Contains(part, page);
+            Assert.DoesNotContain("id=\"echo\"", page); // the TV's text shows inside the keyboard field now
+        }
+
+        [Fact]
+        public async Task App_page_has_tabs_and_search()
+        {
+            var token = _pairings.Issue();
+            var page = Encoding.UTF8.GetString((await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote", ""))).Body);
+            foreach (var part in new[] { "id=\"tab-search\"", "id=\"tab-remote\"", "id=\"search-field\"", "src=\"app.js\"", "href=\"app.css\"" })
+                Assert.Contains(part, page);
+        }
+
+        [Fact]
+        public async Task App_js_and_css_served_to_paired_phones_only()
+        {
+            var token = _pairings.Issue();
+            var js = await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/app.js", ""));
+            Assert.Equal(200, js.Status);
+            Assert.StartsWith("text/javascript", js.ContentType);
+            Assert.Contains("\"search\"", Encoding.UTF8.GetString(js.Body));
+            var css = await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/app.css", ""));
+            Assert.Equal(200, css.Status);
+            Assert.StartsWith("text/css", css.ContentType);
+
+            Assert.Equal(403, (await Api().HandleAsync(new CastRequest("GET", "/phone/nope/remote/app.js", ""))).Status);
+            Assert.Equal(403, (await Api().HandleAsync(new CastRequest("GET", "/phone/nope/remote/app.css", ""))).Status);
         }
 
         [Fact]
