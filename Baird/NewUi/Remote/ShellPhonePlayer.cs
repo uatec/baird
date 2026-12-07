@@ -24,6 +24,7 @@ namespace Baird.NewUi.Remote
 
         public Task PlayAsync(HomeCard card, ShowDetails? show = null) => OnUiAsync(() =>
         {
+            if (card.StreamUrl == null) throw new InvalidOperationException($"{card.Label} has nothing to play.");
             _wake();
             if (card.Kind == CardKind.Episode && show != null) _ctx.Follow(show, show.Title.Name);
             _ctx.PlayItem(card);

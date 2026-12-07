@@ -71,6 +71,14 @@ namespace Baird.Tests.NewUi
         private static HomeCard Film(string id) => new(CardKind.Film, id, "Alien", null, null, null, null, "Jellyfin", PlayVia.Mpv, $"http://stream/{id}");
 
         [Fact]
+        public async Task Play_without_a_stream_faults_and_leaves_the_TV_alone()
+        {
+            var rig = new Rig();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Player.PlayAsync(Film("alien") with { StreamUrl = null }));
+            Assert.Null(rig.Ctx.Playback.Current);
+        }
+
+        [Fact]
         public async Task Play_wakes_then_plays_on_the_ui_thread()
         {
             var rig = new Rig();

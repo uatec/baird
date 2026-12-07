@@ -229,9 +229,17 @@
     field.blur(); // put the keyboard away to see the results
   });
 
+  /** What a card's internal badge code reads as; codes not listed here stay hidden. */
+  function badgeText(code) {
+    if (code === "playing") return "On the TV";
+    if (code === "get") return "Get it";
+    const m = /^dl:(\d+(?:\.\d+)?)$/.exec(code || "");
+    return m ? "Downloading " + Math.round(Number(m[1])) + "%" : "";
+  }
+
   /** Sends the field's search (unless it's the one on screen); results from any earlier one are ignored from now on. */
   function runSearch(again) {
-    const q = field.value.trim();
+    const q = field.value.trim().slice(0, 200);
     if (!again && q === search.query && search.id) return;
     search.query = q;
     search.error = "";
@@ -293,7 +301,8 @@
     meta.appendChild(el("b", null, item.title));
     if (item.sub) meta.appendChild(el("span", null, item.sub));
     row.appendChild(meta);
-    if (item.badge) row.appendChild(el("span", "badge", item.badge));
+    const badge = badgeText(item.badge);
+    if (badge) row.appendChild(el("span", "badge", badge));
     if (item.kind === "listing" && item.now) row.appendChild(el("span", "live", "LIVE"));
     const watchable = item.kind === "channel" || item.kind === "listing";
     if (watchable && !item.now) row.classList.add("later"); // on later: nothing to do yet (reminders come with the guide)

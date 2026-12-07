@@ -248,6 +248,16 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Play_refuses_a_card_with_no_stream()
+        {
+            var rig = Build();
+            var results = await SearchAsync(rig, 1, "severance"); // only in Seerr: no source with a stream
+            var done = await DoneAsync(rig, new PlayRequest(2, RefOf(results, "Severance")), 2);
+            Assert.False(done.GetProperty("ok").GetBoolean());
+            Assert.Empty(rig.Player.Played);
+        }
+
+        [Fact]
         public async Task Play_film_plays_its_card()
         {
             var rig = Build();

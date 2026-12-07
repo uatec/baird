@@ -313,6 +313,7 @@ namespace Baird.NewUi.Remote
         private async Task<Outcome> StartAsync(HomeCard card, ShowDetails? page = null)
         {
             var name = card.Kind == CardKind.Episode && card.Show is { Length: > 0 } show && card.Code != null ? $"{show} {card.Code}" : card.Label;
+            if (card.Via == PlayVia.None || card.StreamUrl == null) return new(false, $"{name} can't be played.");
             await _player.PlayAsync(card, page).ConfigureAwait(false);
             return new(true, $"Playing {name} on the TV.");
         }
