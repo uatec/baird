@@ -145,6 +145,7 @@ namespace Baird.Services.Cast
                 ctx.Response.StatusCode = res.Status;
                 ctx.Response.ContentType = res.ContentType;
                 if (res.CacheControl != null) ctx.Response.AddHeader("Cache-Control", res.CacheControl);
+                if (res.NoSniff) ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");
                 if (res.FileName != null) ctx.Response.AddHeader("Content-Disposition", $"attachment; filename=\"{res.FileName}\"");
                 ctx.Response.ContentLength64 = res.Body.Length;
                 await ctx.Response.OutputStream.WriteAsync(res.Body).ConfigureAwait(false);

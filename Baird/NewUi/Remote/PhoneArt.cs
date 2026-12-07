@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.IO;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,46 +16,76 @@ namespace Baird.NewUi.Remote
     public sealed class PhoneArt
     {
         public static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(10);
+        public const int MaxBytes = 5 * 1024 * 1024;
+        public const int MaxConcurrentFetches = 4;
 
         private readonly IDiskImageStore _store;
-        private readonly Func<string, Task<byte[]?>> _fetch;
+        private readonly Func<string, CancellationToken, Task<byte[]?>> _fetch;
         private readonly PhoneRefs _refs;
         private readonly TimeSpan _timeout;
+        private readonly SemaphoreSlim _slots = new(MaxConcurrentFetches);
+        private readonly ConcurrentDictionary<string, Lazy<Task<byte[]?>>> _inFlight = new();
 
-        public PhoneArt(IDiskImageStore store, Func<string, Task<byte[]?>> fetch, PhoneRefs refs, TimeSpan? timeout = null)
+        /// <param name="fetch">Downloads a link; must stop when the token is cancelled (the timeout), and return null when there is no picture.</param>
+        public PhoneArt(IDiskImageStore store, Func<string, CancellationToken, Task<byte[]?>> fetch, PhoneRefs refs, TimeSpan? timeout = null)
         {
             _store = store; _fetch = fetch; _refs = refs; _timeout = timeout ?? FetchTimeout;
         }
 
-        private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+        // Some image hosts redirect (the TV's loader follows them too), but not far.
+        private static readonly HttpClient Http = new(new HttpClientHandler { MaxAutomaticRedirections = 3 }) { Timeout = Timeout.InfiniteTimeSpan };
 
-        /// <summary>Downloads a picture as the TV's loader does (plain GET; any token is in the link). Null when it is not there.</summary>
-        public static async Task<byte[]?> HttpFetchAsync(string url)
+        /// <summary>Downloads a picture (plain GET, any token is in the link), at most <see cref="MaxBytes"/>. Null when it is not there or too big.</summary>
+        public static async Task<byte[]?> HttpFetchAsync(string url, CancellationToken ct)
         {
-            using var res = await Http.GetAsync(url).ConfigureAwait(false);
-            return res.IsSuccessStatusCode ? await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false) : null;
+            using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode || res.Content.Headers.ContentLength > MaxBytes) return null;
+            await using var body = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16 * 1024];
+            int n;
+            while ((n = await body.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + n > MaxBytes) return null;
+                buffer.Write(chunk, 0, n);
+            }
+            return buffer.ToArray();
         }
 
-        /// <summary>The picture for a ref and its content type, or null when the ref is unknown, has no picture or the fetch fails.</summary>
+        /// <summary>The picture for a ref and its content type, or null when the ref is unknown, has no picture, or the fetch fails or gives something that is not a picture.</summary>
         public async Task<(byte[] Bytes, string ContentType)?> GetAsync(string @ref)
         {
             var url = ImageUrlOf(@ref);
             if (string.IsNullOrEmpty(url)) return null;
             try
             {
-                if (_store.TryRead(url, out var cached)) return (cached, ContentTypeOf(cached));
-                var fetch = _fetch(url);
-                if (await Task.WhenAny(fetch, Task.Delay(_timeout)).ConfigureAwait(false) != fetch) return null;
-                var bytes = await fetch.ConfigureAwait(false);
-                if (bytes == null || bytes.Length == 0) return null;
-                _store.Write(url, bytes);
-                return (bytes, ContentTypeOf(bytes));
+                if (_store.TryRead(url, out var cached) && ContentTypeOf(cached) is { } known) return (cached, known);
+                var bytes = await _inFlight.GetOrAdd(url, u => new Lazy<Task<byte[]?>>(() => FetchOnceAsync(u))).Value.ConfigureAwait(false);
+                return bytes != null && ContentTypeOf(bytes) is { } type ? (bytes, type) : null;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[PhoneArt] {ex.GetType().Name}: {ex.Message}");
+                Console.WriteLine($"[PhoneArt] {ex.GetType().Name}");
                 return null;
             }
+        }
+
+        /// <summary>One fetch per link however many phones ask, a few at a time, stopped at the timeout; a good picture is kept on disk.</summary>
+        private async Task<byte[]?> FetchOnceAsync(string url)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(_timeout);
+                byte[]? bytes;
+                await _slots.WaitAsync(cts.Token).ConfigureAwait(false);
+                try { bytes = await _fetch(url, cts.Token).ConfigureAwait(false); }
+                finally { _slots.Release(); }
+                if (bytes == null || bytes.Length > MaxBytes || ContentTypeOf(bytes) == null) return null;
+                try { _store.Write(url, bytes); }
+                catch (Exception ex) { Console.WriteLine($"[PhoneArt] Not cached: {ex.GetType().Name}"); }
+                return bytes;
+            }
+            finally { _inFlight.TryRemove(url, out _); }
         }
 
         private string? ImageUrlOf(string @ref)
@@ -65,12 +97,13 @@ namespace Baird.NewUi.Remote
             return null;
         }
 
-        /// <summary>From the first bytes: PNG, WebP or JPEG (also the default, as most artwork is).</summary>
-        public static string ContentTypeOf(byte[] b)
+        /// <summary>From the first bytes: PNG, WebP or JPEG; null for anything else (never served).</summary>
+        public static string? ContentTypeOf(byte[] b)
         {
             if (b.Length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return "image/png";
             if (b.Length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "image/webp";
-            return "image/jpeg";
+            if (b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return "image/jpeg";
+            return null;
         }
     }
 }

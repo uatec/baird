@@ -11,7 +11,7 @@ namespace Baird.Services.Cast
 {
     public sealed record CastRequest(string Method, string Path, string Body);
 
-    public sealed record CastResponse(int Status, string ContentType, byte[] Body, string? FileName = null, string? CacheControl = null)
+    public sealed record CastResponse(int Status, string ContentType, byte[] Body, string? FileName = null, string? CacheControl = null, bool NoSniff = false)
     {
         public static CastResponse Html(int status, string html) => new(status, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html));
     }
@@ -117,7 +117,7 @@ namespace Baird.Services.Cast
                         if (!_pairings.Accept(token)) return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more.</p>"));
                         var picture = _art == null ? null : await _art(Uri.UnescapeDataString(sub["remote/art/".Length..])).ConfigureAwait(false);
                         return picture is { } p
-                            ? new CastResponse(200, p.ContentType, p.Bytes, CacheControl: "max-age=86400")
+                            ? new CastResponse(200, p.ContentType, p.Bytes, CacheControl: "private, max-age=86400", NoSniff: true)
                             : CastResponse.Html(404, Page("Not found", "<p>Nothing here.</p>"));
                 }
             }

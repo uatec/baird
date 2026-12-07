@@ -260,7 +260,8 @@ namespace Baird.Tests.Services
             Assert.Equal("image/png", res.ContentType);
             Assert.Equal(new byte[] { 1, 2, 3 }, res.Body);
             Assert.Equal("abc123", asked);
-            Assert.Equal("max-age=86400", res.CacheControl);
+            Assert.Equal("private, max-age=86400", res.CacheControl);
+            Assert.True(res.NoSniff);
         }
 
         [Fact]
