@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Baird.Models;
 
@@ -17,20 +18,31 @@ namespace Baird.Services
         event EventHandler? WatchlistUpdated;
     }
 
+    /// <summary>
+    /// The watchlist, kept in ~/.baird/watchlist.json. Used from the UI thread (the TV) and from pool threads (the phone app), so
+    /// the set is only touched under a lock, and saves are one at a time, each writing the latest state.
+    /// </summary>
     public class JsonWatchlistService : IWatchlistService
     {
         private readonly string _filePath;
-        private HashSet<string> _watchlistCache;
+        private readonly HashSet<string> _watchlistCache;
+        private readonly object _gate = new();
+        private readonly SemaphoreSlim _saving = new(1, 1);
         public event EventHandler? WatchlistUpdated;
 
         public JsonWatchlistService()
+            : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird", "watchlist.json"))
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird");
-            if (!Directory.Exists(folder))
+        }
+
+        public JsonWatchlistService(string filePath)
+        {
+            var folder = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(folder) && !Directory.Exists(folder))
             {
                 Directory.CreateDirectory(folder);
             }
-            _filePath = Path.Combine(folder, "watchlist.json");
+            _filePath = filePath;
             _watchlistCache = LoadWatchlist();
         }
 
@@ -52,29 +64,35 @@ namespace Baird.Services
 
         private async Task SaveWatchlistAsync()
         {
+            await _saving.WaitAsync();
             try
             {
-                var json = JsonSerializer.Serialize(_watchlistCache.ToList(), BairdJsonContext.Default.ListString);
+                List<string> snapshot;
+                lock (_gate) snapshot = _watchlistCache.ToList(); // taken once it's this save's turn: the latest state
+                var json = JsonSerializer.Serialize(snapshot, BairdJsonContext.Default.ListString);
                 await File.WriteAllTextAsync(_filePath, json);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[WatchlistService] Error saving watchlist: {ex}");
             }
+            finally { _saving.Release(); }
         }
 
         public async Task AddAsync(string id)
         {
-            if (IsOnWatchlist(id)) return;
-
-            _watchlistCache.Add(id);
+            bool added;
+            lock (_gate) added = _watchlistCache.Add(id);
+            if (!added) return;
             await SaveWatchlistAsync();
             WatchlistUpdated?.Invoke(this, EventArgs.Empty);
         }
 
         public async Task RemoveAsync(string id)
         {
-            if (_watchlistCache.Remove(id))
+            bool removed;
+            lock (_gate) removed = _watchlistCache.Remove(id);
+            if (removed)
             {
                 await SaveWatchlistAsync();
                 WatchlistUpdated?.Invoke(this, EventArgs.Empty);
@@ -83,12 +101,12 @@ namespace Baird.Services
 
         public Task<HashSet<string>> GetWatchlistIdsAsync()
         {
-            return Task.FromResult(new HashSet<string>(_watchlistCache));
+            lock (_gate) return Task.FromResult(new HashSet<string>(_watchlistCache));
         }
 
         public bool IsOnWatchlist(string id)
         {
-            return _watchlistCache.Contains(id);
+            lock (_gate) return _watchlistCache.Contains(id);
         }
     }
 }

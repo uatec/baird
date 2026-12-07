@@ -107,9 +107,12 @@ namespace Baird.NewUi.Remote
         {
             var state = _links.GetValue(link, _ => new LinkState());
             var cts = new CancellationTokenSource();
-            CancellationTokenSource? older;
-            lock (state) { older = state.Search; state.Search = cts; }
-            older?.Cancel();
+            lock (state)
+            {
+                // Under the lock, so the older search can't have disposed its source yet; CancelAsync runs its callbacks elsewhere.
+                _ = state.Search?.CancelAsync();
+                state.Search = cts;
+            }
             var ct = cts.Token;
             var gate = new object();
             var finished = false;
@@ -132,7 +135,11 @@ namespace Baird.NewUi.Remote
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { } // the phone has moved on: nothing to say
             finally
             {
-                lock (state) if (state.Search == cts) state.Search = null;
+                lock (state)
+                {
+                    if (state.Search == cts) state.Search = null;
+                    cts.Dispose(); // superseded or finished: nobody cancels it any more (that happens under this lock)
+                }
             }
         }
 
@@ -353,14 +360,21 @@ namespace Baird.NewUi.Remote
                     {
                         // Only seasons that are missing (as the TV's Request… sheet offers); a film has none to choose.
                         var seasons = t.Kind == TitleKind.Series ? r.Seasons?.Where(n => d.MissingSeasons.Contains(n)).Distinct().ToList() : null;
+                        if (seasons is { Count: 0 }) return new(false, "Nothing left to request: those seasons are in the library or on their way.");
                         var (ok, message) = await _shows.RequestAsync(d, seasons).ConfigureAwait(false);
-                        if (ok) _player.LibraryChanged(); // Home's and Search's Downloads read it again, as after a request on the TV
-                        return new(ok, message);
+                        if (!ok)
+                        {
+                            // What Seerr said stays in the log: the phone isn't shown a server's words.
+                            Console.WriteLine($"[PhoneApp] Request of {t.Name} failed: {message}");
+                            return new(false, "The request didn't go through.");
+                        }
+                        _player.LibraryChanged(); // Home's and Search's Downloads read it again, as after a request on the TV
+                        return new(true, message);
                     }
                 case TitleActionKind.Watchlist:
                     {
                         var on = await _shows.ToggleWatchlistAsync(t).ConfigureAwait(false);
-                        return new(true, on ? $"Added {t.Name} to your watchlist" : $"Removed {t.Name} from your watchlist");
+                        return Watchlisted(t.Name, on);
                     }
                 case TitleActionKind.Delete:
                 case TitleActionKind.Discard:
@@ -385,7 +399,7 @@ namespace Baird.NewUi.Remote
                 case CardActionKind.Watchlist:
                     {
                         var on = await _shows.ToggleWatchlistAsync(ShowData.FromCard(card)).ConfigureAwait(false);
-                        return new(true, on ? $"{card.Label} is in your watchlist." : $"{card.Label} is off your watchlist.");
+                        return Watchlisted(card.Label, on);
                     }
                 case CardActionKind.Delete:
                 case CardActionKind.Discard:
@@ -394,6 +408,9 @@ namespace Baird.NewUi.Remote
                     return NotOffered(card.Label);
             }
         }
+
+        private static Outcome Watchlisted(string name, bool on) =>
+            new(true, on ? $"Added “{name}” to your watchlist" : $"Removed “{name}” from your watchlist");
 
         /// <summary>
         /// Delete or discard: never what the TV is playing, and only once the phone has asked (confirmed). Afterwards the TV's lists
@@ -412,8 +429,11 @@ namespace Baird.NewUi.Remote
             var (ok, message) = delete
                 ? await _deleter.DeleteAsync(card).ConfigureAwait(false)
                 : await _deleter.DiscardAsync(card).ConfigureAwait(false);
-            if (ok) _player.LibraryChanged();
-            return new(ok, message);
+            // Deletion's messages can carry an exception's or a server's words: those stay in the log, the phone gets plain ones.
+            Console.WriteLine($"[PhoneApp] {(delete ? "Delete" : "Discard")} of {card.Label}: {message}");
+            if (!ok) return new(false, delete ? "Baird couldn't delete that." : "Baird couldn't discard that.");
+            _player.LibraryChanged();
+            return new(true, delete ? $"Deleted “{card.Label}” from the server." : $"Discarded “{card.Label}”.");
         }
     }
 }

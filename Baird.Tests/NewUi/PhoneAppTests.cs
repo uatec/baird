@@ -106,19 +106,36 @@ namespace Baird.Tests.NewUi
             Assert.True(listing.GetProperty("now").GetBoolean());
         }
 
+        /// <summary>A provider that never answers "gav" (until it is told to stop) and answers anything else at once.</summary>
+        private sealed class Stuck : IMediaProvider
+        {
+            public readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public string Name => "Stuck";
+            public Task<IEnumerable<MediaItemData>> GetListingAsync() => Task.FromResult(Enumerable.Empty<MediaItemData>());
+            public async Task<IEnumerable<MediaItemData>> SearchAsync(string q, System.Threading.CancellationToken ct = default)
+            {
+                if (q != "gav") return Enumerable.Empty<MediaItemData>();
+                try { await Task.Delay(System.Threading.Timeout.Infinite, ct); }
+                catch (OperationCanceledException) { Stopped.TrySetResult(); throw; }
+                return Enumerable.Empty<MediaItemData>();
+            }
+            public Task<IEnumerable<MediaItemData>> GetChildrenAsync(string id) => Task.FromResult(Enumerable.Empty<MediaItemData>());
+            public Task<MediaItemData?> GetItemAsync(string id) => Task.FromResult<MediaItemData?>(null);
+        }
+
         [Fact]
         public async Task Superseded_search_is_cancelled()
         {
-            var w = CatalogueTests.Build();
-            w.Jellyfin.HangSearch = true;
-            var slow = new CatalogueSearch(w.Data, w.Epg, w.Seerr, timeout: TimeSpan.FromMilliseconds(400));
-            var player = new Player();
+            var stuck = new Stuck();
+            var w = CatalogueTests.Build(stuck);
+            var patient = new CatalogueSearch(w.Data, w.Epg, w.Seerr, timeout: TimeSpan.FromSeconds(10)); // far longer than this test waits
             var link = new Link();
-            var app = new PhoneApp(slow, new ShowData(w.Data, w.Seerr, slow), null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs());
+            var app = new PhoneApp(patient, new ShowData(w.Data, w.Seerr, patient), null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, new Player(), new PhoneRefs());
 
             var first = app.HandleAsync(link, new SearchRequest(1, "gav"));
             var second = app.HandleAsync(link, new SearchRequest(2, "alien"));
-            await first.WaitAsync(TimeSpan.FromSeconds(2)); // stopped, not left to run to its timeout
+            await stuck.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(1)); // the provider was told to stop, not left to its timeout
+            await first.WaitAsync(TimeSpan.FromSeconds(1));
             await second.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.DoesNotContain(link.Of("results", 1), r => r.GetProperty("done").GetBoolean());
             Assert.True(link.Last("results", 2).GetProperty("done").GetBoolean());
@@ -311,6 +328,38 @@ namespace Baird.Tests.NewUi
             Assert.StartsWith("Requested The Simpsons", done.GetProperty("message").GetString());
             var asked = Assert.Single(rig.World.Seerr.Requests);
             Assert.Equal(new[] { 4 }, asked.Seasons);
+        }
+
+        [Fact]
+        public async Task Watchlist_says_the_same_from_a_show_and_an_episode()
+        {
+            var rig = Build();
+            var results = await SearchAsync(rig, 1, "simpsons");
+            var show = await ShowAsync(rig, 2, RefOf(results, "The Simpsons"));
+            var e1 = show.GetProperty("seasons")[0].GetProperty("episodes")[0].GetProperty("ref").GetString()!;
+            var onShow = await DoneAsync(rig, new ActionRequest(3, RefOf(results, "The Simpsons"), "watchlist", false, null), 3);
+            Assert.Equal("Added “The Simpsons” to your watchlist", onShow.GetProperty("message").GetString());
+            var onEpisode = await DoneAsync(rig, new ActionRequest(4, e1, "watchlist", false, null), 4);
+            Assert.Matches("^(Added “.+” to|Removed “.+” from) your watchlist$", onEpisode.GetProperty("message").GetString());
+        }
+
+        [Fact]
+        public async Task Failures_reach_the_phone_without_the_servers_words()
+        {
+            var rig = Build();
+            rig.World.Jellyfin.Fail = true;                       // Jellyfin won't delete
+            rig.World.Seerr.RemoveFails = "HTTP 500: <html>secret stack</html>";
+            var results = await SearchAsync(rig, 1, "alien");
+            var done = await DoneAsync(rig, new ActionRequest(2, RefOf(results, "Alien"), "delete", true, null), 2);
+            Assert.False(done.GetProperty("ok").GetBoolean());
+            Assert.Equal("Baird couldn't delete that.", done.GetProperty("message").GetString());
+
+            rig.World.Seerr.RequestFails = "HTTP 400: {\"message\":\"quota\"}";
+            var simpsons = await SearchAsync(rig, 3, "simpsons");
+            var request = await DoneAsync(rig, new ActionRequest(4, RefOf(simpsons, "The Simpsons"), "request", false, new[] { 4 }), 4);
+            Assert.False(request.GetProperty("ok").GetBoolean());
+            Assert.Equal("The request didn't go through.", request.GetProperty("message").GetString());
+            Assert.Equal(0, rig.Player.LibraryChanges);
         }
 
         [Fact]

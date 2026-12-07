@@ -88,8 +88,11 @@ namespace Baird.Tests.NewUi
                 Discarded.Add((tmdbId, type));
                 return Task.FromResult((true, "Cancelled"));
             }
+            /// <summary>When set, <see cref="RemoveMediaAsync"/> fails with this message (what Seerr said).</summary>
+            public string? RemoveFails;
             public Task<(bool Ok, string Message)> RemoveMediaAsync(int tmdbId, string type, CancellationToken ct = default)
             {
+                if (RemoveFails != null) return Task.FromResult((false, RemoveFails));
                 Removed.Add((tmdbId, type));
                 return Task.FromResult((true, "Removed"));
             }
@@ -126,8 +129,11 @@ namespace Baird.Tests.NewUi
                 OnSeasonEntered?.Invoke();
                 return HangSeason ? new TaskCompletionSource<JellyseerrSeasonDetails?>().Task : Task.FromResult(Seasons.TryGetValue((tmdbId, season), out var d) ? d : null);
             }
+            /// <summary>When set, <see cref="RequestSeasonsAsync"/> is refused with this message (what Seerr said).</summary>
+            public string? RequestFails;
             public Task<JellyseerrRequestResponse> RequestSeasonsAsync(int id, string type, IReadOnlyList<int>? seasons, CancellationToken ct = default)
             {
+                if (RequestFails != null) return Task.FromResult(new JellyseerrRequestResponse { Success = false, Message = RequestFails });
                 Requests.Add((id, type, seasons));
                 return Task.FromResult(new JellyseerrRequestResponse { Success = true, RequestId = 1 });
             }
@@ -155,7 +161,7 @@ namespace Baird.Tests.NewUi
         /// The Simpsons: seasons 1–2 on Jellyfin (season 2 has 1 of its 3 episodes), also on iPlayer; Seerr knows 4 seasons,
         /// season 3 downloading (40%). Severance: only in Seerr. Alien: a film on Jellyfin and in Seerr. Channel 4 airs The Simpsons.
         /// </summary>
-        internal static World Build(params Library[] extra)
+        internal static World Build(params IMediaProvider[] extra)
         {
             var jf = new NewestFirstLibrary("Jellyfin");
             jf.Items.Add(Item("simp", "The Simpsons", type: MediaType.Brand, details: "1989"));
