@@ -521,5 +521,142 @@ namespace Baird.Tests.NewUi
             await Wait(200);
             Assert.Equal("n4", ((Card)page.LitElement!).Data.Id);
         }
+
+        // ------------------------------------------------------------------ signature rows: Top 10, brands, pills, live channels
+
+        /// <summary>Rows for a scope (a brand or a category), by the scope's key; nothing unscoped.</summary>
+        private sealed class ScopedRows(Dictionary<string, ProviderRow[]> rows) : IProviderRowSource
+        {
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) => Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, System.Threading.CancellationToken ct) =>
+                Task.FromResult<IReadOnlyList<ProviderRow>>(scope != null && rows.TryGetValue(scope.Key, out var r) ? r : Array.Empty<ProviderRow>());
+        }
+
+        private static List<Card> CardsIn(ProviderPage page) => page.View.GetLogicalDescendants().OfType<Card>().ToList();
+
+        [AvaloniaFact]
+        public async Task Netflix_top10_shows_ranked_posters_1_to_10()
+        {
+            var top10 = new ProviderRow("Top 10", Enumerable.Range(1, 10).Select(Discovered).ToList(), ProviderRowKind.Top10);
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows().Append(top10).ToArray()));
+            Assert.Equal(new[] { "Continue Watching", "Top 10 TV Shows in the UK Today", "Trending Now", "New Releases" }, page.RowTitles);
+            var ranked = CardsIn(page).Where(c => c.Shape == CardShape.Ranked).ToList();
+            Assert.Equal(Enumerable.Range(1, 10).Select(i => $"tmdb:tv:{i}"), ranked.Select(c => c.Data.Id));
+            Assert.Equal(Enumerable.Range(1, 10), ranked.Select(c => c.Rank));
+            Assert.All(ranked, c => Assert.Equal(216 + 110, c.Width));
+            Assert.Equal(216, ranked[0].ArtBorder.Width);
+            Assert.Equal(324, ranked[0].ArtBorder.Height);
+            var mark = ranked[0].RankMark!;
+            Assert.Equal(Avalonia.Media.Color.Parse("#8C8C8C"), ((Avalonia.Media.ISolidColorBrush)mark.Stroke!).Color);
+            Assert.Equal(Avalonia.Media.Color.Parse("#141414"), ((Avalonia.Media.ISolidColorBrush)mark.Fill!).Color);
+            Assert.InRange(mark.Data!.Bounds.Height, 200, 300);
+
+            var prime = await PageOf(Providers.ByKey("prime")!, HomeScreenTests.Context().Ctx, new FakeRows(top10));
+            var primeMark = CardsIn(prime).First(c => c.Shape == CardShape.Ranked).RankMark!;
+            Assert.Equal(Avalonia.Media.Color.Parse("#1A98FF"), ((Avalonia.Media.ISolidColorBrush)primeMark.Stroke!).Color);
+        }
+
+        [AvaloniaFact]
+        public async Task Ok_on_a_brand_tile_opens_the_brand_page_and_back_returns_to_the_tile()
+        {
+            var rig = HomeScreenTests.Context();
+            var pixar = new ProviderRow("Films", new[] { Discovered(300), Discovered(301) }, ProviderRowKind.Genre);
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new BrandTilesSource(), new FakeRows(NetflixRows()), new ScopedRows(new() { ["brand:pixar"] = new[] { pixar } }) });
+            var nav = rig.Ctx.Nav;
+            var pages = new List<ProviderPage>();
+            var shell = new Baird.NewUi.Shell.Shell(new Baird.NewUi.Shell.ShellDeps(new Border(), nav, p => new FakeScreen(),
+                pr => ProviderPage.For(rig.Ctx, pr) is { } made ? Add(made) : new FakeScreen(), o => new FakeScreen(), (_, _) => true, () => "x"));
+            ProviderPage Add(ProviderPage made) { pages.Add(made); return made; }
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var disney = pages.Single();
+            await disney.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Brands", disney.RowTitles[0]);
+            var tiles = CardsIn(disney).Where(c => c.Data.Kind == CardKind.Brand).ToList();
+            Assert.All(tiles, c => Assert.Equal(CardShape.Wide, c.Shape));
+            var pixarTile = tiles.Single(c => c.Data.Id == "brand:pixar");
+            var ground = Assert.IsType<Avalonia.Media.LinearGradientBrush>(pixarTile.FallbackBorder.Background);
+            Assert.Equal(new[] { Avalonia.Media.Color.Parse("#0A6E8A"), Avalonia.Media.Color.Parse("#21A3C4") }, ground.GradientStops.Select(g => g.Color));
+            Assert.Contains(pixarTile.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Pixar" && t.IsEffectivelyVisible);
+
+            disney.OnAction(UiAction.Right, false);
+            Assert.Equal("brand:pixar", ((Card)disney.LitElement!).Data.Id);
+            Assert.True(disney.OnAction(UiAction.Ok, false));
+            var top = nav.State.Pages[^1];
+            Assert.Equal(new PageRef(NewUiContext.ProviderPage, new ProviderPageParams("disney", ProviderScope.Of(pixarTile.Data)), "Pixar"), top);
+            Dispatcher.UIThread.RunJobs();
+            var brand = pages[^1];
+            Assert.NotSame(disney, brand);
+            await brand.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Films" }, brand.RowTitles);
+            Assert.Contains(brand.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Pixar" && t.Name == "scopeName");
+            Assert.Equal(Avalonia.Media.Color.Parse("#1F2A4D"), Assert.IsType<Avalonia.Media.RadialGradientBrush>(((Panel)brand.View).Background).GradientStops[0].Color);
+
+            nav.Back();
+            await Wait(300);
+            Assert.Equal(new PageRef(NewUiContext.ProviderPage, "disney", "Disney+"), nav.State.Pages[^1]);
+            Assert.Equal("brand:pixar", ((Card)disney.LitElement!).Data.Id);
+            w.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task Ok_on_a_category_pill_swaps_the_rows_below_and_keeps_the_pills()
+        {
+            var rig = HomeScreenTests.Context();
+            var drama = new[]
+            {
+                new ProviderRow("Popular", new[] { Discovered(200), Discovered(201) }, ProviderRowKind.Trending),
+                new ProviderRow("New", new[] { Discovered(210) }, ProviderRowKind.New),
+            };
+            var page = await PageOf(Providers.ByKey("iplayer")!, rig.Ctx, new CategoryPillsSource(), new FakeRows(NetflixRows()), new ScopedRows(new() { ["category:drama"] = drama }));
+            Assert.Equal(new[] { "Categories", "Continue Watching", "Most Popular", "New" }, page.RowTitles);
+            var pills = CardsIn(page).Where(c => c.Data.Kind == CardKind.Category).ToList();
+            Assert.All(pills, c => Assert.Equal(CardShape.Pill, c.Shape));
+            Assert.Equal(56, pills[0].ArtBorder.Height);
+            Assert.Equal("category:featured", ((Card)page.LitElement!).Data.Id);
+            Assert.Equal(Avalonia.Media.Color.Parse("#FF4C98"), ((Avalonia.Media.ISolidColorBrush)pills[0].ArtBorder.Background!).Color); // lit: the accent
+
+            page.OnAction(UiAction.Right, false);
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            await Wait(200);
+            Assert.Empty(rig.Ctx.Nav.State.Pages); // no navigation
+            Assert.Equal(new[] { "Categories", "Most Popular", "New" }, page.RowTitles);
+            Assert.Equal("category:drama", ((Card)page.LitElement!).Data.Id);
+            Assert.Contains(CardsIn(page), c => c.Data.Id == "tmdb:tv:200");
+            pills = CardsIn(page).Where(c => c.Data.Kind == CardKind.Category).ToList();
+            Assert.Equal(new[] { "category:drama" }, pills.Where(c => c.Selected).Select(c => c.Data.Id));
+
+            page.OnAction(UiAction.Left, false); // back to Featured: the whole page again
+            page.OnAction(UiAction.Ok, false);
+            await Wait(200);
+            Assert.Equal(new[] { "Categories", "Continue Watching", "Most Popular", "New" }, page.RowTitles);
+            Assert.Equal(new[] { "category:featured" }, CardsIn(page).Where(c => c.Selected).Select(c => c.Data.Id));
+        }
+
+        [AvaloniaFact]
+        public async Task Ok_on_a_live_channel_plays_it_and_back_returns_to_the_space()
+        {
+            var rig = HomeScreenTests.Context();
+            var ch = new Channel("c3", "103", "ITV1", null, "http://tvh/3");
+            var live = new ProviderRow("Live channels", new[] { new HomeCard(CardKind.Channel, "c3", "103  ITV1", "The Chase", null, 0.5, "live", "TV", PlayVia.Mpv, "http://tvh/3", Channel: ch) }, ProviderRowKind.LiveChannels);
+            var page = await PageOf(Providers.ByKey("itvx")!, rig.Ctx, new FakeRows(NetflixRows().Append(live).ToArray()));
+            rig.Ctx.OpenProvider("itvx", "ITVX");
+            Assert.Equal("Live now", page.RowTitles[0]);
+            Assert.Equal("c3", ((Card)page.LitElement!).Data.Id);
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            Assert.Equal("c3", rig.Tuned.Single().Id); // tuned live, not played as an item
+            Assert.Equal(new VideoRef("live", "c3"), rig.Ctx.Nav.State.Video);
+            Assert.True(rig.Ctx.Nav.State.AtVideo);
+            rig.Ctx.Nav.Back();
+            Assert.False(rig.Ctx.Nav.State.AtVideo);
+            Assert.Equal(new PageRef(NewUiContext.ProviderPage, "itvx", "ITVX"), rig.Ctx.Nav.State.Pages[^1]);
+            page.OnShow();
+            await Wait(200);
+            Assert.Equal("c3", ((Card)page.LitElement!).Data.Id);
+        }
     }
 }

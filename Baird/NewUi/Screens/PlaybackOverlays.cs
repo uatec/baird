@@ -641,6 +641,7 @@ namespace Baird.NewUi.Screens
         public static string? InsideProvider(PageRef? page) => page switch
         {
             { Name: NewUiContext.ProviderPage, Params: string key } => Providers.ByKey(key)?.Service,
+            { Name: NewUiContext.ProviderPage, Params: ProviderPageParams brand } => Providers.ByKey(brand.ProviderKey)?.Service,
             { Params: CatalogueTitle { PreferService: { } service } } => service,
             _ => null,
         };

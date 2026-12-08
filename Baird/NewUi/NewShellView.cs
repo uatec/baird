@@ -219,7 +219,7 @@ namespace Baird.NewUi
                     }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions),
                 },
                 CreatePage: p => p.Name == "show" && p.Params is Model.CatalogueTitle t ? new ShowPage(_ctx, t)
-                    : p.Name == NewUiContext.ProviderPage && p.Params is string key && Model.Providers.ByKey(key) is { } provider ? new ProviderPage(_ctx, provider)
+                    : ProviderPage.For(_ctx, p) is { } space ? space
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch

@@ -19,11 +19,19 @@ using Baird.NewUi.Theme;
 namespace Baird.NewUi.Screens
 {
     /// <summary>
+    /// A provider page's route parameters when it's narrowed to a <paramref name="Scope"/> (a Disney+ brand); a page opened
+    /// from Home has the bare provider key as its parameter instead.
+    /// </summary>
+    public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope);
+
+    /// <summary>
     /// A streaming service's own page, a "space" in its look (<see cref="ProviderSkin"/>): its ground, its wordmark (or logo)
     /// top left with its menu words, then its rows of titles (Continue watching, trending, new, genres), in its order and by its
     /// names, as its own tiles, under its own style of hero (<see cref="ProviderHero"/>) describing the lit card. OK plays what can play and opens the rest inside the
     /// provider (its copy first). Back is the shell's (no Back chip here: the logo sits where it would); the lit card stays
-    /// where it was when the page comes back.
+    /// where it was when the page comes back. Its signature rows: a Top 10 with ranked posters, Disney+'s brand tiles (each opens
+    /// a brand page: this page narrowed to that brand, pushed, so Back returns to the tile), iPlayer's category pills (choosing one
+    /// swaps the rows below it, without leaving the page) and live channels (OK plays the channel).
     /// </summary>
     public sealed class ProviderPage : IScreen
     {
@@ -33,6 +41,15 @@ namespace Baird.NewUi.Screens
 
         private readonly NewUiContext _ctx;
         private readonly Provider _p;
+        /// <summary>The brand this page is narrowed to (null: the whole space).</summary>
+        private readonly ProviderScope? _scope;
+        private readonly SpaceLook _look;
+        /// <summary>The whole space's rows (or the brand's), as last loaded.</summary>
+        private IReadOnlyList<ProviderRow> _rows = Array.Empty<ProviderRow>();
+        /// <summary>The chosen category pill, and its rows (shown below the pills instead of the space's own); Featured is the space's own.</summary>
+        private string _category = FeaturedPill;
+        private IReadOnlyList<ProviderRow>? _categoryRows;
+        private const string FeaturedPill = "category:featured";
         private readonly ProviderSkin _skin;
         private readonly RowBrowser _browser;
         private readonly Panel _root = new();
@@ -52,19 +69,35 @@ namespace Baird.NewUi.Screens
         /// <summary>Completes once the rows (or the empty message) are on screen.</summary>
         public Task Loaded { get; }
         public IReadOnlyList<string> RowTitles => _browser.CurrentRows().Select(r => r.Title).ToList();
+        /// <summary>Narrowed to a brand (a page pushed from a brand tile): no opening, as it's the same space.</summary>
+        public bool Scoped => _scope != null;
 
-        public ProviderPage(NewUiContext ctx, Provider p)
+        /// <summary>
+        /// The page for a "provider" route: its parameter is the provider's key (the whole space, from Home) or a
+        /// <see cref="ProviderPageParams"/> (a brand page, named by the route's title). Null for anything else.
+        /// </summary>
+        public static ProviderPage? For(NewUiContext ctx, PageRef page) => page switch
+        {
+            { Name: Navigator.ProviderPage, Params: string key } when Providers.ByKey(key) is { } p => new ProviderPage(ctx, p),
+            { Name: Navigator.ProviderPage, Params: ProviderPageParams pp } when Providers.ByKey(pp.ProviderKey) is { } p => new ProviderPage(ctx, p, pp.Scope, page.Title),
+            _ => null,
+        };
+
+        public ProviderPage(NewUiContext ctx, Provider p, ProviderScope? scope = null, string? scopeName = null)
         {
             _ctx = ctx;
             _p = p;
+            _scope = scope;
             _skin = ProviderSkins.For(p);
+            _look = new SpaceLook(ProviderAssets.TitleFont(_skin.Key), ProviderAssets.BodyFont(_skin.Key), _skin.Ground, _skin.Accent,
+                _skin.Key == "netflix" ? Color.Parse("#8C8C8C") : _skin.Accent);
             _root.Background = Ground(_skin);
             _browser = new RowBrowser(ctx)
             {
                 ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
                 HeroRenderer = (hero, card, limit) => { ShowPicture(hero.Image); return ProviderHero.Build(_skin, hero, card, limit, _picture); },
-                TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1),
+                TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
             };
             _browser.Activated += (card, _) => Open(card);
             _browser.Held += (card, row) => { if (_kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
@@ -79,7 +112,7 @@ namespace Baird.NewUi.Screens
                 VerticalAlignment = VerticalAlignment.Center,
             };
             _root.Children.Add(_browser.View);
-            _root.Children.Add(Header(p, _skin));
+            _root.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null));
             _root.Children.Add(_empty);
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
@@ -112,8 +145,11 @@ namespace Baird.NewUi.Screens
                 GradientStops = { new GradientStop(s.Ground, 0), new GradientStop(s.GroundEnd, 1) },
             };
 
-        /// <summary>Top left, where the Back chip would be: the wordmark (else the logo), then the menu words (decoration only).</summary>
-        private static Control Header(Provider p, ProviderSkin s)
+        /// <summary>
+        /// Top left, where the Back chip would be: the wordmark (else the logo), then the menu words (decoration only), or on a
+        /// brand page the brand's name.
+        /// </summary>
+        private static Control Header(Provider p, ProviderSkin s, string? scopeName)
         {
             var header = new StackPanel
             {
@@ -127,6 +163,11 @@ namespace Baird.NewUi.Screens
                 ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
                 : ProviderIcon.Create(p, 64));
             var font = ProviderAssets.BodyFont(s.Key);
+            if (scopeName != null)
+            {
+                header.Children.Add(new TextBlock { Name = "scopeName", Text = scopeName, FontSize = 40, FontWeight = FontWeight.Bold, FontFamily = font, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center });
+                return header;
+            }
             foreach (var word in s.MenuWords)
                 header.Children.Add(new TextBlock { Text = word, FontSize = 24, FontFamily = font, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
             return header;
@@ -149,7 +190,8 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// The rows as the space shows them: in its order (kinds it doesn't list are left out), under its names (genre
-        /// rows keep theirs), as wide 16:9 tiles (Top 10 as posters until it gets its own shape).
+        /// rows keep theirs), as wide 16:9 tiles, the Top 10 as ranked posters and the categories as pills (the chosen one
+        /// marked "selected").
         /// </summary>
         private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
         {
@@ -160,13 +202,45 @@ namespace Baird.NewUi.Screens
             {
                 var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
                 if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
-                shown.Add((title, title, r.Kind == ProviderRowKind.Top10 ? CardShape.Poster : CardShape.Wide, r.Cards));
+                var shape = r.Kind switch { ProviderRowKind.Top10 => CardShape.Ranked, ProviderRowKind.CategoryPills => CardShape.Pill, _ => CardShape.Wide };
+                var cards = r.Kind == ProviderRowKind.CategoryPills ? r.Cards.Select(c => c with { Badge = c.Id == _category ? "selected" : null }).ToList() : r.Cards;
+                shown.Add((title, title, shape, cards));
             }
             return shown;
         }
 
-        /// <summary>Until the viewer moves, a rebuild lights the first card (rows arrive in any order); after, the lit card stays lit.</summary>
-        private void Show(IReadOnlyList<ProviderRow> rows) => _browser.RebuildIfChanged(AsRows(rows), keepLit: _moved);
+        /// <summary>
+        /// Shows the space's rows as last loaded, or with a category chosen, its pills and that category's rows. Until the viewer
+        /// moves, a rebuild lights the first card (rows arrive in any order); after, the lit card stays lit.
+        /// </summary>
+        private void Show(IReadOnlyList<ProviderRow> rows)
+        {
+            _rows = rows;
+            var shown = _categoryRows is { } chosen ? rows.Where(r => r.Kind == ProviderRowKind.CategoryPills).Concat(chosen).ToList() : rows;
+            _browser.RebuildIfChanged(AsRows(shown), keepLit: _moved);
+        }
+
+        /// <summary>
+        /// A category pill chosen: the rows below the pills become that category's (Featured: the space's own again), the pills
+        /// stay and the chosen one shows it; no navigation. A slower answer for a pill since left is dropped.
+        /// </summary>
+        private async Task ChooseCategoryAsync(HomeCard pill)
+        {
+            _category = pill.Id;
+            _moved = true; // the pill stays lit as the rows change
+            var scope = ProviderScope.Of(pill);
+            if (scope == null) { _categoryRows = null; Show(_rows); return; }
+            IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
+            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, scope); }
+            catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} {pill.Label} failed: {ex.Message}"); }
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_category != pill.Id) return;
+                _categoryRows = rows;
+                Show(_rows);
+                ShowEmpty();
+            });
+        }
 
         /// <summary>
         /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in the space's order (see
@@ -176,7 +250,7 @@ namespace Baird.NewUi.Screens
         {
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
             void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) Show(soFar); });
-            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, progress: Arrived); }
+            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, _scope, progress: Arrived); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} failed: {ex.Message}"); }
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -198,7 +272,7 @@ namespace Baird.NewUi.Screens
         {
             if (_ctx.Providers is not { } data) return;
             IReadOnlyList<ProviderRow> rows;
-            try { rows = await data.RowsAsync(_p); }
+            try { rows = await data.RowsAsync(_p, _scope); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} refresh failed: {ex.Message}"); return; }
             Dispatcher.UIThread.Post(() =>
             {
@@ -208,9 +282,20 @@ namespace Baird.NewUi.Screens
             });
         }
 
-        /// <summary>OK on a card: play what can play here; open the rest as a show page inside this provider.</summary>
+        /// <summary>
+        /// OK on a card: a live channel plays; a brand tile opens its brand page; a category pill swaps the rows below it; what
+        /// can play here plays; the rest opens as a show page inside this provider.
+        /// </summary>
         private void Open(HomeCard card)
         {
+            switch (card.Kind)
+            {
+                case CardKind.Channel: _ctx.Activate(card); return;
+                case CardKind.Brand:
+                    if (ProviderScope.Of(card) is { } brand) _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams(_p.Key, brand), card.Label));
+                    return;
+                case CardKind.Category: _ = ChooseCategoryAsync(card); return;
+            }
             if (card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series) { _ctx.Activate(card); return; }
             _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service });
         }

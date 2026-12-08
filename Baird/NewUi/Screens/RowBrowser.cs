@@ -19,8 +19,8 @@ namespace Baird.NewUi.Screens
     /// <summary>What the hero says: <paramref name="Key"/> names what it describes (the backdrop crossfades only when it changes).</summary>
     public sealed record HeroContent(string Key, string? Image, string Eyebrow, string Title, string? Meta, string? Synopsis);
 
-    /// <summary>How one row's tiles look: a provider space's <see cref="TileStyle"/> (null: Baird's own) and a size (1 = the shape's own size).</summary>
-    public sealed record RowTiles(TileStyle? Style, double Scale = 1);
+    /// <summary>How one row's tiles look: a provider space's <see cref="TileStyle"/> (null: Baird's own), a size (1 = the shape's own size), and the space's look for its signature tiles (ranks, pills, brands).</summary>
+    public sealed record RowTiles(TileStyle? Style, double Scale = 1, SpaceLook? Look = null);
 
     /// <summary>
     /// Rows of cards under a hero that describes the lit card (no buttons of its own), as on Home: the rows, the lit card and
@@ -39,8 +39,9 @@ namespace Baird.NewUi.Screens
 
         private const double PeekAbove = 90, PeekGap = 24, PeekOpacity = 0.55; // the sliver of the row above that shows: how tall, how far over the current row, how dim
         private const double PeekClear = 24; // the sliver keeps this far below the hero's text; if it doesn't fit whole it isn't shown (a part sliver cuts through its labels)
-        private static readonly Dictionary<CardShape, double> RowHeight = new() { [CardShape.Wide] = 412, [CardShape.Poster] = 520, [CardShape.Circle] = 330 };
-        private static readonly Dictionary<CardShape, double> Step = new() { [CardShape.Wide] = 384 + 36, [CardShape.Poster] = 216 + 36, [CardShape.Circle] = 200 + 36 };
+        // A ranked row has no words under its posters; a pill row has no heading.
+        private static readonly Dictionary<CardShape, double> RowHeight = new() { [CardShape.Wide] = 412, [CardShape.Poster] = 520, [CardShape.Circle] = 330, [CardShape.Ranked] = 440, [CardShape.Pill] = 110 };
+        private static readonly Dictionary<CardShape, double> Step = new() { [CardShape.Wide] = 384 + 36, [CardShape.Poster] = 216 + 36, [CardShape.Circle] = 200 + 36, [CardShape.Ranked] = 326 + 36, [CardShape.Pill] = 200 + 36 };
         /// <summary>A row's height and step with its tiles scaled (a bigger tile adds its extra height and width).</summary>
         private static double HeightOf(Row r) => RowHeight[r.Shape] + Card.SizeOf(r.Shape).Height * (r.Scale - 1);
         private static double StepOf(Row r) => Step[r.Shape] + Card.SizeOf(r.Shape).Width * (r.Scale - 1);
@@ -207,15 +208,16 @@ namespace Baird.NewUi.Screens
                 var size = row.Scale == 1 ? (Size?)null : Card.SizeOf(r.Shape) * row.Scale;
                 row.Cards = r.Cards.Select(c =>
                 {
-                    if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape, size, style: tiles?.Style);
+                    if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape, size, style: tiles?.Style, look: tiles?.Look);
                     var kept = q.Dequeue();
                     kept.Update(c);
                     return kept;
                 }).ToList();
+                if (r.Shape == CardShape.Ranked) for (var j = 0; j < row.Cards.Count; j++) row.Cards[j].Rank = j + 1;
                 row.Track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
                 foreach (var c in row.Cards) row.Track.Children.Add(c);
                 Motion.Animate(row.Track, Motion.Med);
-                var title = new TextBlock { Text = r.Title, FontSize = 30, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, Margin = new Thickness(T.SafeX, 0, 0, 30) };
+                var title = new TextBlock { Text = r.Title, FontSize = 30, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, Margin = new Thickness(T.SafeX, 0, 0, 30), IsVisible = r.Shape != CardShape.Pill };
                 row.View = new StackPanel { Children = { title, row.Track } };
                 Motion.Animate(row.View, Motion.Med);
                 return row;
@@ -265,7 +267,7 @@ namespace Baird.NewUi.Screens
                 // The row only scrolls once the lit card would run off the screen, so the whole width can be used.
                 var visible = (int)Math.Floor((T.W - 2 * T.SafeX + CardGap) / StepOf(r));
                 var first = _first[i] = FocusMath.ScrollFirst(_first.GetValueOrDefault(i), col, visible, r.Cards.Count);
-                r.Track.RenderTransform = TransformOperations.Parse($"translate({-first * StepOf(r)}px, 0px)");
+                r.Track.RenderTransform = TransformOperations.Parse($"translate({-OffsetOf(r, first)}px, 0px)");
                 for (var j = 0; j < r.Cards.Count; j++)
                 {
                     var lit = _lit && i == _pos.Row && j == _pos.Col;
@@ -276,6 +278,9 @@ namespace Baird.NewUi.Screens
             }
             _ctx.Warm?.Lit((LitElement as Card)?.Data); // a series' page gets ready while its card is lit
         }
+
+        /// <summary>How far along a row its <paramref name="first"/> card starts (pills are as wide as their words).</summary>
+        private static double OffsetOf(Row r, int first) => r.Shape == CardShape.Pill ? r.Cards.Take(first).Sum(c => c.Width + CardGap) : first * StepOf(r);
 
         /// <summary>Where the lit row sits: poster rows higher, so a lit poster is wholly on screen.</summary>
         private static double RowY(CardShape shape) => shape == CardShape.Poster ? RowTop - 90 : RowTop;
