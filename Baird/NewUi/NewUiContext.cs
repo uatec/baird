@@ -239,6 +239,8 @@ namespace Baird.NewUi
 
         /// <summary>The page route for a streaming service's page (the shell's CreatePage knows it by this name).</summary>
         public const string ProviderPage = Navigator.ProviderPage;
+        /// <summary>The page route for search inside a space (Disney+'s SEARCH).</summary>
+        public const string ProviderSearchPage = Navigator.ProviderSearchPage;
 
         public void OpenProvider(string key, string name) => Nav.OpenPage(new PageRef(ProviderPage, key, name));
 

@@ -100,8 +100,10 @@ namespace Baird.NewUi.Screens
         /// <summary>Completes once the rows (or the empty message) are on screen.</summary>
         public Task Loaded { get; }
         public IReadOnlyList<string> RowTitles => _browser.CurrentRows().Select(r => r.Title).ToList();
-        /// <summary>Narrowed to a brand (a page pushed from a brand tile): no opening, as it's the same space.</summary>
+        /// <summary>Narrowed to a brand (a page pushed from a brand tile) or a menu word's page: no opening, as it's the same space.</summary>
         public bool Scoped => _scope != null;
+        /// <summary>A menu word's page (TV Shows, My List, Categories...): its rows are shown as its sources give them, none left out.</summary>
+        private bool MenuPage => _scope?.Kind is { } kind && kind != MenuTarget.Home;
 
         /// <summary>
         /// The page for a "provider" route: its parameter is the provider's key (the whole space, from Home) or a
@@ -153,7 +155,7 @@ namespace Baird.NewUi.Screens
             _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {
-                Text = $"Nothing to show from {p.Name} yet",
+                Text = scope?.Kind is { } kind && kind != MenuTarget.Home ? $"Nothing in {scopeName} yet" : $"Nothing to show from {p.Name} yet",
                 FontSize = T.Body,
                 Foreground = T.Text2,
                 IsVisible = false,
@@ -227,7 +229,7 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>The space's ground: top to bottom, or (Disney+) radiating from the top centre.</summary>
-        private static IBrush Ground(ProviderSkin s) => s.RadialGround
+        internal static IBrush Ground(ProviderSkin s) => s.RadialGround
             ? new RadialGradientBrush
             {
                 Center = new RelativePoint(0.5, 0, RelativeUnit.Relative),
@@ -257,9 +259,7 @@ namespace Baird.NewUi.Screens
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
             };
-            header.Children.Add(Wordmark(p.Key) is { } mark
-                ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
-                : ProviderIcon.Create(p, 64));
+            header.Children.Add(Logo(p));
             var font = ProviderAssets.BodyFont(s.Key);
             if (scopeName != null)
             {
@@ -277,6 +277,11 @@ namespace Baird.NewUi.Screens
             return header;
         }
 
+        /// <summary>The space's mark, top left: its wordmark, else its logo.</summary>
+        internal static Control Logo(Provider p) => Wordmark(p.Key) is { } mark
+            ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
+            : ProviderIcon.Create(p, 64);
+
         /// <summary>The service's wordmark, decoded once; null if it has none.</summary>
         private static Bitmap? Wordmark(string key)
         {
@@ -293,8 +298,8 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>
-        /// The rows as the space shows them: in its order (kinds it doesn't list are left out), under its names (genre
-        /// rows keep theirs), as wide 16:9 tiles, the Top 10 as ranked posters and the categories as pills (the chosen one
+        /// The rows as the space shows them: in its order (kinds it doesn't list are left out; a menu word's page keeps every
+        /// row, in its sources' order, so ITVX's Categories keeps its pills), under its names (genre rows keep theirs), as wide 16:9 tiles, the Top 10 as ranked posters and the categories as pills (the chosen one
         /// marked "selected").
         /// </summary>
         private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
@@ -302,7 +307,8 @@ namespace Baird.NewUi.Screens
             int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
             _kindOf.Clear();
             var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
-            foreach (var r in rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind))) // a stable sort: same-kind rows (genres) keep their order
+            IEnumerable<ProviderRow> ordered = MenuPage ? rows : rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind)); // a stable sort: same-kind rows (genres) keep their order
+            foreach (var r in ordered)
             {
                 var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
                 if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
@@ -564,15 +570,25 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>
-        /// A menu item chosen. Home: back to the space's own rows, the first card lit. (The other pages come with Task 3: until
-        /// then they do nothing.)
+        /// A menu item chosen. Home: back to the space's own rows, the first card lit. Search: search inside this space. The rest:
+        /// that word's page (this space narrowed to it, named by the word), pushed, so Back returns here with the word still lit.
         /// </summary>
         public void OpenMenu(MenuItem item)
         {
-            if (item.Target != MenuTarget.Home) return;
-            _browser.Rewind();
-            if (_focus == ProviderFocus.Rows) _browser.Layout();
-            else FocusOn(ProviderFocus.Rows); // lights the rows again, laid out from the first card
+            switch (item.Target)
+            {
+                case MenuTarget.Home:
+                    _browser.Rewind();
+                    if (_focus == ProviderFocus.Rows) _browser.Layout();
+                    else FocusOn(ProviderFocus.Rows); // lights the rows again, laid out from the first card
+                    return;
+                case MenuTarget.Search:
+                    _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderSearchPage, _p.Key, $"Search {_p.Name}"));
+                    return;
+                default:
+                    _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams(_p.Key, ProviderScope.For(item.Target, _p)), item.Label));
+                    return;
+            }
         }
 
         /// <summary>Gone for good (popped, or left behind): its sound stops and nothing is left waiting to run.</summary>

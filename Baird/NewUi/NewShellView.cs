@@ -222,6 +222,7 @@ namespace Baird.NewUi
                 },
                 CreatePage: p => p.Name == "show" && p.Params is Model.CatalogueTitle t ? new ShowPage(_ctx, t)
                     : ProviderPage.For(_ctx, p) is { } space ? space
+                    : p.Name == NewUiContext.ProviderSearchPage && p.Params is string key && Model.Providers.ByKey(key) is { } within ? new SearchScreen(_ctx, within: within)
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch

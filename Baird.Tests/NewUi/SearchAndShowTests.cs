@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Baird.NewUi;
 using Baird.NewUi.Adapters;
@@ -121,6 +122,57 @@ namespace Baird.Tests.NewUi
             s.Show(new SearchResults("x", title, new[] { title }, new[] { channel }, Array.Empty<SearchHit>(), Array.Empty<string>()));
             Assert.Equal(HitKind.Channel, s.ResultRows[0][0].Kind);               // the rarest thing there is to find
             Assert.Equal(HitKind.Title, s.ResultRows[1][0].Kind);
+        }
+
+        /// <summary>Results as a search for "x" would give them: a title on Disney+ and Jellyfin (Jellyfin's copy first), one on
+        /// Jellyfin only (the top result), one Seerr only has, and a channel.</summary>
+        private static SearchResults MixedResults()
+        {
+            HomeCard C(string id, string label, string source) => new(CardKind.Series, id, label, null, null, null, null, source, PlayVia.None);
+            var both = new CatalogueTitle("loki", TitleKind.Series, "Loki", 2021, null, null,
+                new[] { new TitleSource("Jellyfin", "jf-loki", PlayVia.Mpv), new TitleSource("Disney+", "dp-loki", PlayVia.Browser) });
+            var jellyfin = new CatalogueTitle("heat", TitleKind.Film, "Heat", 1995, null, null, new[] { new TitleSource("Jellyfin", "jf-heat", PlayVia.Mpv) });
+            var seerr = new CatalogueTitle("tmdb:tv:9", TitleKind.Series, "Andor", 2022, null, null, Array.Empty<TitleSource>(), new SeerrRef(9, "tv", 1));
+            var top = new SearchHit(HitKind.Title, CatalogueSearch.CardOf(jellyfin), jellyfin);
+            var titles = new[] { new SearchHit(HitKind.Title, CatalogueSearch.CardOf(both), both), new SearchHit(HitKind.Title, CatalogueSearch.CardOf(seerr), seerr) };
+            var channel = new SearchHit(HitKind.Channel, C("c", "BBC One", "TV"));
+            return new SearchResults("x", top, titles, new[] { channel }, Array.Empty<SearchHit>(), Array.Empty<string>());
+        }
+
+        [AvaloniaFact]
+        public void Disney_search_shows_only_disney_results()
+        {
+            var rig = Build();
+            var s = new SearchScreen(rig.Ctx, within: Providers.ByKey("disney"));
+            Show(s.View);
+            TypeLetter(s, 'x');
+            s.Show(MixedResults());
+            Assert.Equal(new[] { "Loki" }, s.ResultRows.SelectMany(r => r).Select(h => h.Title?.Name ?? h.Card.Label));
+            Assert.Equal(Avalonia.Media.Color.Parse("#1F2A4D"), Assert.IsType<Avalonia.Media.RadialGradientBrush>(((Panel)s.View).Background).GradientStops[0].Color);
+            Assert.Contains(s.View.GetLogicalDescendants().OfType<Control>(), c => c.Name == "spaceLogo");
+
+            var everywhere = new SearchScreen(rig.Ctx); // the Search tab is as it was
+            Show(everywhere.View);
+            TypeLetter(everywhere, 'x');
+            everywhere.Show(MixedResults());
+            Assert.Equal(4, everywhere.ResultRows.SelectMany(r => r).Count());
+            Assert.DoesNotContain(everywhere.View.GetLogicalDescendants().OfType<Control>(), c => c.Name == "spaceLogo");
+        }
+
+        [AvaloniaFact]
+        public void Opening_a_search_result_inside_disney_prefers_disney()
+        {
+            var rig = Build();
+            var s = new SearchScreen(rig.Ctx, within: Providers.ByKey("disney"));
+            Show(s.View);
+            TypeLetter(s, 'x');
+            s.Show(MixedResults());
+            for (var i = 0; i < 12 && s.LitElement is not Card; i++) s.OnAction(UiAction.Right, false);
+            Assert.Equal("Loki", ((Card)s.LitElement!).Data.Label);
+            s.OnAction(UiAction.Ok, false);
+            var opened = Assert.IsType<CatalogueTitle>(rig.Ctx.Nav.State.Pages[^1].Params);
+            Assert.Equal("Disney+", opened.PreferService);
+            Assert.Equal("Disney+", opened.Best!.Service);
         }
 
         [Fact]

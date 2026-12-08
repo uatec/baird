@@ -634,13 +634,14 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>
-        /// The provider a page belongs to: a provider's own page, or a show page opened inside one. Pages opened from here stay
+        /// The provider a page belongs to: a provider's own page (or search inside it), or a show page opened inside one. Pages opened from here stay
         /// inside it (its copy first, no requests).
         /// </summary>
         public static string? InsideProvider(PageRef? page) => page switch
         {
             { Name: NewUiContext.ProviderPage, Params: string key } => Providers.ByKey(key)?.Service,
             { Name: NewUiContext.ProviderPage, Params: ProviderPageParams brand } => Providers.ByKey(brand.ProviderKey)?.Service,
+            { Name: NewUiContext.ProviderSearchPage, Params: string key } => Providers.ByKey(key)?.Service,
             { Params: CatalogueTitle { PreferService: { } service } } => service,
             _ => null,
         };

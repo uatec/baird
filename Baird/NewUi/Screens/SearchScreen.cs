@@ -23,6 +23,8 @@ namespace Baird.NewUi.Screens
     /// right in their own clipped column that scrolls vertically (never under the keyboard). Digits and DEL on the
     /// remote type too. Results: top result, shows and films (one per title, wherever it streams, or to request),
     /// channels, and what's on TV. With nothing typed: recent searches and popular titles to request.
+    /// Inside a provider's space (<c>within</c>, Disney+'s SEARCH): in its ground with its logo top left, only titles that
+    /// provider has (no channels, listings or titles only Seerr has), each opened inside it (its copy first).
     /// </summary>
     public sealed class SearchScreen : IScreen
     {
@@ -52,6 +54,8 @@ namespace Baird.NewUi.Screens
 
         private readonly NewUiContext _ctx;
         private readonly ITimers _timers;
+        /// <summary>The space this search is inside (null: the Search tab, everything).</summary>
+        private readonly Provider? _within;
         private readonly Panel _root = new();
         private readonly TextBlock _queryText = new() { FontSize = 36, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560 };
         // The caret sits right after the last letter, or before the hint while nothing is typed.
@@ -117,10 +121,11 @@ namespace Baird.NewUi.Screens
         public IReadOnlyList<IReadOnlyList<SearchHit>> ResultRows => _rows.Select(r => (IReadOnlyList<SearchHit>)r.Hits).ToList();
         public double ResultsScroll => _scroll;
 
-        public SearchScreen(NewUiContext ctx, ITimers? timers = null)
+        public SearchScreen(NewUiContext ctx, ITimers? timers = null, Provider? within = null)
         {
             _ctx = ctx;
             _timers = timers ?? ctx.Timers;
+            _within = within;
             // Something deleted: what's shown reads again (Downloads, or the search typed).
             _onLibraryChanged = () => OnUi(() => { if (_inDownloads || _query.Trim().Length > 0) _ = RunAsync(); });
             _ctx.LibraryChanged += _onLibraryChanged;
@@ -160,6 +165,12 @@ namespace Baird.NewUi.Screens
                 Margin = new Thickness(ColumnLeft, ColumnTop, 0, 0),
                 Child = new Panel { Children = { _inner, _empty, _spinner } },
             };
+            if (within != null)
+            {
+                _root.Background = ProviderPage.Ground(ProviderSkins.For(within));
+                var logo = ProviderPage.Logo(within);
+                _root.Children.Add(new Border { Name = "spaceLogo", Child = logo, Margin = new Thickness(T.SafeX, 48, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
+            }
             _root.Children.Add(left);
             _root.Children.Add(_column);
             DrawField();
@@ -232,7 +243,7 @@ namespace Baird.NewUi.Screens
 
         private void DrawField()
         {
-            _queryText.Text = _query.Length > 0 ? _query : _inDownloads ? "Filter" : "Shows, films, channels, what's on";
+            _queryText.Text = _query.Length > 0 ? _query : _inDownloads ? "Filter" : _within != null ? $"Shows and films on {_within.Name}" : "Shows, films, channels, what's on";
             _queryText.Foreground = _query.Length > 0 ? T.Text : T.Text3;
             _queryText.FontSize = _query.Length > 0 ? 36 : 30;
             _entry.Children.Clear();
@@ -322,7 +333,24 @@ namespace Baird.NewUi.Screens
         private static void OnUi(Action a) { if (Dispatcher.UIThread.CheckAccess()) a(); else Dispatcher.UIThread.Post(a); }
 
         private SearchResults _results = SearchResults.Empty;
-        internal void Show(SearchResults r) { _results = r; Build(); }
+        internal void Show(SearchResults r) { _results = _within != null ? Inside(r, _within.Service) : r; Build(); }
+
+        /// <summary>
+        /// Results inside a provider: only titles it has (a title it shares with Jellyfin stays; channels, listings and what only
+        /// Seerr has go), each preferring its copy, so it opens (and plays) inside the provider. The first left is the top result.
+        /// </summary>
+        internal static SearchResults Inside(SearchResults r, string service)
+        {
+            var titles = new[] { r.Top }.Concat(r.Titles)
+                .Where(h => h is { Title: { } t } && t.Sources.Any(s => s.Service == service))
+                .Select(h =>
+                {
+                    var t = (h!.Title! with { PreferService = service }).Preferring();
+                    return h with { Card = Adapters.CatalogueSearch.CardOf(t), Title = t };
+                })
+                .ToList();
+            return r with { Top = titles.FirstOrDefault(), Titles = titles.Skip(1).ToList(), Channels = Array.Empty<SearchHit>(), OnTv = Array.Empty<SearchHit>() };
+        }
 
         /// <summary>Who a hit is, across updates (a title keeps its identity as more sources for it arrive).</summary>
         private static string KeyOf(SearchHit h) => h.Title is { } t
@@ -346,9 +374,10 @@ namespace Baird.NewUi.Screens
             {
                 if (q.Length == 0)
                 {
-                    sections.Add(("Browse", Shape.Chip, new() { new SearchHit(HitKind.Recent, new HomeCard(CardKind.Film, DownloadsTagId, "⤓ Downloads", null, null, null, null, "", PlayVia.None)) }));
+                    // Inside a space: no Downloads (your library) and nothing to request.
+                    if (_within == null) sections.Add(("Browse", Shape.Chip, new() { new SearchHit(HitKind.Recent, new HomeCard(CardKind.Film, DownloadsTagId, "⤓ Downloads", null, null, null, null, "", PlayVia.None)) }));
                     if (_recent.Count > 0) sections.Add(("Recent searches", Shape.Chip, _recent.Select(t => new SearchHit(HitKind.Recent, new HomeCard(CardKind.Film, "recent:" + t, t, null, null, null, null, "", PlayVia.None))).ToList()));
-                    if (_popular.Count > 0) sections.Add(("Popular to request", Shape.Poster, _popular.Select(c => new SearchHit(HitKind.Title, c)).ToList()));
+                    if (_popular.Count > 0 && _within == null) sections.Add(("Popular to request", Shape.Poster, _popular.Select(c => new SearchHit(HitKind.Title, c)).ToList()));
                 }
             }
             else
