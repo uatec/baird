@@ -221,7 +221,7 @@ namespace Baird.NewUi.Adapters
         private async Task<(ShowDetails Details, bool Sure)> DetailsCoreAsync(CatalogueTitle title, Action<ShowDetails>? progress, CancellationToken ct, bool fresh)
         {
             var stored = Kept(title);
-            var fromStore = stored == null ? null : FromStore(title, stored);
+            var fromStore = stored == null ? null : FromStore(title, stored, _clock());
             // Each waiter sees reports in order: one that arrives late (the record, after a live report) is dropped.
             var shown = -1L; var gate = new object();
             Action<ShowDetails, long>? deliver = progress == null ? null : (d, seq) => { lock (gate) { if (seq <= shown) return; shown = seq; progress(d); } };
@@ -343,7 +343,7 @@ namespace Baird.NewUi.Adapters
         /// seasons and episodes; availability unknown, <see cref="ShowDetails.CheckingLibrary"/>). Null when nothing is kept (or there
         /// is no store). Synchronous and from the store only: never any network.
         /// </summary>
-        public ShowDetails? Stored(CatalogueTitle title) => Kept(title) is { } s ? FromStore(title, s) : null;
+        public ShowDetails? Stored(CatalogueTitle title) => Kept(title) is { } s ? FromStore(title, s, _clock()) : null;
 
         /// <summary>
         /// For the warmer: makes one season of a kept record fully named and returns its episodes' still URLs (empty when the record
@@ -454,13 +454,13 @@ namespace Baird.NewUi.Adapters
             if (stored != null && outcome.Failed)
             {
                 Console.WriteLine($"[ShowData] {title.Name}: something didn't answer - keeping what was kept");
-                lock (_cache) return entry.Seq > 0 ? entry.Latest! : FromStore(title, stored);
+                lock (_cache) return entry.Seq > 0 ? entry.Latest! : FromStore(title, stored, _clock());
             }
             if (stored != null && d.Seasons.Count < stored.Seasons.Count)
             {
                 Console.WriteLine($"[ShowData] {title.Name}: {d.Seasons.Count} seasons where {stored.Seasons.Count} were kept - keeping the record");
                 outcome.Fail(); // not shared: the next ask tries again
-                return FromStore(title, stored);
+                return FromStore(title, stored, _clock());
             }
             if (_store != null && !outcome.Failed && !d.CheckingLibrary && !entry.Cts.IsCancellationRequested)
             {
@@ -489,7 +489,7 @@ namespace Baird.NewUi.Adapters
         /// A page from a kept record: names, art, synopses, seasons and episodes, availability unknown (every season and episode
         /// Missing under <see cref="ShowDetails.CheckingLibrary"/>, which reads "–"). Sources only when the title carries them (a card that can play).
         /// </summary>
-        private static ShowDetails FromStore(CatalogueTitle t, StoredShow s)
+        private static ShowDetails FromStore(CatalogueTitle t, StoredShow s, DateTimeOffset now)
         {
             var k = s.Title;
             var title = t.Preferring() with
@@ -501,7 +501,7 @@ namespace Baird.NewUi.Adapters
                 Subtitle = t.Subtitle ?? k.Subtitle,
             };
             var seasons = s.Seasons.Select(se => new Season(se.Number, se.Label, SeasonState.Missing, null,
-                se.Episodes.Select(e => new Episode(se.Number, e.Number, e.Label, e.Sublabel, e.ImageUrl, EpisodeState.Missing, Synopsis: e.Synopsis)).ToList(),
+                se.Episodes.Select(e => new Episode(se.Number, e.Number, e.Label, Reaged(e.Sublabel, e.Published, now), e.ImageUrl, EpisodeState.Missing, Synopsis: e.Synopsis, Published: e.Published)).ToList(),
                 se.EpisodeCount, 0)).ToList();
             return new ShowDetails(title, seasons, CheckingLibrary: true);
         }
@@ -510,7 +510,7 @@ namespace Baird.NewUi.Adapters
         private static StoredShow ToStored(ShowDetails d, DateTimeOffset stamp) => new(
             d.Title with { Sources = Array.Empty<TitleSource>(), FocusItemId = null, Seerr = d.Title.Seerr is { } r ? r with { Status = 0 } : null },
             d.Seasons.Select(s => new StoredSeason(s.Number, s.Label,
-                s.Episodes.Select(e => new StoredEpisode(e.Number, e.Label, e.Sublabel, e.ImageUrl, e.Synopsis)).ToList(), s.EpisodeCount)).ToList(),
+                s.Episodes.Select(e => new StoredEpisode(e.Number, e.Label, e.Sublabel, e.ImageUrl, e.Synopsis, e.Published)).ToList(), s.EpisodeCount)).ToList(),
             stamp);
 
         /// <summary>Episodes the live answers only number ("3. Episode 3", nothing else known) keep the name, still and synopsis kept for them.</summary>
@@ -756,7 +756,7 @@ namespace Baird.NewUi.Adapters
             {
                 await Task.WhenAny(library, seerrView).ConfigureAwait(false);
                 if (!seerrView.IsCompleted && library.IsCompletedSuccessfully && library.Result.Count > 0)
-                    progress(new ShowDetails(t, Merge(library.Result, null, t.Best?.Service), CheckingLibrary: false)); // Seerr fills in the rest when it answers
+                    progress(new ShowDetails(t, Merge(library.Result, null, t.Best?.Service, now: _clock()), CheckingLibrary: false)); // Seerr fills in the rest when it answers
             }
             var (seen, status) = await seerrView.ConfigureAwait(false);
             t = seen;
@@ -809,7 +809,7 @@ namespace Baird.NewUi.Adapters
                 return new ShowDetails(t, Array.Empty<Season>(), film, status?.Progress(), checking);
             }
             var library = asked != null ? await asked.ConfigureAwait(false) : await LibrarySeasonsAsync(t, ct, fresh, outcome).ConfigureAwait(false);
-            var details = new ShowDetails(t, Merge(library, status, t.Best?.Service, seasonDetails), CheckingLibrary: checking);
+            var details = new ShowDetails(t, Merge(library, status, t.Best?.Service, seasonDetails, _clock()), CheckingLibrary: checking);
             // Seerr names the episodes the library lacks: ask for the season the page opens on (bounded, so a hung Seerr can't stall it).
             var i = Warmer.OpeningSeason(details);
             if (i < 0 || _seerr == null || t.Seerr == null) return details;
@@ -824,7 +824,7 @@ namespace Baird.NewUi.Adapters
                 season = answer.Value;
                 if (season != null) seasonDetails[number] = season;
             }
-            return season == null ? details : details with { Seasons = Merge(library, status, t.Best?.Service, seasonDetails) };
+            return season == null ? details : details with { Seasons = Merge(library, status, t.Best?.Service, seasonDetails, _clock()) };
         }
 
         private async Task<JellyseerrMediaStatus?> StatusAsync(CatalogueTitle t, bool fresh, CancellationToken ct, Outcome? outcome)
@@ -1063,7 +1063,7 @@ namespace Baird.NewUi.Adapters
             ct.ThrowIfCancellationRequested();
             var known = season.Episodes.Select(e => e.Source?.ItemId).ToHashSet();
             var fresh = page.Where(m => !known.Contains(m.Id)).ToList();
-            var episodes = fresh.Select((m, i) => EpisodeOf(m, season.Number, season.Episodes.Count + i + 1)).ToList();
+            var episodes = fresh.Select((m, i) => EpisodeOf(m, season.Number, season.Episodes.Count + i + 1, _clock())).ToList();
             return (episodes, fresh.Count == 0 ? null : YouTubeService.NextPageId(season.MoreId, page.Count));
         }
 
@@ -1073,14 +1073,33 @@ namespace Baird.NewUi.Adapters
         private static int? RealNumberOf(MediaItemViewModel m) =>
             EpisodeCode.Match(m.Details ?? "") is { Success: true } c && int.TryParse(c.Groups[1].Value, out var n) && n > 0 ? n : null;
 
-        private static Episode EpisodeOf(MediaItemViewModel m, int season, int number)
+        /// <summary>
+        /// A listed episode. A YouTube video has no episode number worth showing: it is named alone, and its sublabel leads with how long
+        /// ago it was posted (see <see cref="Aged"/>).
+        /// </summary>
+        private static Episode EpisodeOf(MediaItemViewModel m, int season, int number, DateTimeOffset now)
         {
             var src = CatalogueSearch.SourceOf(m);
             var watched = m.History?.IsFinished == true;
             var mins = m.Duration > TimeSpan.Zero ? $"{m.Duration.TotalMinutes:0} min" : null;
             var name = string.IsNullOrWhiteSpace(m.Subtitle) ? m.Name : m.Subtitle;
-            return new Episode(season, number, $"{number}. {name}", mins, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, EpisodeState.Available,
-                src, watched, Synopsis: string.IsNullOrWhiteSpace(m.Synopsis) ? null : m.Synopsis, LastWatched: m.History?.LastWatched);
+            var youTube = src.Service == YouTubeService.SourceName;
+            var published = youTube ? m.Data.Published : null;
+            var label = youTube ? name : $"{number}. {name}";
+            return new Episode(season, number, label, Aged(mins, published, now), string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, EpisodeState.Available,
+                src, watched, Synopsis: string.IsNullOrWhiteSpace(m.Synopsis) ? null : m.Synopsis, LastWatched: m.History?.LastWatched, Published: published);
+        }
+
+        /// <summary>"1 week ago · 12 min": the age (when the date is known) before the rest of the sublabel.</summary>
+        private static string? Aged(string? rest, DateTimeOffset? published, DateTimeOffset now) =>
+            RelativeAge.Of(published, now) is { } age ? rest == null ? age : $"{age} · {rest}" : rest;
+
+        /// <summary>A kept sublabel aged again: what followed the age it was kept with, after the age now (a kept record can be weeks old).</summary>
+        private static string? Reaged(string? kept, DateTimeOffset? published, DateTimeOffset now)
+        {
+            if (published == null) return kept;
+            var dot = kept?.IndexOf(" · ", StringComparison.Ordinal) ?? -1;
+            return Aged(dot < 0 ? null : kept![(dot + 3)..], published, now);
         }
 
         /// <summary>
@@ -1088,10 +1107,13 @@ namespace Baird.NewUi.Adapters
         /// download percentage), or one you can request. Episodes Seerr counts beyond those in the library are listed as
         /// missing or downloading.
         /// </summary>
-        public static IReadOnlyList<Season> Merge(IReadOnlyList<LibrarySeason> library, JellyseerrMediaStatus? status, string? service, IReadOnlyDictionary<int, JellyseerrSeasonDetails>? seasonDetails = null)
+        /// <param name="now">What a YouTube video's age is reckoned from (the page's clock; now when not given).</param>
+        public static IReadOnlyList<Season> Merge(IReadOnlyList<LibrarySeason> library, JellyseerrMediaStatus? status, string? service, IReadOnlyDictionary<int, JellyseerrSeasonDetails>? seasonDetails = null,
+            DateTimeOffset? now = null)
         {
             var numbers = library.Select(s => s.Number).Concat(status?.Seasons.Select(s => s.Number) ?? Enumerable.Empty<int>())
                 .Distinct().OrderBy(n => n == 0 ? int.MaxValue : n).ToList();
+            var at = now ?? DateTimeOffset.UtcNow;
             var seasons = new List<Season>();
             foreach (var n in numbers)
             {
@@ -1109,8 +1131,8 @@ namespace Baird.NewUi.Adapters
                     // episode than the one Continue watching calls S1 E3.
                     var real = lib.Episodes.Select(RealNumberOf).ToList();
                     if (lib.Episodes.Count > 0 && real.All(x => x != null) && real.Distinct().Count() == real.Count)
-                        eps.AddRange(lib.Episodes.Zip(real, (m, r) => (m, r: r!.Value)).OrderBy(x => x.r).Select(x => EpisodeOf(x.m, n, x.r)));
-                    else eps.AddRange(lib.Episodes.Select((m, i) => EpisodeOf(m, n, i + 1)));
+                        eps.AddRange(lib.Episodes.Zip(real, (m, r) => (m, r: r!.Value)).OrderBy(x => x.r).Select(x => EpisodeOf(x.m, n, x.r, at)));
+                    else eps.AddRange(lib.Episodes.Select((m, i) => EpisodeOf(m, n, i + 1, at)));
                 }
                 var count = seerr?.EpisodeCount ?? 0;
                 var named = seasonDetails != null && seasonDetails.TryGetValue(n, out var sd) ? sd.Episodes : null;

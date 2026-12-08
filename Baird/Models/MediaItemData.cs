@@ -26,6 +26,9 @@ namespace Baird.Models
         public string? SeriesId { get; init; }
         public string? SeriesName { get; init; }
 
+        /// <summary>When a YouTube video was posted (yt-dlp's flat listings give an approximate date), so it can say how old it is. Null when unknown.</summary>
+        public DateTimeOffset? Published { get; init; }
+
         public bool HasDuration => Duration > TimeSpan.Zero;
     }
 }

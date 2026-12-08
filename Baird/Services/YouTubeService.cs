@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -173,6 +174,7 @@ namespace Baird.Services
                     Synopsis = "",
                     Subtitle = "",
                     Duration = duration,
+                    Published = PublishedOf(root),
                 };
             }
             catch (Exception ex)
@@ -214,6 +216,15 @@ namespace Baird.Services
                 Console.WriteLine($"[YouTubeService] Error parsing yt-dlp channel: {ex.Message}");
                 return null;
             }
+        }
+
+        /// <summary><c>timestamp</c> (Unix seconds), else <c>upload_date</c> (yyyyMMdd, taken as UTC midnight); null when neither is there.</summary>
+        private static DateTimeOffset? PublishedOf(JsonElement root)
+        {
+            if (root.TryGetProperty("timestamp", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt64(out var s))
+                return DateTimeOffset.FromUnixTimeSeconds(s);
+            return DateTimeOffset.TryParseExact(Str(root, "upload_date"), "yyyyMMdd", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var d) ? d : null;
         }
 
         private static string Subscribers(long n) => n switch
@@ -274,7 +285,9 @@ namespace Baird.Services
         private async Task<IEnumerable<MediaItemData>> VideosAsync(string url, int page, CancellationToken ct)
         {
             var from = (page - 1) * PageSize + 1;
-            var lines = await RunAsync(new[] { "--dump-json", "--flat-playlist", "--playlist-items", $"{from}:{from + PageSize - 1}", "--", url }, ct);
+            // approximate_date: the flat listing carries each video's (approximate) posting date, at no extra cost.
+            var lines = await RunAsync(new[] { "--dump-json", "--flat-playlist", "--extractor-args", "youtubetab:approximate_date",
+                "--playlist-items", $"{from}:{from + PageSize - 1}", "--", url }, ct);
             return lines.Select(ParseVideo).Where(v => v != null).Select(v => v!).ToList();
         }
 

@@ -58,6 +58,29 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void ParseVideo_reads_timestamp_then_upload_date()
+        {
+            // timestamp (Unix seconds) is the more exact; upload_date (yyyyMMdd) when it is all there is; neither: no date.
+            var both = YouTubeService.ParseVideo(@"{""id"":""a"",""title"":""t"",""timestamp"":1764849600,""upload_date"":""20200101""}")!;
+            Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1764849600), both.Published);
+            var day = YouTubeService.ParseVideo(@"{""id"":""a"",""title"":""t"",""timestamp"":null,""upload_date"":""20251204""}")!;
+            Assert.Equal(new DateTimeOffset(2025, 12, 4, 0, 0, 0, TimeSpan.Zero), day.Published);
+            Assert.Null(YouTubeService.ParseVideo(@"{""id"":""a"",""title"":""t"",""timestamp"":null,""upload_date"":null}")!.Published);
+            Assert.Null(YouTubeService.ParseVideo(@"{""id"":""a"",""title"":""t"",""upload_date"":""soon""}")!.Published);
+        }
+
+        [Fact]
+        public async Task Channel_videos_are_listed_with_their_approximate_dates()
+        {
+            var fake = new FakeYtDlp(_ => new[] { Video("v1") });
+            await new YouTubeService(fake.Runner).GetChildrenAsync(YouTubeService.ChannelPrefix + Channel + "|videos");
+
+            var args = fake.Calls.Single();
+            var i = Array.IndexOf(args, "--extractor-args");
+            Assert.True(i >= 0 && args[i + 1] == "youtubetab:approximate_date", string.Join(" ", args));
+        }
+
+        [Fact]
         public async Task Channel_WithPlaylists_OpensToAllVideosThenPlaylists_SkippingDefaults()
         {
             var fake = new FakeYtDlp(_ => new[] { Playlist("PLcomputing", "Computing"), Playlist("PLfav", "Favorites"), Playlist("PLbio", "Biology") });

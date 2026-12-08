@@ -446,7 +446,8 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             var season = page.Details!.Seasons.Single();
             Assert.Equal(70, season.Episodes.Count);
-            Assert.Equal("70. Video 70", season.Episodes[^1].Label); // numbered on from the first page
+            Assert.Equal(70, season.Episodes[^1].Number); // numbered on from the first page
+            Assert.Equal("Video 70", season.Episodes[^1].Label); // a YouTube video shows no number
             Assert.Null(season.MoreId); // the second page was short: that was the last
         }
 

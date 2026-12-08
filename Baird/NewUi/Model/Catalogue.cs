@@ -89,7 +89,8 @@ namespace Baird.NewUi.Model
     public enum EpisodeState { Available, Requested, Missing }
 
     public sealed record Episode(int Season, int Number, string Label, string? Sublabel, string? ImageUrl, EpisodeState State,
-        TitleSource? Source = null, bool Watched = false, double? Download = null, string? Synopsis = null, DateTime? LastWatched = null)
+        TitleSource? Source = null, bool Watched = false, double? Download = null, string? Synopsis = null, DateTime? LastWatched = null,
+        DateTimeOffset? Published = null)
     {
         public string Code => $"S{Season} E{Number}";
     }

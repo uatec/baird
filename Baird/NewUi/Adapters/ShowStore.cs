@@ -13,8 +13,8 @@ using Baird.Services;
 
 namespace Baird.NewUi.Adapters
 {
-    /// <summary>One episode as kept between runs: names and pictures, never anything to play or whether it was watched.</summary>
-    public sealed record StoredEpisode(int Number, string Label, string? Sublabel, string? ImageUrl, string? Synopsis);
+    /// <summary>One episode as kept between runs: names, pictures and (a YouTube video) when it was posted; never anything to play or whether it was watched.</summary>
+    public sealed record StoredEpisode(int Number, string Label, string? Sublabel, string? ImageUrl, string? Synopsis, DateTimeOffset? Published = null);
 
     public sealed record StoredSeason(int Number, string Label, IReadOnlyList<StoredEpisode> Episodes, int? EpisodeCount);
 
