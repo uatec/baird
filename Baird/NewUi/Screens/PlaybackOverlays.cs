@@ -188,7 +188,13 @@ namespace Baird.NewUi.Screens
             if (now.Kind != "live" && _ctx.NowPlaying is { } card)
             {
                 var service = Adapters.CatalogueSearch.ServiceOf(card.Source);
-                if (!string.IsNullOrEmpty(service)) top.Children.Add(new TextBlock { Text = service, FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
+                if (Providers.ForSource(card.Source) is { } provider)
+                {
+                    var icon = Controls.ProviderIcon.Create(provider, 48);
+                    icon.VerticalAlignment = VerticalAlignment.Center;
+                    top.Children.Add(icon);
+                }
+                else if (!string.IsNullOrEmpty(service)) top.Children.Add(new TextBlock { Text = service, FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
                 if (card.Kind == Model.CardKind.Episode && card.Sublabel is { Length: > 0 } ep) top.Children.Add(new TextBlock { Text = ep, FontSize = 24, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
             }
             if (p.IsPaused) top.Children.Add(new TextBlock { Text = "❚❚", FontSize = 26, FontWeight = FontWeight.Bold, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center });

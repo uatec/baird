@@ -11,6 +11,7 @@ namespace Baird.NewUi.Controls
     {
         public static Control Create(Provider p, double size) => new Border
         {
+            Name = $"provider-icon:{p.Key}",
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(size / 2),
