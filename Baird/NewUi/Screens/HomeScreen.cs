@@ -27,7 +27,6 @@ namespace Baird.NewUi.Screens
         private const string ProvidersRow = "Providers", ProvidersEyebrow = "Apps";
         private readonly NewUiContext _ctx;
         private readonly RowBrowser _browser;
-        private string? _seenPlaying;
         private IDisposable? _settle;
         private string? _warmedFor; // the pages last handed to the warmer (cleared when Home is shown again)
 
@@ -204,14 +203,12 @@ namespace Baird.NewUi.Screens
         {
             _browser.OverVideo = _ctx.Nav.State.Video != null;
             _browser.ForgetHero();
-            // Put what's playing (or take what stopped) at the front of the first row, lit when something plays.
+            // Put what's playing (or take what stopped) at the front of the first row.
             if (_browser.RowCount > 0)
             {
+                // Coming back (from a page or a video) keeps the card you left on: it's found again by id even when
+                // what's playing joins the front of the first row.
                 RebuildIfChanged(CurrentRows());
-                // Light what's playing only when it's new to Home; coming back from a page restores where you were.
-                var playing = _ctx.NowPlaying?.Id;
-                if (playing != null && _browser.OverVideo && playing != _seenPlaying) _browser.Rewind();
-                _seenPlaying = playing;
             }
             _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync();
             _browser.Layout();
@@ -246,6 +243,14 @@ namespace Baird.NewUi.Screens
 
         /// <summary>The Home key: back to the first card of Continue watching.</summary>
         public void Reset() => _browser.Reset();
+
+        /// <summary>Back on Home: light the first card of the first row (what's playing, if anything). False when it's already lit there.</summary>
+        public bool BackToStart()
+        {
+            if (_browser.Position == (0, 0) && _browser.Lit) return false;
+            _browser.Reset();
+            return true;
+        }
 
         /// <summary>What's on changes through the day: refresh On now in place (the lit card stays lit).</summary>
         public async Task RefreshOnNowAsync()

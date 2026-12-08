@@ -240,10 +240,18 @@ namespace Baird.NewUi.Shell
                 if (leaving != null)
                 {
                     var v = leaving.View;
-                    Motion.Exit(v, 0, popped ? 14 : 0, () => { if (!ReferenceEquals(_pages.GetValueOrDefault(_shownPage!), leaving)) _pageHost.Children.Remove(v); });
+                    Motion.Exit(v, 0, popped ? 14 : 0, () => { if (_shownPage == null || !ReferenceEquals(_pages.GetValueOrDefault(_shownPage), leaving)) _pageHost.Children.Remove(v); }); // no page (at the video, on a place): nothing to keep
                     if (popped) { leaving.Destroy(); _pages.Remove(_shownPage!); }
                 }
                 _shownPage = page;
+            }
+            // A page in neither the stack nor the journey back from the video (Home from the video, a video started from
+            // Home over one) can't come back: let it go (its view leaves with its own exit, if it's still on screen).
+            foreach (var gone in _pages.Keys.Where(k => !Holds(st, k)).ToList())
+            {
+                var screen = _pages[gone];
+                _pages.Remove(gone);
+                screen.Destroy();
             }
 
             // Overlays: the old one animates out.
@@ -280,7 +288,9 @@ namespace Baird.NewUi.Shell
             if (!_chipFlashing)
             {
                 var below = st.Pages.Count >= 2 ? st.Pages[^2].Label : null;
-                string? backTo = page != null && st.Overlay == null ? below ?? (st.Video != null && st.AtVideo ? _d.BackToVideoLabel() : TabLabels[st.Place]) : null;
+                // A provider space has its logo where the chip would be: no chip (Back still works).
+                var space = st.Pages.Count > 0 && st.Pages[^1].Name == Navigator.ProviderPage;
+                string? backTo = page != null && st.Overlay == null && !space ? below ?? (st.Video != null && st.AtVideo ? _d.BackToVideoLabel() : TabLabels[st.Place]) : null;
                 _backChip.Opacity = backTo != null ? 1 : 0;
                 _backChip.RenderTransform = backTo != null ? Motion.None : Avalonia.Media.Transformation.TransformOperations.Parse("translate(-16px, 0px)");
                 if (backTo != null) _backChipText.Text = $"Back to {backTo}";
@@ -289,6 +299,9 @@ namespace Baird.NewUi.Shell
             // With the tab bar lit, the place's content steps back.
             _placeHost.Opacity = TabFocus && placeVisible ? 0.75 : 1;
         }
+
+        private static bool Holds(NavState st, PageRef page) =>
+            st.Pages.Any(p => ReferenceEquals(p, page)) || st.OriginPages.Any(p => ReferenceEquals(p, page));
 
         private static ITransform Motion_Translate(double y) => Avalonia.Media.Transformation.TransformOperations.Parse($"translate(0px, {y}px)");
 
@@ -326,9 +339,11 @@ namespace Baird.NewUi.Shell
                 if (a is UiAction.Down or UiAction.Ok) { TabFocus = false; PlaceScreen(st.Place).OnFocusIn(); Render(); return; }
                 if (a == UiAction.Back)
                 {
-                    if (st.Place != Place.Home) nav.SetPlace(Place.Home);
-                    else if (st.Video != null) { TabFocus = false; nav.ToVideo(); } // Home ⇄ what's playing
-                    return;
+                    if (st.Place != Place.Home) { nav.SetPlace(Place.Home); return; }
+                    // Home's tab: back into Home, on its first card.
+                    TabFocus = false; PlaceScreen(Place.Home).OnFocusIn();
+                    if (PlaceScreen(Place.Home) is HomeScreen h) h.BackToStart();
+                    Render(); return;
                 }
                 if (a is UiAction.Left or UiAction.Right or UiAction.Up) return;
             }
@@ -343,18 +358,25 @@ namespace Baird.NewUi.Shell
             if (st.Overlay != null && st.Video != null && st.AtVideo && st.Pages.Count == 0
                 && (a is UiAction.PageUp or UiAction.PageDown or UiAction.Prev or UiAction.Next || InputMap.DigitOf(a) != null)
                 && _d.VideoAction(a, repeat)) return;
-            // Home while something plays: Back returns to it (and Back from the video comes Home, lit on it).
-            if (onPlace && a == UiAction.Back && st.Place == Place.Home && st.Video != null) { nav.ToVideo(); return; }
-            if (onPlace && (a == UiAction.Up || a == UiAction.Back))
+            // Back on a place's content: tabs are branches, so any other place goes straight Home; on Home, the first card
+            // (what's playing, if anything) lights. Never round to the video.
+            if (onPlace && a == UiAction.Back)
             {
-                // ▴ off the top of a place's content, or Back from inside it, lights its tab.
+                if (st.Place != Place.Home) nav.SetPlace(Place.Home);
+                else if (PlaceScreen(Place.Home) is HomeScreen home) home.BackToStart();
+                return;
+            }
+            if (onPlace && a == UiAction.Up)
+            {
+                // ▴ off the top of a place's content lights its tab.
                 TabFocus = true; PlaceScreen(st.Place).OnFocusOut(); Render(); return;
             }
             if (a == UiAction.Back)
             {
+                // From the video: back to wherever it was started, on the tile it was started from.
                 var fromVideo = st.Video != null && st.AtVideo && st.Pages.Count == 0 && st.Overlay == null;
                 nav.Back();
-                if (fromVideo) { TabFocus = false; if (PlaceScreen(Place.Home) is HomeScreen home) home.Reset(); }
+                if (fromVideo) TabFocus = false;
             }
             else if (a == UiAction.PlayPause) _d.VideoAction(a, repeat);
         }

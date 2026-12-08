@@ -21,9 +21,10 @@ namespace Baird.NewUi.Core
     /// <summary>
     /// The spatial model, ported from the prototype (spikes/ux-redesign-prototype/js/nav.js): the video is the ground
     /// floor, a place (tab) is the bottom page, pages stack above it (or above the video), and one overlay can sit on top.
-    /// Back: overlay → closes; page → pops; bare video → Home (what's playing is its first card); Home, while
-    /// something plays → the video again (so Back alternates between the two); a place other than Home → Home.
-    /// Stop still returns to the pages the video was started from.
+    /// Back is a stack: overlay → closes; page → pops; bare video → wherever it was started (the place and the pages
+    /// over it, kept as the origin), playing on behind; a place other than Home → Home; Home → nothing. Each start of a
+    /// video (Play, or ToVideo from somewhere else) records where it was started from; a start while already at the
+    /// video (a channel change) keeps it. Stop also returns to the pages the video was started from.
     /// </summary>
     public sealed class Navigator
     {
@@ -32,7 +33,7 @@ namespace Baird.NewUi.Core
         private List<PageRef> _pages = new();
         private OverlayRef? _overlay;
         private List<PageRef> _originPages = new();
-        /// <summary>The page route for a streaming service's page: Back from a video started there returns to it.</summary>
+        /// <summary>The page route for a streaming service's page.</summary>
         public const string ProviderPage = "provider";
         private Place _place = Place.Home;
 
@@ -87,12 +88,10 @@ namespace Baird.NewUi.Core
         {
             if (_overlay != null) _overlay = null;
             else if (_pages.Count > 0) _pages.RemoveAt(_pages.Count - 1);
-            // A video started inside a provider's page returns to it (and any page over it), playing on behind; any other goes Home.
-            else if (_video != null && _atVideo && _originPages.Count > 0 && _originPages[0].Name == ProviderPage) { _atVideo = false; _pages = _originPages; _originPages = new(); }
-            else if (_video != null && _atVideo) { _atVideo = false; _place = Place.Home; _originPages = new(); }
+            // A video returns to wherever it was started (the place and the pages over it), playing on behind.
+            else if (_video != null && _atVideo) { _atVideo = false; _pages = _originPages; _originPages = new(); }
             else if (_place != Place.Home) _place = Place.Home;
-            else if (_video != null) _atVideo = true;
-            else return;
+            else return; // Home is the bottom: never round to the video again
             Raise();
         }
 

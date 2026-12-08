@@ -15,7 +15,7 @@ namespace Baird.NewUi.Model
             End <= Start ? 0 : Math.Clamp((now - Start).TotalSeconds / (End - Start).TotalSeconds, 0, 1);
     }
 
-    public enum CardKind { Episode, Film, Series, Channel, Provider }
+    public enum CardKind { Episode, Film, Series, Channel, Provider, Brand, Category }
 
     /// <summary>Where an item plays: in mpv (TvHeadend, Jellyfin, iPlayer, YouTube) or in the browser (Netflix, Disney+).</summary>
     public enum PlayVia { Mpv, Browser, None }
@@ -28,7 +28,8 @@ namespace Baird.NewUi.Model
     public sealed record HomeCard(
         CardKind Kind, string Id, string Label, string? Sublabel, string? ImageUrl, double? Progress, string? Badge,
         string Source, PlayVia Via, string? StreamUrl = null, TimeSpan Resume = default, Channel? Channel = null, Programme? Programme = null,
-        string? Synopsis = null, CatalogueTitle? Title = null, string? Show = null, CatalogueTitle? Series = null, string? Code = null)
+        string? Synopsis = null, CatalogueTitle? Title = null, string? Show = null, CatalogueTitle? Series = null, string? Code = null,
+        string? BackdropUrl = null, double? Rating = null)
     {
         /// <summary>What to call it while it loads: an episode under its show's name ("The Simpsons"), else its own.</summary>
         public string Heading => Kind == CardKind.Episode && Show is { Length: > 0 } s ? s : Label;

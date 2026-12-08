@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -6,6 +7,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Controls;
@@ -16,37 +19,98 @@ using Baird.NewUi.Theme;
 namespace Baird.NewUi.Screens
 {
     /// <summary>
-    /// A streaming service's own page, in its colours: its round icon and name, then rows of its titles (Continue watching,
-    /// trending, new, genres) under a hero that describes the lit card. OK plays what can play and opens the rest inside the
-    /// provider (its copy first). Back is the shell's (to Home); the lit card stays where it was when the page comes back.
+    /// A provider page's route parameters when it's narrowed to a <paramref name="Scope"/> (a Disney+ brand); a page opened
+    /// from Home has the bare provider key as its parameter instead.
+    /// </summary>
+    public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope);
+
+    /// <summary>
+    /// A streaming service's own page, a "space" in its look (<see cref="ProviderSkin"/>): its ground, its wordmark (or logo)
+    /// top left with its menu words, then its rows of titles (Continue watching, trending, new, genres), in its order and by its
+    /// names, as its own tiles, under its own style of hero (<see cref="ProviderHero"/>) describing the lit card. OK plays what can play and opens the rest inside the
+    /// provider (its copy first). Back is the shell's (no Back chip here: the logo sits where it would); the lit card stays
+    /// where it was when the page comes back. Its signature rows: a Top 10 with ranked posters, Disney+'s brand tiles (each opens
+    /// a brand page: this page narrowed to that brand, pushed, so Back returns to the tile), iPlayer's category pills (choosing one
+    /// swaps the rows below it, without leaving the page) and live channels (OK plays the channel).
     /// </summary>
     public sealed class ProviderPage : IScreen
     {
-        private const string ContinueWatching = "Continue watching";
+        /// <summary>Channel 4's box sets are bigger tiles than its other rows'.</summary>
+        private const double BoxSetScale = 1.3;
+        private static readonly ConcurrentDictionary<string, Bitmap> Wordmarks = new();
+
         private readonly NewUiContext _ctx;
         private readonly Provider _p;
+        /// <summary>The brand this page is narrowed to (null: the whole space).</summary>
+        private readonly ProviderScope? _scope;
+        private readonly SpaceLook _look;
+        /// <summary>The whole space's rows (or the brand's), as last loaded.</summary>
+        private IReadOnlyList<ProviderRow> _rows = Array.Empty<ProviderRow>();
+        /// <summary>The chosen category pill, and its rows (shown below the pills instead of the space's own); Featured is the space's own.</summary>
+        private string _category = FeaturedPill;
+        private IReadOnlyList<ProviderRow>? _categoryRows;
+        private const string FeaturedPill = "category:featured";
+        private readonly ProviderSkin _skin;
         private readonly RowBrowser _browser;
         private readonly Panel _root = new();
         private readonly TextBlock _empty;
+        /// <summary>Under the pills, when the chosen category has nothing (or didn't answer): "Nothing in Drama right now".</summary>
+        private readonly TextBlock _categoryNote;
+        /// <summary>What each row shown is, by the title it's shown under.</summary>
+        private readonly Dictionary<string, ProviderRowKind> _kindOf = new();
+        /// <summary>The hero's backdrop, one for the page: each hero places it, and it changes picture (crossfading) after <see cref="PictureDelay"/>.</summary>
+        private readonly ArtImage _picture = new() { Name = "heroPicture" };
+        private IDisposable? _pictureSwap;
+        /// <summary>The backdrop follows the lit card after this pause, so a held key doesn't load and crossfade a picture per step.</summary>
+        internal static readonly TimeSpan PictureDelay = TimeSpan.FromMilliseconds(300);
+        /// <summary>Whether the viewer has moved the lit card yet: until then every rebuild lights the first card.</summary>
+        private bool _moved;
+        /// <summary>The branded opening while it shows (keys skip it); null once it's gone.</summary>
+        private ProviderOpening? _opening;
+        /// <summary>The opening that played, kept so going stops its sound if it's still ringing on.</summary>
+        private ProviderOpening? _played;
+        /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
+        private bool _shown;
 
         public Control View => _root;
         public Control? LitElement => _browser.LitElement;
         /// <summary>Completes once the rows (or the empty message) are on screen.</summary>
         public Task Loaded { get; }
         public IReadOnlyList<string> RowTitles => _browser.CurrentRows().Select(r => r.Title).ToList();
+        /// <summary>Narrowed to a brand (a page pushed from a brand tile): no opening, as it's the same space.</summary>
+        public bool Scoped => _scope != null;
 
-        public ProviderPage(NewUiContext ctx, Provider p)
+        /// <summary>
+        /// The page for a "provider" route: its parameter is the provider's key (the whole space, from Home) or a
+        /// <see cref="ProviderPageParams"/> (a brand page, named by the route's title). Null for anything else.
+        /// </summary>
+        public static ProviderPage? For(NewUiContext ctx, PageRef page) => page switch
+        {
+            { Name: Navigator.ProviderPage, Params: string key } when Providers.ByKey(key) is { } p => new ProviderPage(ctx, p),
+            { Name: Navigator.ProviderPage, Params: ProviderPageParams pp } when Providers.ByKey(pp.ProviderKey) is { } p => new ProviderPage(ctx, p, pp.Scope, page.Title),
+            _ => null,
+        };
+
+        public ProviderPage(NewUiContext ctx, Provider p, ProviderScope? scope = null, string? scopeName = null)
         {
             _ctx = ctx;
             _p = p;
-            _root.Background = Providers.BackgroundBrush(p);
+            _scope = scope;
+            _skin = ProviderSkins.For(p);
+            _look = new SpaceLook(ProviderAssets.TitleFont(_skin.Key), ProviderAssets.BodyFont(_skin.Key), _skin.Ground, _skin.Accent,
+                _skin.Key == "netflix" ? Color.Parse("#8C8C8C") : _skin.Accent);
+            _root.Background = Ground(_skin);
             _browser = new RowBrowser(ctx)
             {
-                ScrimTint = p.BackgroundEnd,
+                ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
+                HeroFor = Hero,
+                HeroRenderer = (hero, card, limit) => { ShowPicture(hero.Image); return ProviderHero.Build(_skin, hero, card, limit, _picture); },
+                TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
             };
             _browser.Activated += (card, _) => Open(card);
-            _browser.Held += (card, row) => { if (row == ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
+            _browser.Held += (card, row) => { if (_kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
+            _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {
                 Text = $"Nothing to show from {p.Name} yet",
@@ -56,42 +120,216 @@ namespace Baird.NewUi.Screens
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            var header = new StackPanel
+            _categoryNote = new TextBlock
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 24,
-                Margin = new Thickness(T.SafeX, 56, 0, 0),
+                Name = "categoryNote",
+                FontSize = T.Body,
+                FontFamily = ProviderAssets.BodyFont(_skin.Key),
+                Foreground = T.Text2,
+                IsVisible = false,
+                IsHitTestVisible = false,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
-                Children =
-                {
-                    ProviderIcon.Create(p, 96),
-                    new TextBlock { Text = p.Name, FontSize = 40, FontWeight = FontWeight.Bold, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center },
-                },
             };
             _root.Children.Add(_browser.View);
-            _root.Children.Add(header);
+            _root.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null));
             _root.Children.Add(_empty);
+            _root.Children.Add(_categoryNote);
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
         }
 
-        private static IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows) =>
-            rows.Select(r => (r.Title, r.Title, r.Title == ContinueWatching ? CardShape.Wide : CardShape.Poster, r.Cards));
+        /// <summary>
+        /// What the hero says for the lit card, its picture the larger backdrop. Over a brand tile or a category pill (nothing to
+        /// describe: OK opens a page or changes the rows) it features the first title of the space's trending row (else of the
+        /// first row with titles), picture and all; the lit card still decides there are no buttons.
+        /// </summary>
+        private HeroContent Hero(HomeCard card, string eyebrow)
+        {
+            if (card.Kind is CardKind.Brand or CardKind.Category && Featured() is { } f)
+            {
+                var featured = _browser.CardHero(f.Card, f.Eyebrow);
+                return Large(featured with { Key = "featured:" + featured.Key });
+            }
+            return Large(_browser.CardHero(card, eyebrow));
+        }
+
+        /// <summary>The title a brand tile or category pill's hero features, with its row's eyebrow; null if no row has titles.</summary>
+        private (HomeCard Card, string Eyebrow)? Featured()
+        {
+            static bool IsTitle(HomeCard c) => c.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel);
+            (HomeCard, string)? first = null;
+            foreach (var row in _browser.CurrentRows())
+            {
+                if (row.Cards.FirstOrDefault(IsTitle) is not { } title) continue;
+                if (_kindOf.GetValueOrDefault(row.Title, ProviderRowKind.Genre) == ProviderRowKind.Trending) return (title, row.Eyebrow);
+                first ??= (title, row.Eyebrow);
+            }
+            return first;
+        }
+
+        /// <summary>A TMDB backdrop at the hero's size (w1280; tiles keep the w780 they're given), the rest as they are.</summary>
+        internal static HeroContent Large(HeroContent h) =>
+            h.Image is { } image && image.StartsWith(TmdbW780, StringComparison.Ordinal)
+                ? h with { Image = TmdbW1280 + image[TmdbW780.Length..], Key = h.Key.Replace(TmdbW780, TmdbW1280, StringComparison.Ordinal) }
+                : h;
+
+        private const string TmdbW780 = "https://image.tmdb.org/t/p/w780/", TmdbW1280 = "https://image.tmdb.org/t/p/w1280/";
+
+        /// <summary>The backdrop shows <paramref name="image"/> after <see cref="PictureDelay"/> (at once for the first); a later ask replaces a waiting one.</summary>
+        private void ShowPicture(string? image)
+        {
+            _pictureSwap?.Dispose();
+            _pictureSwap = null;
+            if (image == _picture.Url) return;
+            if (_picture.Url == null && _picture.Opacity == 0) { _picture.SetUrl(image); return; } // nothing showing yet: no reason to wait
+            _pictureSwap = DispatcherTimer.RunOnce(() => _picture.SetUrl(image), PictureDelay);
+        }
+
+        /// <summary>The space's ground: top to bottom, or (Disney+) radiating from the top centre.</summary>
+        private static IBrush Ground(ProviderSkin s) => s.RadialGround
+            ? new RadialGradientBrush
+            {
+                Center = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                GradientOrigin = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                RadiusX = new RelativeScalar(1, RelativeUnit.Relative),
+                RadiusY = new RelativeScalar(1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(s.Ground, 0), new GradientStop(s.GroundEnd, 1) },
+            }
+            : new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(s.Ground, 0), new GradientStop(s.GroundEnd, 1) },
+            };
 
         /// <summary>
-        /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in source order, the lit card kept
-        /// lit; the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
+        /// Top left, where the Back chip would be: the wordmark (else the logo), then the menu words (decoration only), or on a
+        /// brand page the brand's name.
+        /// </summary>
+        private static Control Header(Provider p, ProviderSkin s, string? scopeName)
+        {
+            var header = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 36,
+                Margin = new Thickness(T.SafeX, 48, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            header.Children.Add(Wordmark(p.Key) is { } mark
+                ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
+                : ProviderIcon.Create(p, 64));
+            var font = ProviderAssets.BodyFont(s.Key);
+            if (scopeName != null)
+            {
+                header.Children.Add(new TextBlock { Name = "scopeName", Text = scopeName, FontSize = 40, FontWeight = FontWeight.Bold, FontFamily = font, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center });
+                return header;
+            }
+            foreach (var word in s.MenuWords)
+                header.Children.Add(new TextBlock { Text = word, FontSize = 24, FontFamily = font, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
+            return header;
+        }
+
+        /// <summary>The service's wordmark, decoded once; null if it has none.</summary>
+        private static Bitmap? Wordmark(string key)
+        {
+            if (ProviderAssets.Wordmark(key) is not { } uri) return null;
+            try
+            {
+                return Wordmarks.GetOrAdd(key, _ =>
+                {
+                    using var stream = AssetLoader.Open(uri);
+                    return new Bitmap(stream);
+                });
+            }
+            catch (Exception ex) { Console.WriteLine($"[Provider] {key} wordmark: {ex.Message}"); return null; }
+        }
+
+        /// <summary>
+        /// The rows as the space shows them: in its order (kinds it doesn't list are left out), under its names (genre
+        /// rows keep theirs), as wide 16:9 tiles, the Top 10 as ranked posters and the categories as pills (the chosen one
+        /// marked "selected").
+        /// </summary>
+        private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
+        {
+            int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
+            _kindOf.Clear();
+            var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
+            foreach (var r in rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind))) // a stable sort: same-kind rows (genres) keep their order
+            {
+                var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
+                if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
+                var shape = r.Kind switch { ProviderRowKind.Top10 => CardShape.Ranked, ProviderRowKind.CategoryPills => CardShape.Pill, _ => CardShape.Wide };
+                var cards = r.Kind == ProviderRowKind.CategoryPills ? r.Cards.Select(c => c with { Badge = c.Id == _category ? "selected" : null }).ToList() : r.Cards;
+                shown.Add((title, title, shape, cards));
+            }
+            return shown;
+        }
+
+        /// <summary>
+        /// Shows the space's rows as last loaded, or with a category chosen, its pills and that category's rows. Until the viewer
+        /// moves, a rebuild lights the first card (rows arrive in any order); after, the lit card stays lit.
+        /// </summary>
+        private void Show(IReadOnlyList<ProviderRow> rows)
+        {
+            _rows = rows;
+            var shown = _categoryRows is { } chosen ? rows.Where(r => r.Kind == ProviderRowKind.CategoryPills).Concat(chosen).ToList() : rows;
+            _browser.RebuildIfChanged(AsRows(shown), keepLit: _moved);
+        }
+
+        /// <summary>
+        /// A category pill chosen: it's marked at once; the rows below the pills become that category's when they come (Featured:
+        /// the space's own again), the pills stay; no navigation. A category with nothing (or no answer) says so under the pills.
+        /// A slower answer for a pill since left is dropped.
+        /// </summary>
+        private async Task ChooseCategoryAsync(HomeCard pill)
+        {
+            _category = pill.Id;
+            _moved = true; // the pill stays lit as the rows change
+            _categoryNote.IsVisible = false;
+            var scope = ProviderScope.Of(pill);
+            if (scope == null) { _categoryRows = null; Show(_rows); return; }
+            Show(_rows); // the chosen pill is marked now; the rows below change when the category's come
+            IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
+            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, scope); }
+            catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} {pill.Label} failed: {ex.Message}"); }
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_category != pill.Id) return;
+                _categoryRows = rows;
+                Show(_rows);
+                ShowEmpty();
+                if (rows.Count == 0) ShowCategoryNote($"Nothing in {pill.Label} right now");
+            });
+        }
+
+        /// <summary>The note, under the pills (placed once they're laid out).</summary>
+        private void ShowCategoryNote(string text)
+        {
+            _categoryNote.Text = text;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_categoryNote.Text != text) return;
+                var pills = _browser.LitElement is { } lit && lit.TranslatePoint(new Point(0, lit.Bounds.Height), _root) is { } below ? below.Y : T.H / 2;
+                _categoryNote.Margin = new Thickness(T.SafeX, pills + 48, 0, 0);
+                _categoryNote.IsVisible = true;
+            }, DispatcherPriority.Background);
+        }
+
+        /// <summary>
+        /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in the space's order (see
+        /// <see cref="Show"/> for which card is lit); the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
         /// </summary>
         private async Task LoadAsync()
         {
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
-            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) _browser.RebuildIfChanged(AsRows(soFar)); });
-            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, progress: Arrived); }
+            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) Show(soFar); });
+            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, _scope, progress: Arrived); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} failed: {ex.Message}"); }
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                _browser.RebuildIfChanged(AsRows(rows));
+                Show(rows);
                 ShowEmpty();
             });
         }
@@ -109,33 +347,65 @@ namespace Baird.NewUi.Screens
         {
             if (_ctx.Providers is not { } data) return;
             IReadOnlyList<ProviderRow> rows;
-            try { rows = await data.RowsAsync(_p); }
+            try { rows = await data.RowsAsync(_p, _scope); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} refresh failed: {ex.Message}"); return; }
             Dispatcher.UIThread.Post(() =>
             {
                 if (rows.Count == 0) return; // keep what's shown rather than blank the page
-                _browser.RebuildIfChanged(AsRows(rows));
+                Show(rows);
                 ShowEmpty();
             });
         }
 
-        /// <summary>OK on a card: play what can play here; open the rest as a show page inside this provider.</summary>
+        /// <summary>
+        /// OK on a card: a live channel plays; a brand tile opens its brand page; a category pill swaps the rows below it; what
+        /// can play here plays; the rest opens as a show page inside this provider.
+        /// </summary>
         private void Open(HomeCard card)
         {
+            switch (card.Kind)
+            {
+                case CardKind.Channel: _ctx.Activate(card); return;
+                case CardKind.Brand:
+                    if (ProviderScope.Of(card) is { } brand) _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams(_p.Key, brand), card.Label));
+                    return;
+                case CardKind.Category: _ = ChooseCategoryAsync(card); return;
+            }
             if (card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series) { _ctx.Activate(card); return; }
             _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service });
         }
 
+        /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
+        private void PlayOpening()
+        {
+            var opening = new ProviderOpening(_skin, _ctx.Sounds);
+            _opening = _played = opening;
+            _root.Children.Add(opening);
+            opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
+        }
+
         public bool OnAction(UiAction a, bool repeat)
         {
+            if (_opening is { } opening) { _opening = null; opening.Skip(); return true; } // any key ends the opening, and that's all it does
             if (a == UiAction.Back) return false; // the shell pops to Home
             if (_browser.RowCount == 0) return InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
             if (_browser.OnAction(a)) return true;
             return a == UiAction.Up; // nothing above the first row (no tab bar over a page)
         }
 
+        /// <summary>Gone for good (popped, or left behind): its sound stops and nothing is left waiting to run.</summary>
+        public void Destroy()
+        {
+            _played?.Stop();
+            _opening = _played = null;
+            _pictureSwap?.Dispose();
+            _pictureSwap = null;
+        }
+
         public void OnShow()
         {
+            if (!_shown && !Scoped) PlayOpening(); // entered from Home: a brand page is the same space, a return isn't an entry
+            _shown = true;
             _browser.ForgetHero();
             _browser.Layout();
             if (Loaded.IsCompleted) _ = RefreshAsync();

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
 using Baird.NewUi.Controls;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
@@ -78,6 +79,65 @@ namespace Baird.Tests.NewUi
             b.ScrimTint = tint;
             Assert.All(Stops(), c => Assert.Equal((tint.R, tint.G, tint.B), (c.R, c.G, c.B)));
             Assert.Contains(Stops(), c => c.A == 0xF2);
+        }
+
+        [AvaloniaFact]
+        public void Moved_is_raised_only_when_the_lit_card_moves()
+        {
+            var b = Browser(Row("First", "a1", "a2"), Row("Second", "b1"));
+            var moves = 0;
+            b.Moved += () => moves++;
+            Assert.True(b.OnAction(UiAction.Left)); // at the first card: nowhere to go (the key is still taken)
+            Assert.True(b.OnAction(UiAction.PageUp));
+            Assert.Equal(0, moves);
+            b.OnAction(UiAction.Right);
+            Assert.Equal(1, moves);
+            b.OnAction(UiAction.Right); // at the end of the row
+            b.OnAction(UiAction.PageDown);
+            Assert.Equal(1, moves);
+            b.OnAction(UiAction.Down);
+            Assert.Equal(2, moves);
+            b.OnAction(UiAction.Down); // the last row
+            Assert.Equal(2, moves);
+        }
+
+        [AvaloniaFact]
+        public void A_provider_hero_lets_the_row_above_peek_when_its_text_leaves_room()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            var skin = Baird.NewUi.Theme.ProviderSkins.For(Providers.ByKey("netflix")!);
+            b.HeroRenderer = (h, card, limit) => Baird.NewUi.Screens.ProviderHero.Build(skin, h with { Meta = null, Synopsis = null }, card, limit);
+            var wide = new[] { ("First", "First", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("a1") }), ("Second", "Second", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("b1") }) };
+            b.Build(wide);
+            new Avalonia.Controls.Window { Width = 1920, Height = 1080, Content = b.View }.Show();
+            b.OnAction(UiAction.Down);
+            var first = b.View.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == "First").Parent!;
+            Assert.NotNull(((Avalonia.Controls.Control)first).Clip); // the row above shows as a sliver (it fades to it, so its opacity is still on the way)
+        }
+
+        [AvaloniaFact]
+        public void A_new_provider_hero_replaces_the_one_before_at_once()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            b.HeroRenderer = (h, card, limit) => new Avalonia.Controls.Border { Name = "hero:" + card?.Id };
+            b.Build(new[] { Row("First", "a1", "a2", "a3") });
+            b.OnAction(UiAction.Right);
+            b.OnAction(UiAction.Right); // a held key
+            var heroes = b.View.GetLogicalDescendants().OfType<Avalonia.Controls.Border>().Where(x => x.Name?.StartsWith("hero:") == true).Select(x => x.Name).ToList();
+            Assert.Equal(new[] { "hero:a3" }, heroes);
+        }
+
+        [AvaloniaFact]
+        public void Moving_to_a_row_that_sits_higher_asks_for_a_hero_that_ends_higher()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            var limits = new List<double>();
+            b.HeroFor = (c, e) => new HeroContent("same", null, "", "Same", null, null); // the same hero: only where it must end changes
+            b.HeroRenderer = (h, card, limit) => { limits.Add(limit); return new Avalonia.Controls.Border(); };
+            b.Build(new[] { ("Wide", "Wide", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("a1") }), Row("Posters", "b1") });
+            b.OnAction(UiAction.Down);
+            Assert.Equal(2, limits.Count);
+            Assert.True(limits[1] < limits[0]);
         }
     }
 }

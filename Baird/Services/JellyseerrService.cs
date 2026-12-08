@@ -91,24 +91,29 @@ namespace Baird.Services
         public static string DiscoverUrl(int providerId, string mediaType) =>
             DiscoverUrl(providerId, mediaType, "popularity.desc", null, null);
 
-        /// <summary>Discover URL with a sort order, an optional genre, and an optional release cut-off (yyyy-MM-dd) so unreleased titles can be left out.</summary>
-        public static string DiscoverUrl(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore)
+        /// <summary>
+        /// Discover URL with a sort order, an optional genre, an optional release cut-off (yyyy-MM-dd) so unreleased titles can be
+        /// left out, and an optional TMDB company: a studio for films, a network for series (Seerr's discover/movies takes "studio",
+        /// discover/tv "network").
+        /// </summary>
+        public static string DiscoverUrl(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, int? companyId = null)
         {
             var isTv = mediaType == "tv";
             var url = $"api/v1/discover/{(isTv ? "tv" : "movies")}?watchProviders={providerId}&watchRegion=GB&sortBy={sortBy}&page=1";
             if (genreId is int g) url += $"&genre={g}";
             if (!string.IsNullOrEmpty(releasedOnOrBefore)) url += $"&{(isTv ? "firstAirDateLte" : "primaryReleaseDateLte")}={releasedOnOrBefore}";
+            if (companyId is int c) url += $"&{(isTv ? "network" : "studio")}={c}";
             return url;
         }
 
         public Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken cancellationToken = default) =>
-            GetProviderDiscoverAsync(providerId, mediaType, "popularity.desc", null, null, cancellationToken);
+            GetProviderDiscoverAsync(providerId, mediaType, "popularity.desc", null, null, null, cancellationToken);
 
-        public async Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, CancellationToken cancellationToken = default)
+        public async Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, int? companyId = null, CancellationToken cancellationToken = default)
         {
             try
             {
-                var response = await _httpClient.GetAsync(DiscoverUrl(providerId, mediaType, sortBy, genreId, releasedOnOrBefore), cancellationToken).ConfigureAwait(false);
+                var response = await _httpClient.GetAsync(DiscoverUrl(providerId, mediaType, sortBy, genreId, releasedOnOrBefore, companyId), cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
                     Console.WriteLine($"[JellyseerrService] Discover {mediaType} for provider {providerId} failed: {response.StatusCode}");

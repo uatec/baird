@@ -20,6 +20,15 @@ namespace Baird.Tests.Services
                 JellyseerrService.DiscoverUrl(337, "tv", "popularity.desc", 35, null));
 
         [Fact]
+        public void DiscoverUrl_with_a_studio_and_a_network()
+        {
+            Assert.Equal("api/v1/discover/movies?watchProviders=337&watchRegion=GB&sortBy=popularity.desc&page=1&studio=3",
+                JellyseerrService.DiscoverUrl(337, "movie", "popularity.desc", null, null, 3));
+            Assert.Equal("api/v1/discover/tv?watchProviders=337&watchRegion=GB&sortBy=popularity.desc&page=1&network=2739",
+                JellyseerrService.DiscoverUrl(337, "tv", "popularity.desc", null, null, 2739));
+        }
+
+        [Fact]
         public void DiscoverUrl_newest_movies_stop_at_today() =>
             Assert.Equal("api/v1/discover/movies?watchProviders=8&watchRegion=GB&sortBy=primary_release_date.desc&page=1&primaryReleaseDateLte=2026-12-07",
                 JellyseerrService.DiscoverUrl(8, "movie", "primary_release_date.desc", null, "2026-12-07"));

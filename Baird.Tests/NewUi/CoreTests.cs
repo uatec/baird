@@ -25,13 +25,48 @@ namespace Baird.Tests.NewUi
             n.Back(); Assert.Equal("search", TopName(n)); n.Back(); Assert.Equal(Place.Home, n.Top);
         }
         [Fact]
-        public void Back_from_the_video_goes_home_and_back_again_returns_to_it()
+        public void Back_from_a_video_walks_back_down_the_stack_it_was_started_from()
         {
             var n = new Navigator(); n.SetPlace(Place.Search); n.OpenPage(Page("show")); n.Play(new("vod", "loki"));
             Assert.Equal("video", n.Top);
-            n.Back(); Assert.Equal(Place.Home, n.Top); Assert.NotNull(n.State.Video); // Home, with what's playing
-            n.Back(); Assert.Equal("video", n.Top);
-            n.Back(); Assert.Equal(Place.Home, n.Top); // and round again
+            n.Back(); Assert.Equal("show", TopName(n)); Assert.NotNull(n.State.Video); Assert.False(n.State.AtVideo);
+            n.Back(); Assert.Equal(Place.Search, n.Top);
+            n.Back(); Assert.Equal(Place.Home, n.Top);
+            n.Back(); Assert.Equal(Place.Home, n.Top); Assert.False(n.State.AtVideo); // never round to the video again
+        }
+        [Fact]
+        public void Back_from_a_video_started_on_a_page_returns_to_that_page()
+        {
+            var n = new Navigator(); n.OpenPage(Page("show")); n.Play(new("vod", "loki")); n.Back();
+            Assert.Equal("show", TopName(n)); Assert.NotNull(n.State.Video); Assert.False(n.State.AtVideo);
+        }
+        [Fact]
+        public void Back_from_a_video_started_on_a_place_returns_to_that_place()
+        {
+            var n = new Navigator(); n.SetPlace(Place.LiveTv); n.Play(new("live", "bbc1")); n.Back();
+            Assert.Equal(Place.LiveTv, n.Top); Assert.NotNull(n.State.Video);
+        }
+        [Fact]
+        public void Back_on_home_with_a_video_does_not_return_to_the_video()
+        {
+            var n = new Navigator(); n.Play(new("vod", "loki")); n.Back();
+            Assert.Equal(Place.Home, n.Top);
+            var changes = 0; n.Changed += () => changes++;
+            n.Back(); Assert.Equal(Place.Home, n.Top); Assert.False(n.State.AtVideo); Assert.Equal(0, changes);
+        }
+        [Fact]
+        public void Most_recent_start_wins()
+        {
+            var n = new Navigator(); n.OpenPage(new PageRef(Navigator.ProviderPage, "netflix", "Netflix")); n.Play(new("vod", "n4"));
+            n.Back(); Assert.Equal(Navigator.ProviderPage, TopName(n));
+            n.Home(); n.ToVideo(); // OK on Home's playing card: a new start from Home
+            n.Back(); Assert.Equal(Place.Home, n.Top); Assert.Empty(n.State.Pages);
+        }
+        [Fact]
+        public void Channel_change_at_the_video_keeps_where_back_goes()
+        {
+            var n = new Navigator(); n.OpenPage(new PageRef(Navigator.ProviderPage, "itvx", "ITVX")); n.Play(new("live", "a")); n.Play(new("live", "b"));
+            n.Back(); Assert.Equal(Navigator.ProviderPage, TopName(n)); Assert.Equal("b", n.State.Video!.Ref);
         }
         [Fact]
         public void Back_from_a_video_started_in_a_provider_returns_to_it()
@@ -40,7 +75,7 @@ namespace Baird.Tests.NewUi
             n.Back(); Assert.Equal("show", TopName(n)); Assert.NotNull(n.State.Video); Assert.False(n.State.AtVideo);
             n.Back(); Assert.Equal(Navigator.ProviderPage, TopName(n));
             n.Back(); Assert.Equal(Place.Home, n.Top);
-            n.Back(); Assert.Equal("video", n.Top);
+            n.Back(); Assert.Equal(Place.Home, n.Top); Assert.False(n.State.AtVideo);
         }
         [Fact]
         public void Back_to_a_provider_then_to_the_video_and_back_again_returns_to_it()
@@ -71,7 +106,7 @@ namespace Baird.Tests.NewUi
         public void Home_clears_pages_and_keeps_the_video()
         {
             var n = new Navigator(); n.Play(new("live", "bbc1")); n.OpenPage(Page("guide")); n.Home();
-            Assert.Equal(Place.Home, n.Top); Assert.NotNull(n.State.Video); n.Back(); Assert.Equal("video", n.Top);
+            Assert.Equal(Place.Home, n.Top); Assert.NotNull(n.State.Video); n.Back(); Assert.Equal(Place.Home, n.Top); Assert.False(n.State.AtVideo);
         }
         [Fact]
         public void Actions_over_a_page_close_to_that_page()
@@ -82,8 +117,7 @@ namespace Baird.Tests.NewUi
         public void Changing_channel_on_the_video_keeps_the_origin()
         {
             var n = new Navigator(); n.OpenPage(Page("search")); n.Play(new("live", "bbc1")); n.Play(new("live", "bbc2"));
-            n.Back(); Assert.Equal(Place.Home, n.Top);
-            n.Back(); Assert.Equal("video", n.Top); Assert.Equal("bbc2", n.State.Video!.Ref);
+            n.Back(); Assert.Equal("search", TopName(n)); Assert.Equal("bbc2", n.State.Video!.Ref);
         }
         [Fact]
         public void Stop_returns_to_the_origin_pages()
@@ -101,12 +135,6 @@ namespace Baird.Tests.NewUi
         public void A_page_from_a_place_backs_to_the_place()
         {
             var n = new Navigator(); n.SetPlace(Place.Search); n.OpenPage(Page("show")); n.Back(); Assert.Equal(Place.Search, n.Top);
-        }
-        [Fact]
-        public void A_video_from_any_place_backs_to_home()
-        {
-            var n = new Navigator(); n.SetPlace(Place.LiveTv); n.Play(new("live", "bbc1")); n.Back();
-            Assert.Equal(Place.Home, n.Top); Assert.NotNull(n.State.Video);
         }
         [Fact]
         public void Play_keep_overlay_keeps_the_channel_list()

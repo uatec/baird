@@ -184,6 +184,22 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task Back_from_a_video_played_from_the_guide_returns_to_that_programme()
+        {
+            var r = await Shown();
+            Press(r.Guide, UiAction.Down, 2);
+            Press(r.Guide, UiAction.Right); Press(r.Guide, UiAction.Left); // moved about: the anchor is the programme, not "now"
+            var pos = r.Guide.Pos;
+            Press(r.Guide, UiAction.Ok);
+            Assert.True(r.Ctx.Nav.State.AtVideo);
+            r.Ctx.Nav.Back();
+            Assert.Equal(Place.LiveTv, r.Ctx.Nav.Top);
+            r.Guide.OnShow(); // as the shell does when the guide shows again
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(pos, r.Guide.Pos);
+        }
+
+        [AvaloniaFact]
         public async Task Ok_on_a_channel_with_no_guide_data_tunes_it()
         {
             var r = await Shown();
@@ -396,6 +412,29 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task Back_from_watching_another_channels_showing_returns_to_the_programme_it_was_started_from()
+        {
+            var model = Model(4);
+            var onNow = model.Channels[0].Schedule.First(p => p.IsOnAt(Now));
+            var ch2 = model.Channels[2];
+            var also = ch2.Schedule.First(p => p.IsOnAt(Now)); // the same programme, on now on channel 2 as well
+            model = model with { Channels = model.Channels.Select((c, i) => i == 2 ? c with { Schedule = ch2.Schedule.Select(p => p.Id == also.Id ? p with { Title = onNow.Title } : p).ToList() } : c).ToList() };
+            var r = await Shown(model);
+            var pos = r.Guide.Pos;
+            Press(r.Guide, UiAction.HoldOk);
+            r.Guide.RunAction("All showings");
+            var row = r.Guide.ActionItems.ToList().FindIndex(i => i.Label!.Contains("Channel 2"));
+            Assert.True(row >= 0, string.Join(" | ", r.Guide.ActionItems.Select(i => i.Label)));
+            Press(r.Guide, UiAction.Down, row);
+            Press(r.Guide, UiAction.Ok); // Watch now, on channel 2
+            Assert.Equal("ch2", r.Tuned.Single().Id);
+            r.Ctx.Nav.Back();
+            r.Guide.OnShow();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(pos, r.Guide.Pos);
+        }
+
+        [AvaloniaFact]
         public void The_preview_frames_the_video_only_on_the_guide_while_something_plays()
         {
             var nav = new Navigator();
@@ -404,7 +443,7 @@ namespace Baird.Tests.NewUi
             Assert.False(GuideScreen.ShowsPreview(nav.State, playing: false));
             nav.Play(new VideoRef("live", "ch1"));
             Assert.False(GuideScreen.ShowsPreview(nav.State, playing: true));
-            nav.Back(); // Home, with what's playing
+            nav.Back(); // back to the guide, with what's playing
             nav.SetPlace(Place.LiveTv);
             Assert.True(GuideScreen.ShowsPreview(nav.State, playing: true));
             nav.SetPlace(Place.Home);

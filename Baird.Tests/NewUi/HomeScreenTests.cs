@@ -342,6 +342,57 @@ namespace Baird.Tests.NewUi
             Assert.Equal(lit, ((Card)home.LitElement!).Data.Id);
         }
 
+        private sealed class Blank : IScreen
+        {
+            public Control View { get; } = new Border { Width = 1920, Height = 1080 };
+            public bool OnAction(UiAction a, bool repeat) => a != UiAction.Back && a != UiAction.Up;
+        }
+
+        /// <summary>Home as the shell's Home place, so Back is routed as on the TV.</summary>
+        private static async Task<(Baird.NewUi.Shell.Shell Shell, HomeScreen Home, Rig Rig)> InShell()
+        {
+            var rig = Context();
+            var home = new HomeScreen(rig.Ctx);
+            await home.LoadAsync();
+            var shell = new Baird.NewUi.Shell.Shell(new Baird.NewUi.Shell.ShellDeps(new Border(), rig.Ctx.Nav, p => p == Place.Home ? home : new Blank(),
+                _ => new Blank(), _ => new Blank(), (a, _) => a != UiAction.Back, () => "x"));
+            new Window { Width = 1920, Height = 1080, Content = shell }.Show();
+            Dispatcher.UIThread.RunJobs();
+            return (shell, home, rig);
+        }
+
+        [AvaloniaFact]
+        public async Task Back_on_home_lights_the_first_continue_watching_card()
+        {
+            var (shell, home, rig) = await InShell();
+            shell.OnAction(UiAction.Down, false); shell.OnAction(UiAction.Right, false);
+            Assert.NotEqual("Casper", ((Card)home.LitElement!).Data.Label);
+            shell.OnAction(UiAction.Back, false);
+            Assert.Equal("Casper", ((Card)home.LitElement!).Data.Label);
+            Assert.Equal(Place.Home, rig.Ctx.Nav.Top);
+            Assert.False(shell.TabFocus);
+            Assert.False(home.BackToStart()); // already there: Back does nothing more
+        }
+
+        [AvaloniaFact]
+        public async Task Back_from_a_video_played_from_on_now_lights_that_card()
+        {
+            var (shell, home, rig) = await InShell();
+            shell.OnAction(UiAction.Down, false); shell.OnAction(UiAction.Right, false); // the second On now channel
+            var ch = ((Card)home.LitElement!).Data.Channel!.Id;
+            shell.OnAction(UiAction.Ok, false);
+            Assert.True(rig.Ctx.Nav.State.AtVideo);
+            shell.OnAction(UiAction.Back, false);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(Place.Home, rig.Ctx.Nav.Top);
+            var lit = (Card)home.LitElement!;
+            Assert.Equal(ch, lit.Data.Channel?.Id);
+            Assert.NotEqual("playing", lit.Data.Badge); // the On now card itself, not the playing card at the front of the first row
+            shell.OnAction(UiAction.Back, false);        // Back again: the first card, which is what's playing
+            Assert.Equal("playing", ((Card)home.LitElement!).Data.Badge);
+            Assert.False(rig.Ctx.Nav.State.AtVideo);
+        }
+
         [AvaloniaFact]
         public async Task A_rebuild_keeps_the_same_card_lit()
         {

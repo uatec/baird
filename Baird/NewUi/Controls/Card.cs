@@ -9,19 +9,59 @@ using Baird.NewUi.Theme;
 
 namespace Baird.NewUi.Controls
 {
-    public enum CardShape { Wide, Poster, Circle }
+    /// <summary>
+    /// A card's shape: a 16:9 tile, a poster, a round icon, a poster with its rank beside it (a Top 10), or a text pill (a category).
+    /// </summary>
+    public enum CardShape { Wide, Poster, Circle, Ranked, Pill }
+
+    /// <summary>
+    /// What a provider space's signature tiles are drawn with: its title and body fonts, its ground and accent, and the
+    /// outline of its Top 10 numbers.
+    /// </summary>
+    public sealed record SpaceLook(FontFamily TitleFont, FontFamily BodyFont, Color Ground, Color Accent, Color RankOutline);
 
     /// <summary>
     /// A card: artwork (or a typographic fallback, never a grey box), badges, progress, and a label underneath.
-    /// Lit = lifted ×1.12 with a bright ring and soft glow; Dimmed = a neighbour of the lit card.
+    /// Lit = lifted ×1.12 with a bright ring and soft glow; Dimmed = a neighbour of the lit card. A <see cref="TileStyle"/>
+    /// (a provider space's) sets the corners, the ring's colour, whether it lifts and glows, and the progress bar's colour;
+    /// without one the card looks as it always has. A wide card shows a title's backdrop (16:9) rather than its poster.
     /// </summary>
     public sealed class Card : StackPanel
     {
-        public static Size SizeOf(CardShape s) => s switch { CardShape.Wide => new Size(384, 216), CardShape.Circle => new Size(200, 200), _ => new Size(216, 324) };
+        /// <summary>A shape's size (a pill's width is its text's; this is a typical one).</summary>
+        public static Size SizeOf(CardShape s) => s switch
+        {
+            CardShape.Wide => new Size(384, 216),
+            CardShape.Circle => new Size(200, 200),
+            CardShape.Ranked => new Size(PosterWidth + RankWidth, 324),
+            CardShape.Pill => new Size(200, PillHeight),
+            _ => new Size(PosterWidth, 324),
+        };
+
+        private const double PosterWidth = 216, RankWidth = 110, RankHeight = 260, RankOverlap = 20;
+        private const double PillHeight = 56, PillPad = 28, PillBorder = 2;
+
+        /// <summary>Disney+'s brand tiles: each brand's gradient, by the brand card's id.</summary>
+        private static readonly System.Collections.Generic.Dictionary<string, (Color From, Color To)> BrandColours = new()
+        {
+            ["brand:disney"] = (Color.Parse("#0B3D91"), Color.Parse("#1A5FD1")),
+            ["brand:pixar"] = (Color.Parse("#0A6E8A"), Color.Parse("#21A3C4")),
+            ["brand:marvel"] = (Color.Parse("#7A0B0B"), Color.Parse("#D42A2A")),
+            ["brand:starwars"] = (Color.Parse("#111111"), Color.Parse("#3A3A3A")),
+            ["brand:natgeo"] = (Color.Parse("#A88400"), Color.Parse("#FFCC00")),
+            ["brand:star"] = (Color.Parse("#3A1C71"), Color.Parse("#D76D77")),
+        };
 
         public HomeCard Data { get; private set; }
         private readonly Size _size;
         private readonly CardShape _shape;
+        private readonly TileStyle? _style;
+        private readonly SpaceLook? _look;
+        private readonly Grid _rankBox = new() { Width = RankWidth + RankOverlap, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, ClipToBounds = false };
+        private Avalonia.Controls.Shapes.Path? _rankMark;
+        private int _rank;
+        private readonly TextBlock? _pillText;
+        private bool _selected;
         private readonly bool _fallbackTitle;
         private readonly Border _fallback = new();
         private readonly ArtImage _picture = new();
@@ -40,35 +80,78 @@ namespace Baird.NewUi.Controls
 
         /// <summary>The card's artwork control (the programme's picture on a channel); it stays the same one across <see cref="Update"/>.</summary>
         public ArtImage Picture => _picture;
+        /// <summary>The space's look this card wears; null for Baird's own.</summary>
+        public TileStyle? Style => _style;
+        internal Border ArtBorder => _art;
+        internal Border RingBorder => _ring;
+        internal Border FallbackBorder => _fallback;
+        /// <summary>The outlined number beside a ranked poster (null until it has a rank).</summary>
+        internal Avalonia.Controls.Shapes.Path? RankMark => _rankMark;
+        public CardShape Shape => _shape;
 
-        public Card(HomeCard data, CardShape shape, Size? customSize = null, bool fallbackTitle = true)
+        /// <summary>A ranked card's place (1–10), drawn beside its poster; set by the row, as a card kept across rebuilds may move.</summary>
+        public int Rank
+        {
+            get => _rank;
+            set
+            {
+                if (value == _rank) return;
+                _rank = value;
+                DrawRank();
+            }
+        }
+
+        /// <summary>A pill that's the chosen one (its card's badge is "selected"): outlined and lettered in the accent.</summary>
+        public bool Selected => _selected;
+
+        public Card(HomeCard data, CardShape shape, Size? customSize = null, bool fallbackTitle = true, TileStyle? style = null, SpaceLook? look = null)
         {
             Data = data;
             _shape = shape;
+            _style = style;
+            _look = look;
             _fallbackTitle = fallbackTitle;
             var size = _size = customSize ?? SizeOf(shape);
+            if (shape == CardShape.Pill)
+            {
+                // A text pill: as wide as its words.
+                _pillText = new TextBlock { Text = data.Label, FontSize = 24, FontWeight = FontWeight.SemiBold, FontFamily = look?.BodyFont ?? FontFamily.Default, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                _pillText.Measure(Size.Infinity);
+                size = _size = new Size(Math.Ceiling(_pillText.DesiredSize.Width) + 2 * (PillPad + PillBorder) + 2, PillHeight); // + a little: never clip the last letter
+            }
+            // A ranked card's poster is a poster's size; its number takes the space to its left.
+            if (shape == CardShape.Ranked) size = new Size(size.Width - RankWidth * size.Height / SizeOf(shape).Height, size.Height);
             Spacing = 16;
-            Width = size.Width;
+            Width = _size.Width;
             RenderTransformOrigin = new RelativePoint(0.5, 0.4, RelativeUnit.Relative);
             Motion.Animate(this, T.Fast);
 
             Motion.Animate(_logo, T.Slow);
             _logo.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty && _logo.Source != null) { _logo.Opacity = 1; Tint(); } };
             _progress.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#4DFFFFFF")), CornerRadius = new CornerRadius(3) });
-            _progress.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left });
+            _progress.Children.Add(new Border { Background = style is { } ps ? new SolidColorBrush(ps.Progress) : Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left });
             _dim = new Border { Background = Brushes.Black, Opacity = 0 };
             Motion.Animate(_dim, T.Fast);
             _layers = new Grid { Children = { _fallback, _picture, _stillShade, _logo, _decor, _progress, _dim } };
 
             // A circle (a provider's icon) is round all the way, its focus ring too.
-            var radius = shape == CardShape.Circle ? size.Width / 2 : T.RCard;
+            // A square-cornered tile (iPlayer, Channel 4) has a square ring.
+            var radius = shape == CardShape.Circle ? size.Width / 2 : style?.CornerRadius ?? T.RCard;
             _art = new Border { Width = size.Width, Height = size.Height, CornerRadius = new CornerRadius(radius), ClipToBounds = true, Background = T.CardBack, BoxShadow = NoShadow ? default : T.CardShadow, Child = _layers };
-            _ring = new Border { Width = size.Width + 8, Height = size.Height + 8, Margin = new Thickness(-4), CornerRadius = new CornerRadius(radius + 4), BorderBrush = Brushes.White, BorderThickness = new Thickness(4), BoxShadow = T.FocusGlow, Opacity = 0, IsHitTestVisible = false };
+            if (_pillText != null)
+                _art = new Border { Width = size.Width, Height = size.Height, CornerRadius = new CornerRadius(PillHeight / 2), BorderThickness = new Thickness(PillBorder), Padding = new Thickness(PillPad, 0), Child = _pillText };
+            _ring = new Border { Width = size.Width + 8, Height = size.Height + 8, Margin = new Thickness(-4), CornerRadius = new CornerRadius(radius > 0 ? radius + 4 : 0), BorderBrush = style is { } rs ? new SolidColorBrush(rs.Ring) : Brushes.White, BorderThickness = new Thickness(4), BoxShadow = style is { Glow: false } ? default : T.FocusGlow, Opacity = 0, IsHitTestVisible = false };
             Motion.Animate(_ring, T.Fast);
             var artStack = new Grid();
             artStack.Children.Add(_art);
-            artStack.Children.Add(_ring);
-            Children.Add(artStack);
+            if (_pillText == null) artStack.Children.Add(_ring);
+            if (shape == CardShape.Ranked)
+            {
+                // The number sits to the poster's left, its foot on the poster's, tucked a little under it.
+                artStack.HorizontalAlignment = HorizontalAlignment.Right;
+                Children.Add(new Grid { Width = _size.Width, Children = { _rankBox, artStack } });
+            }
+            else Children.Add(artStack);
 
             _text = new StackPanel { Opacity = 0.55, Spacing = 4, Children = { _label, _sub } };
             Motion.Animate(_text, T.Fast);
@@ -92,14 +175,26 @@ namespace Baird.NewUi.Controls
 
         private void Apply(HomeCard data)
         {
+            // The words under a tile; a Top 10 poster, a brand tile and a pill have none (the hero names the lit one).
+            _text.IsVisible = _shape is not (CardShape.Ranked or CardShape.Pill) && data.Kind is not (CardKind.Brand or CardKind.Category);
+            if (_pillText != null)
+            {
+                _pillText.Text = data.Label;
+                _selected = data.Badge == "selected";
+                PaintPill();
+                return;
+            }
             var isLogo = IsLogo;
             var hasStill = HasStill;
             // What's on, when the guide has a picture of it, fills the card behind the channel's logo; otherwise the artwork does.
-            _picture.SetUrl(data.Kind == CardKind.Channel ? data.Programme?.ImageUrl is { Length: > 0 } still ? still : null : data.Kind == CardKind.Provider ? null : data.ImageUrl);
+            _picture.SetUrl(data.Kind == CardKind.Channel ? data.Programme?.ImageUrl is { Length: > 0 } still ? still : null : data.Kind == CardKind.Provider ? null
+                : _shape == CardShape.Wide && data.BackdropUrl is { Length: > 0 } backdrop ? backdrop : data.ImageUrl);
             _stillShade.IsVisible = hasStill;
             // A provider's card is its round icon: no title over it, no badge.
             var provider = data.Kind == CardKind.Provider && data.Id.StartsWith("provider:", StringComparison.Ordinal) ? Providers.ByKey(data.Id["provider:".Length..]) : null;
-            _fallback.Child = provider != null ? ProviderIcon.Create(provider, _size.Width) : !(_fallbackTitle && !isLogo) ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "" : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
+            _fallback.Child = provider != null ? ProviderIcon.Create(provider, _size.Width)
+                : data.Kind == CardKind.Brand ? new TextBlock { Text = data.Label, FontSize = 34, FontWeight = FontWeight.Bold, FontFamily = _look?.BodyFont ?? FontFamily.Default, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20) }
+                : !(_fallbackTitle && !isLogo) ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "" : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
 
             // A channel's image is its logo: shown whole, smallish, above the name. Over a programme picture it's a small badge,
             // top left under the Live pill (posters sit on the right).
@@ -145,7 +240,7 @@ namespace Baird.NewUi.Controls
                 });
 
             _progress.IsVisible = data.Progress is > 0;
-            ((Border)_progress.Children[1]).Width = (_size.Width - 28) * Math.Clamp(data.Progress ?? 0, 0, 1);
+            ((Border)_progress.Children[1]).Width = (_art.Width - 28) * Math.Clamp(data.Progress ?? 0, 0, 1);
             _label.Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "No programme information" : data.Label;
             ShowSub(data);
         }
@@ -153,9 +248,54 @@ namespace Baird.NewUi.Controls
         /// <summary>The backing under the artwork: the title's own tint, or (last step of the artwork fallback: a channel with no picture of what's on) the channel's colours from its logo.</summary>
         private void Tint()
         {
+            if (Data.Kind == CardKind.Brand && BrandColours.TryGetValue(Data.Id, out var b))
+            {
+                _fallback.Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(b.From, 0), new GradientStop(b.To, 1) } };
+                return;
+            }
             if (IsLogo && !HasStill && _logo.Source is Avalonia.Media.Imaging.Bitmap logo && BrandColour.Of(logo) is { } brand) { _fallback.Background = BrandGradient(brand); return; }
             var hue = 0; foreach (var c in Data.Id) hue = (hue * 31 + c) % 360;
             _fallback.Background = new LinearGradientBrush { StartPoint = new RelativePoint(0.8, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0.2, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(HsvColor.FromAhsv(1, hue, 0.55, 0.36).ToRgb(), 0), new GradientStop(HsvColor.FromAhsv(1, hue, 0.6, 0.1).ToRgb(), 1) } };
+        }
+
+        /// <summary>
+        /// The rank, in the space's title font, about <see cref="RankHeight"/> tall, filled with its ground and outlined (Netflix
+        /// grey, Prime blue); a wide one ("10") is squeezed to fit beside the poster.
+        /// </summary>
+        private void DrawRank()
+        {
+            _rankBox.Children.Clear();
+            _rankMark = null;
+            if (_shape != CardShape.Ranked || _rank <= 0) return;
+            var text = new FormattedText(_rank.ToString(System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                new Typeface(_look?.TitleFont ?? FontFamily.Default, FontStyle.Normal, FontWeight.Bold), 400, Brushes.White);
+            var glyphs = text.BuildGeometry(new Point(0, 0));
+            if (glyphs == null || glyphs.Bounds.Height <= 0) return;
+            var b = glyphs.Bounds;
+            var tall = RankHeight * _size.Height / SizeOf(CardShape.Ranked).Height;
+            var sy = tall / b.Height;
+            var sx = Math.Min(sy, _rankBox.Width / b.Width);
+            glyphs.Transform = new MatrixTransform(Matrix.CreateTranslation(-b.X, -b.Y) * Matrix.CreateScale(sx, sy));
+            _rankMark = new Avalonia.Controls.Shapes.Path
+            {
+                Data = glyphs,
+                Fill = new SolidColorBrush(_look?.Ground ?? Colors.Black),
+                Stroke = new SolidColorBrush(_look?.RankOutline ?? Color.Parse("#8C8C8C")),
+                StrokeThickness = 4,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+            };
+            _rankBox.Children.Add(_rankMark);
+        }
+
+        /// <summary>A pill: lit, filled with the accent and lettered in the ground; chosen, outlined and lettered in the accent; else a grey outline.</summary>
+        private void PaintPill()
+        {
+            if (_pillText == null) return;
+            var accent = new SolidColorBrush(_look?.Accent ?? Colors.White);
+            _art.Background = _lit ? accent : Brushes.Transparent;
+            _art.BorderBrush = _lit || _selected ? accent : new SolidColorBrush(Color.Parse("#444444"));
+            _pillText.Foreground = _lit ? new SolidColorBrush(_look?.Ground ?? Colors.Black) : _selected ? accent : T.Text;
         }
 
         private Border? Badge(HomeCard data) => data.Badge switch
@@ -202,11 +342,12 @@ namespace Baird.NewUi.Controls
             {
                 _lit = value;
                 Classes.Set("focused", value);
-                RenderTransform = value ? Motion.Scale(T.FocusLift) : Motion.None;
+                RenderTransform = value && _style is not { Lift: false } && _pillText == null ? Motion.Scale(T.FocusLift) : Motion.None;
                 ZIndex = value ? 2 : 0;
                 _ring.Opacity = value ? 1 : 0;
                 _text.Opacity = value ? 1 : 0.55;
                 if (value) _dim.Opacity = 0;
+                PaintPill();
             }
         }
 

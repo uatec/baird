@@ -45,7 +45,8 @@
     <EmbeddedResource Include="Resources/phone-remote-icon.png" />
     <EmbeddedResource Include="Resources/phone-app.js" />
     <EmbeddedResource Include="Resources/phone-app.css" />
-    <AvaloniaResource Include="Assets/**" />
+    <AvaloniaResource Include="Assets/**" Exclude="Assets/Sounds/**" />
+    <Content Include="Assets/Sounds/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

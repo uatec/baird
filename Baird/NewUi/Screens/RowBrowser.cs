@@ -19,6 +19,9 @@ namespace Baird.NewUi.Screens
     /// <summary>What the hero says: <paramref name="Key"/> names what it describes (the backdrop crossfades only when it changes).</summary>
     public sealed record HeroContent(string Key, string? Image, string Eyebrow, string Title, string? Meta, string? Synopsis);
 
+    /// <summary>How one row's tiles look: a provider space's <see cref="TileStyle"/> (null: Baird's own), a size (1 = the shape's own size), and the space's look for its signature tiles (ranks, pills, brands).</summary>
+    public sealed record RowTiles(TileStyle? Style, double Scale = 1, SpaceLook? Look = null);
+
     /// <summary>
     /// Rows of cards under a hero that describes the lit card (no buttons of its own), as on Home: the rows, the lit card and
     /// moving it, scrolling, and the hero with its backdrop. What the rows hold, and what OK does, belong to the screen using it.
@@ -36,14 +39,19 @@ namespace Baird.NewUi.Screens
 
         private const double PeekAbove = 90, PeekGap = 24, PeekOpacity = 0.55; // the sliver of the row above that shows: how tall, how far over the current row, how dim
         private const double PeekClear = 24; // the sliver keeps this far below the hero's text; if it doesn't fit whole it isn't shown (a part sliver cuts through its labels)
-        private static readonly Dictionary<CardShape, double> RowHeight = new() { [CardShape.Wide] = 412, [CardShape.Poster] = 520, [CardShape.Circle] = 330 };
-        private static readonly Dictionary<CardShape, double> Step = new() { [CardShape.Wide] = 384 + 36, [CardShape.Poster] = 216 + 36, [CardShape.Circle] = 200 + 36 };
+        // A ranked row has no words under its posters; a pill row has no heading.
+        private static readonly Dictionary<CardShape, double> RowHeight = new() { [CardShape.Wide] = 412, [CardShape.Poster] = 520, [CardShape.Circle] = 330, [CardShape.Ranked] = 440, [CardShape.Pill] = 110 };
+        private static readonly Dictionary<CardShape, double> Step = new() { [CardShape.Wide] = 384 + 36, [CardShape.Poster] = 216 + 36, [CardShape.Circle] = 200 + 36, [CardShape.Ranked] = 326 + 36, [CardShape.Pill] = 200 + 36 };
+        /// <summary>A row's height and step with its tiles scaled (a bigger tile adds its extra height and width).</summary>
+        private static double HeightOf(Row r) => RowHeight[r.Shape] + Card.SizeOf(r.Shape).Height * (r.Scale - 1);
+        private static double StepOf(Row r) => Step[r.Shape] + Card.SizeOf(r.Shape).Width * (r.Scale - 1);
 
         private sealed class Row
         {
             public required string Title;
             public required string Eyebrow;
             public required CardShape Shape;
+            public double Scale = 1;
             public List<Card> Cards = new();
             public Control View = null!;
             public StackPanel Track = null!;
@@ -56,6 +64,7 @@ namespace Baird.NewUi.Screens
         private Color _scrimTint = Colors.Black;
         private readonly StackPanel _hero = new() { Width = 900, Spacing = 0, Margin = new Thickness(T.SafeX, 160, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         private readonly Canvas _rows = new();
+        private readonly Panel _customHero = new() { IsVisible = false };
         private List<Row> _rowList = new();
         private (int Row, int Col) _pos = (0, 0);
         private readonly Dictionary<int, int> _memory = new();
@@ -64,6 +73,8 @@ namespace Baird.NewUi.Screens
         private const double CardGap = 36;
         private bool _lit = true;
         private string? _heroKey;
+        private double _heroLimit;
+        private Control? _drawnHero;
         private IDisposable? _heroSwap;
 
         public Control View => _root;
@@ -92,6 +103,19 @@ namespace Baird.NewUi.Screens
         public Func<HeroContent?>? HeroOverride { get; set; }
         /// <summary>The hero for a card: the card and its row's eyebrow; by default <see cref="CardHero"/>.</summary>
         public Func<HomeCard, string, HeroContent>? HeroFor { get; set; }
+        /// <summary>
+        /// Draws the hero instead of Baird's own (a provider space's): given what the hero says and the lit card (null when the
+        /// hero isn't a card's: no rows yet, or <see cref="HeroOverride"/>), and where it must end (just above the lit row's
+        /// heading). It owns the whole hero area, backdrop and fades included (Baird's text, backdrop and scrims are hidden while
+        /// it is set), and is asked again only when the hero's <see cref="HeroContent.Key"/> or where it must end changes (or
+        /// after <see cref="ForgetHero"/>); the one before goes at once (keep a picture from one to the next to crossfade it, and
+        /// change it after a pause, as <see cref="ProviderPage"/> does). Null draws nothing. Its height (measured with no limit) is
+        /// taken as where its text ends, for the peek of the row above: a picture running on behind the rows must not count
+        /// to it (draw it in a <see cref="Canvas"/>).
+        /// </summary>
+        public Func<HeroContent, HomeCard?, double, Control?>? HeroRenderer { get; set; }
+        /// <summary>How a row's tiles look, by the row's title; null (or no answer) for Baird's own cards.</summary>
+        public Func<string, RowTiles?>? TilesFor { get; set; }
         /// <summary>What the hero says when there are no rows yet.</summary>
         public HeroContent EmptyHero { get; set; } = new("empty", null, "Welcome", "Baird", "Loading what's on and what you're watching…", null);
 
@@ -112,6 +136,7 @@ namespace Baird.NewUi.Screens
             _root.Children.Add(_bottom);
             _root.Children.Add(_top);
             _root.Children.Add(_hero);
+            _root.Children.Add(_customHero);
             _root.Children.Add(_rows);
         }
 
@@ -132,14 +157,15 @@ namespace Baird.NewUi.Screens
         /// Brings the rows up to date. If they still hold the same titles in the same order, each card is updated in place (a new
         /// programme, a download's percentage, progress); only rows gaining, losing or reordering titles are laid out again, and
         /// even then the cards are kept. Rebuilding every card is heavy on the Pi (input lag) and moved the highlight back to the first card.
-        /// True when the rows were built again.
+        /// True when the rows were built again. <paramref name="keepLit"/> false: a rebuild lights the first card of the first row
+        /// rather than keeping the lit card (a page the viewer hasn't moved on yet, whose rows arrive out of order).
         /// </summary>
-        public bool RebuildIfChanged(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
+        public bool RebuildIfChanged(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows, bool keepLit = true)
         {
             var wanted = rows.Where(r => r.Cards.Count > 0).ToList();
             var same = wanted.Count == _rowList.Count && wanted.Zip(_rowList).All(p =>
                 p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Cards.Select(c => c.Data.Id)));
-            if (!same) { Build(wanted); return true; }
+            if (!same) { Build(wanted, keepLit); return true; }
             var changed = false;
             foreach (var (want, row) in wanted.Zip(_rowList))
                 foreach (var (data, card) in want.Cards.Zip(row.Cards))
@@ -151,11 +177,15 @@ namespace Baird.NewUi.Screens
             return false;
         }
 
-        /// <summary>Shows these rows (rows with no cards are left out), keeping the lit card lit (found by id, preferring the same row).</summary>
-        public void Build(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
+        /// <summary>
+        /// Shows these rows (rows with no cards are left out), keeping the lit card lit (found by id, preferring the same row),
+        /// or, with <paramref name="keepLit"/> false, lighting the first card of the first row.
+        /// </summary>
+        public void Build(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows, bool keepLit = true)
         {
-            var litRow = _rowList.Count > _pos.Row ? _rowList[_pos.Row].Title : null;
-            var litId = _rowList.Count > _pos.Row && _rowList[_pos.Row].Cards.Count > _pos.Col ? _rowList[_pos.Row].Cards[_pos.Col].Data.Id : null;
+            if (!keepLit) Rewind();
+            var litRow = keepLit && _rowList.Count > _pos.Row ? _rowList[_pos.Row].Title : null;
+            var litId = keepLit && _rowList.Count > _pos.Row && _rowList[_pos.Row].Cards.Count > _pos.Col ? _rowList[_pos.Row].Cards[_pos.Col].Data.Id : null;
             var oldPos = _pos;
             var hadRows = _rowList.Count > 0;
             // A title's card is kept, and updated with what's new, not remade: a new card fades its artwork in from nothing, so
@@ -173,18 +203,21 @@ namespace Baird.NewUi.Screens
             }
             _rowList = rows.Where(r => r.Cards.Count > 0).Select(r =>
             {
-                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape };
+                var tiles = TilesFor?.Invoke(r.Title);
+                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape, Scale = tiles?.Scale ?? 1 };
+                var size = row.Scale == 1 ? (Size?)null : Card.SizeOf(r.Shape) * row.Scale;
                 row.Cards = r.Cards.Select(c =>
                 {
-                    if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape);
+                    if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape, size, style: tiles?.Style, look: tiles?.Look);
                     var kept = q.Dequeue();
                     kept.Update(c);
                     return kept;
                 }).ToList();
+                if (r.Shape == CardShape.Ranked) for (var j = 0; j < row.Cards.Count; j++) row.Cards[j].Rank = j + 1;
                 row.Track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
                 foreach (var c in row.Cards) row.Track.Children.Add(c);
                 Motion.Animate(row.Track, Motion.Med);
-                var title = new TextBlock { Text = r.Title, FontSize = 30, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, Margin = new Thickness(T.SafeX, 0, 0, 30) };
+                var title = new TextBlock { Text = r.Title, FontSize = 30, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, Margin = new Thickness(T.SafeX, 0, 0, 30), IsVisible = r.Shape != CardShape.Pill };
                 row.View = new StackPanel { Children = { title, row.Track } };
                 Motion.Animate(row.View, Motion.Med);
                 return row;
@@ -226,15 +259,15 @@ namespace Baird.NewUi.Screens
                 var peek = i == _pos.Row - 1 && _lit && peekFits;
                 if (Off("noopacity")) { r.View.IsVisible = !above || peek; r.View.Opacity = 1; }
                 else r.View.Opacity = peek ? PeekOpacity : above ? 0 : 1;
-                var h = r.View.Bounds.Height > 0 ? r.View.Bounds.Height : RowHeight[r.Shape] - 80;
+                var h = r.View.Bounds.Height > 0 ? r.View.Bounds.Height : HeightOf(r) - 80;
                 r.View.Clip = peek && !Off("noclip") ? new RectangleGeometry(new Rect(0, Math.Max(0, h - PeekAbove), T.W, PeekAbove)) : null;
                 r.View.RenderTransform = TransformOperations.Parse($"translate(0px, {(peek ? y - h - PeekGap : above ? RowTop - 200 : y)}px)");
-                if (!above) y += RowHeight[r.Shape];
+                if (!above) y += HeightOf(r);
                 var col = i == _pos.Row ? _pos.Col : (_memory.TryGetValue(i, out var m) ? m : 0);
                 // The row only scrolls once the lit card would run off the screen, so the whole width can be used.
-                var visible = (int)Math.Floor((T.W - 2 * T.SafeX + CardGap) / Step[r.Shape]);
+                var visible = (int)Math.Floor((T.W - 2 * T.SafeX + CardGap) / StepOf(r));
                 var first = _first[i] = FocusMath.ScrollFirst(_first.GetValueOrDefault(i), col, visible, r.Cards.Count);
-                r.Track.RenderTransform = TransformOperations.Parse($"translate({-first * Step[r.Shape]}px, 0px)");
+                r.Track.RenderTransform = TransformOperations.Parse($"translate({-OffsetOf(r, first)}px, 0px)");
                 for (var j = 0; j < r.Cards.Count; j++)
                 {
                     var lit = _lit && i == _pos.Row && j == _pos.Col;
@@ -245,6 +278,9 @@ namespace Baird.NewUi.Screens
             }
             _ctx.Warm?.Lit((LitElement as Card)?.Data); // a series' page gets ready while its card is lit
         }
+
+        /// <summary>How far along a row its <paramref name="first"/> card starts (pills are as wide as their words).</summary>
+        private static double OffsetOf(Row r, int first) => r.Shape == CardShape.Pill ? r.Cards.Take(first).Sum(c => c.Width + CardGap) : first * StepOf(r);
 
         /// <summary>Where the lit row sits: poster rows higher, so a lit poster is wholly on screen.</summary>
         private static double RowY(CardShape shape) => shape == CardShape.Poster ? RowTop - 90 : RowTop;
@@ -267,15 +303,11 @@ namespace Baird.NewUi.Screens
                 case UiAction.PageUp or UiAction.PageDown:
                     // Four cards along the row at a time.
                     var row = _rowList[_pos.Row];
-                    _pos = (_pos.Row, Math.Clamp(_pos.Col + (a == UiAction.PageDown ? 4 : -4), 0, row.Cards.Count - 1));
-                    Moved?.Invoke();
-                    Layout();
+                    MoveTo((_pos.Row, Math.Clamp(_pos.Col + (a == UiAction.PageDown ? 4 : -4), 0, row.Cards.Count - 1)));
                     return true;
                 case UiAction.Up or UiAction.Down or UiAction.Left or UiAction.Right:
                     var dir = a switch { UiAction.Up => Dir.Up, UiAction.Down => Dir.Down, UiAction.Left => Dir.Left, _ => Dir.Right };
-                    _pos = FocusMath.MoveInRows(_rowList.Select(r => r.Cards.Count).ToList(), _pos, dir, _memory);
-                    Moved?.Invoke();
-                    Layout();
+                    MoveTo(FocusMath.MoveInRows(_rowList.Select(r => r.Cards.Count).ToList(), _pos, dir, _memory));
                     return true;
                 case UiAction.Ok or UiAction.PlayPause:
                     _ctx.Warm?.From(Warmer.TitlesOf(_rowList[_pos.Row].Cards.Select(c => c.Data))); // the page it opens has the row beside it
@@ -288,20 +320,52 @@ namespace Baird.NewUi.Screens
             return false;
         }
 
+        /// <summary>Lights the card at <paramref name="to"/>; <see cref="Moved"/> only if that is somewhere else (a key at the edge moves nothing).</summary>
+        private void MoveTo((int Row, int Col) to)
+        {
+            var moved = to != _pos;
+            _pos = to;
+            if (moved) Moved?.Invoke();
+            Layout();
+        }
+
         // ------------------------------------------------------------------ the hero
 
         /// <summary>Where the hero's text ends, measured now (it was just filled in, so its laid-out bounds may be stale).</summary>
         private double HeroBottom()
         {
+            if (HeroRenderer != null)
+            {
+                if (_drawnHero == null) return 0;
+                _drawnHero.Measure(new Size(T.W, double.PositiveInfinity));
+                return _drawnHero.DesiredSize.Height;
+            }
             _hero.Measure(new Size(_hero.Width + _hero.Margin.Left, double.PositiveInfinity));
             return _hero.DesiredSize.Height; // includes the top margin
         }
 
         private void RenderHero()
         {
-            var h = HeroOverride?.Invoke()
-                ?? (_rowList.Count == 0 ? EmptyHero
-                : (HeroFor ?? CardHero)(_rowList[_pos.Row].Cards[_pos.Col].Data, _rowList[_pos.Row].Eyebrow));
+            var over = HeroOverride?.Invoke();
+            var card = over == null && _rowList.Count > 0 ? _rowList[_pos.Row].Cards[_pos.Col].Data : null;
+            var h = over ?? (card == null ? EmptyHero : (HeroFor ?? CardHero)(card, _rowList[_pos.Row].Eyebrow));
+            var custom = HeroRenderer != null;
+            _customHero.IsVisible = custom;
+            _hero.IsVisible = _heroArt.IsVisible = !custom;
+            if (!Off("noscrim")) _scrim.IsVisible = _bottom.IsVisible = _top.IsVisible = !custom;
+            if (custom)
+            {
+                var limit = HeroLimit();
+                if (h.Key == _heroKey && limit == _heroLimit) return;
+                _heroKey = h.Key;
+                _heroLimit = limit;
+                // The text and chrome change at once, as Baird's own hero's do: the hero before goes now (no fading layers piling
+                // up while a key is held). A picture the renderer keeps from one hero to the next crossfades on its own.
+                if (_drawnHero != null) _customHero.Children.Remove(_drawnHero);
+                _drawnHero = HeroRenderer!(h, card, limit);
+                if (_drawnHero != null) _customHero.Children.Add(_drawnHero);
+                return;
+            }
             SetHero(h.Key, h.Image, h.Eyebrow, h.Title, h.Meta, h.Synopsis);
         }
 
@@ -311,7 +375,7 @@ namespace Baird.NewUi.Screens
             var e = c.Kind == CardKind.Channel ? $"● Live   {c.Label}" : $"{eyebrow}{(c.Source is { Length: > 0 } s && s != "Seerr" && s != "TV" ? $" · {s.Split(':')[0]}" : "")}";
             var title = c.Kind == CardKind.Channel ? c.Programme?.Title ?? c.Label : c.Label;
             var meta = c.Kind == CardKind.Channel ? (c.Programme is { } p ? $"{p.Start.LocalDateTime:HH:mm}–{p.End.LocalDateTime:HH:mm}{MinLeft(p)}" : "No programme information") : c.Sublabel;
-            var image = c.Kind == CardKind.Channel ? c.Programme?.ImageUrl : c.ImageUrl;
+            var image = c.Kind == CardKind.Channel ? c.Programme?.ImageUrl : c.BackdropUrl ?? c.ImageUrl; // a backdrop fills the hero better than a poster
             return new HeroContent($"{c.Id}|{image}", image, e, title, meta, c.Synopsis); // the backdrop crossfades when the lit card's picture changes
         }
 
