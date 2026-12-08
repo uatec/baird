@@ -303,6 +303,7 @@ namespace Baird.NewUi.Screens
                 OnUi(() =>
                 {
                     if (!Backwards(d)) Apply(d);
+                    else KeepPolling();
                     AskExtras(settled: true);
                     // Settled still on "–" (the library or Seerr didn't answer within the budget): ask again a few times. The work carries
                     // on past the budget, so a later ask joins it (or starts again when it failed) and the page catches up.
@@ -327,7 +328,7 @@ namespace Baird.NewUi.Screens
             {
                 // Nothing at all in time: say so, and let OK try again (what's already on the page stays if there is any).
                 // (The extras aren't given up on: OK's retry may yet bring a Seerr ref.)
-                OnUi(() => { if (_details != null) return; _failure = FailureText; RenderBody(); });
+                OnUi(() => { if (_details != null) { KeepPolling(); return; } _failure = FailureText; RenderBody(); });
             }
             catch (Exception ex)
             {
@@ -415,7 +416,18 @@ namespace Baird.NewUi.Screens
                     break;
                 }
             Rebuild(keepLit: !landed);
+            KeepPolling();
+        }
+
+        /// <summary>
+        /// While what's on screen is downloading, read it again in <see cref="Poll"/>. Armed after every load, whether its answer was shown,
+        /// dropped as older than what's on screen, or never came: a refresh that learnt nothing must not stop the ones after it.
+        /// </summary>
+        private void KeepPolling()
+        {
             _poll?.Dispose();
+            _poll = null;
+            if (_details is not { } d || _life.IsCancellationRequested) return;
             var downloading = d.Seasons.Any(s => s.State == SeasonState.Requested || s.Episodes.Any(e => e.State == EpisodeState.Requested)) || d.FilmState == SeasonState.Requested;
             if (downloading) _poll = _ctx.Timers.After(Poll, () => { Loaded = LoadAsync(fresh: true); });
         }
