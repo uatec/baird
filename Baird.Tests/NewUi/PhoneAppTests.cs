@@ -42,6 +42,8 @@ namespace Baird.Tests.NewUi
             /// <summary>When set, how the series is found instead (a slow server: a task that never finishes).</summary>
             public Func<HomeCard, Task<CatalogueTitle?>>? SeriesAsync;
             public Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode) => SeriesAsync?.Invoke(episode) ?? Task.FromResult(Series(episode));
+            public readonly List<HomeCard> Forgotten = new();
+            public Task ForgetAsync(HomeCard card) { lock (Forgotten) Forgotten.Add(card); return Task.CompletedTask; }
         }
 
         private sealed record Rig(PhoneApp App, Link Link, Player Player, CatalogueTests.World World);

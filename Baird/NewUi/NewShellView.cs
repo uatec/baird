@@ -207,6 +207,12 @@ namespace Baird.NewUi
 
             var scale = double.TryParse(config["Baird:NewUiSize"], NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0 ? s : 1.0;
             global::Baird.NewUi.Theme.T.SetScale(scale);
+            // Settings' rows and rules, shared by the TV's Settings page and the phones' Settings tab (made when either first wants it).
+            var settings = new Lazy<SettingsModel>(() => new SettingsModel(scale, v =>
+            {
+                ApplyScale(v);
+                IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
+            }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions));
             _shell = new Shell.Shell(new Shell.ShellDeps(
                 surface, nav,
                 CreatePlace: p => p switch
@@ -214,11 +220,7 @@ namespace Baird.NewUi
                     Place.Home => new HomeScreen(_ctx),
                     Place.LiveTv => new GuideScreen(_ctx, guideData.LoadAsync, timers),
                     Place.Search => new SearchScreen(_ctx),
-                    _ => new SettingsScreen(scale, v =>
-                    {
-                        ApplyScale(v);
-                        IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
-                    }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions),
+                    _ => new SettingsScreen(settings.Value),
                 },
                 CreatePage: p => p.Name == "show" && p.Params is Model.CatalogueTitle t ? new ShowPage(_ctx, t)
                     : ProviderPage.For(_ctx, p) is { } space ? space
@@ -493,7 +495,15 @@ namespace Baird.NewUi
                 var phonePlayer = new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run()));
                 // Now playing: what plays and what the TV already holds around it (never fetched); mpv can change audio track, a browser service can't.
                 var nowPlaying = new ShellNowPlaying(_ctx, () => router.ActiveBrowser == null, () => guideData.Held);
-                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying);
+                // Its Home, Guide and Settings tabs: Home's rows as the TV's Home holds them, the guide as the TV's guide loads it, Settings' shared rows.
+                var browse = new PhoneBrowse(
+                    HomeRows: () => Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<(string Title, IReadOnlyList<Model.HomeCard> Cards)>)
+                        ((_shell?.PlaceScreen(Place.Home) as HomeScreen)?.CurrentRows().Select(r => (r.Title, r.Cards)).ToList()
+                         ?? new List<(string, IReadOnlyList<Model.HomeCard>)>())).GetTask(),
+                    Guide: guideData.LoadAsync,
+                    Settings: () => settings.Value,
+                    OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask());
+                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse);
                 _phoneNowPlaying = (nowPlaying, phoneApp);
                 // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.
                 var phoneArt = Controls.BoundedImageLoader.Current?.Disk is { } disk ? new PhoneArt(disk, PhoneArt.HttpFetchAsync, refs) : null;

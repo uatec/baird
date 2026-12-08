@@ -102,7 +102,8 @@ namespace Baird.NewUi.Remote
         /// The end of a play or an action (or a request that failed). <paramref name="confirm"/>: the question to ask before trying again
         /// with confirmed. <paramref name="started"/>: the ref of what began playing (Now playing's ref once the TV is on it), or null.
         /// </summary>
-        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null) => Write(w =>
+        /// <param name="open">A page for the phone to open (a programme found from a channel), with its title.</param>
+        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null, string? open = null, string? openTitle = null) => Write(w =>
         {
             w.WriteString("t", "done");
             w.WriteNumber("id", id);
@@ -110,6 +111,105 @@ namespace Baird.NewUi.Remote
             w.WriteString("message", message);
             w.WriteString("confirm", confirm);
             w.WriteString("started", started);
+            if (open != null)
+            {
+                w.WriteStartObject("open");
+                w.WriteString("ref", open);
+                w.WriteString("title", openTitle);
+                w.WriteEndObject();
+            }
+        });
+
+        public static string Home(int id, IReadOnlyList<PhoneRow> rows) => Write(w =>
+        {
+            w.WriteString("t", "home");
+            w.WriteNumber("id", id);
+            w.WriteStartArray("rows");
+            foreach (var r in rows)
+            {
+                w.WriteStartObject();
+                w.WriteString("title", r.Title);
+                Items(w, "items", r.Items);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        });
+
+        public static string Guide(int id, IReadOnlyList<PhoneGuideRow> rows) => Write(w =>
+        {
+            w.WriteString("t", "guide");
+            w.WriteNumber("id", id);
+            w.WriteStartArray("channels");
+            foreach (var r in rows)
+            {
+                w.WriteStartObject();
+                w.WriteString("ref", r.Ref);
+                w.WriteString("number", r.Number);
+                w.WriteString("name", r.Name);
+                w.WriteBoolean("art", r.Art);
+                Programme(w, "now", r.Now);
+                Programme(w, "next", r.Next);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        });
+
+        public static string Schedule(int id, string title, IReadOnlyList<PhoneProgramme> items) => Write(w =>
+        {
+            w.WriteString("t", "schedule");
+            w.WriteNumber("id", id);
+            w.WriteString("title", title);
+            w.WriteStartArray("items");
+            foreach (var p in items) Programme(w, null, p);
+            w.WriteEndArray();
+        });
+
+        private static void Programme(Utf8JsonWriter w, string? name, PhoneProgramme? p)
+        {
+            if (p == null) { if (name != null) w.WriteNull(name); return; }
+            if (name != null) w.WriteStartObject(name); else w.WriteStartObject();
+            w.WriteString("title", p.Title);
+            w.WriteString("time", p.Time);
+            Progress(w, p.Progress);
+            w.WriteString("ref", p.Ref);
+            w.WriteEndObject();
+        }
+
+        public static string Recent(int id, IReadOnlyList<string> terms) => Write(w =>
+        {
+            w.WriteString("t", "recent");
+            w.WriteNumber("id", id);
+            w.WriteStartArray("terms");
+            foreach (var t in terms) w.WriteStringValue(t);
+            w.WriteEndArray();
+        });
+
+        public static string Hold(int id, PhoneHold h) => Write(w =>
+        {
+            w.WriteString("t", "hold");
+            w.WriteNumber("id", id);
+            w.WriteString("title", h.Title);
+            w.WriteString("sub", h.Sub);
+            Actions(w, h.Actions);
+        });
+
+        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows) => Write(w =>
+        {
+            w.WriteString("t", "settings");
+            w.WriteNumber("id", id);
+            w.WriteStartArray("rows");
+            foreach (var r in rows)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", r.Id);
+                w.WriteString("group", r.Group);
+                w.WriteString("label", r.Label);
+                w.WriteString("value", r.Value);
+                w.WriteString("kind", r.Kind switch { Screens.SettingKind.Choice => "choice", Screens.SettingKind.Button => "button", _ => "info" });
+                w.WriteString("dot", r.Dot?.ToString().ToLowerInvariant());
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
         });
 
         public static string NowPlaying(int id, PhoneNowPlaying n) => Write(w =>

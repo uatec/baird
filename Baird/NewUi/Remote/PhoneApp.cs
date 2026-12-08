@@ -30,6 +30,9 @@ namespace Baird.NewUi.Remote
 
         /// <summary>The series an episode belongs to, or null when it can't be found.</summary>
         Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode);
+
+        /// <summary>Takes a card off Continue watching (the TV's "Forget this"); the TV's Home reads it again.</summary>
+        Task ForgetAsync(HomeCard card);
     }
 
     /// <summary>
@@ -38,13 +41,13 @@ namespace Baird.NewUi.Remote
     /// touches the TV; only play, watch and actions do, through <see cref="IPhonePlayer"/>. The phone only ever sees display text and
     /// opaque refs (<see cref="PhoneRefs"/>), never stream URLs, provider ids or image URLs.
     /// </summary>
-    public sealed class PhoneApp
+    public sealed partial class PhoneApp
     {
         public const string OutOfDate = "That's out of date — search again";
         public const string PlayingNow = "That's playing on the TV — stop it first.";
 
         /// <summary>A film, series or episode from the results, or a show page's own title.</summary>
-        internal sealed record TitleRef(CatalogueTitle Title, HomeCard Card);
+        internal sealed record TitleRef(CatalogueTitle Title, HomeCard Card, bool UpNext = false);
 
         /// <summary>An episode row of a show page (the page as it was sent, for Up next).</summary>
         internal sealed record EpisodeRef(HomeCard Card, ShowDetails Show);
@@ -53,7 +56,7 @@ namespace Baird.NewUi.Remote
         internal sealed record ListingRef(Channel Channel, Programme Programme);
 
         /// <summary><paramref name="Started"/>: the ref of what began playing, which Now playing's ref will match once the TV is on it.</summary>
-        private sealed record Outcome(bool Ok, string Message, string? Confirm = null, string? Started = null);
+        private sealed record Outcome(bool Ok, string Message, string? Confirm = null, string? Started = null, string? Open = null, string? OpenTitle = null);
 
         /// <summary>Per phone: its search in progress, which a newer one stops.</summary>
         private sealed class LinkState { public CancellationTokenSource? Search; }
@@ -66,12 +69,14 @@ namespace Baird.NewUi.Remote
         private readonly IPhonePlayer _player;
         private readonly PhoneRefs _refs;
         private readonly INowPlayingSource? _nowPlaying;
+        private readonly PhoneBrowse? _browse;
         private readonly ConditionalWeakTable<IPhoneLink, LinkState> _links = new();
 
         public PhoneApp(CatalogueSearch search, ShowData shows, Deletion? deleter, Func<IReadOnlyList<Channel>> channels, Func<DateTimeOffset> now,
-            IPhonePlayer player, PhoneRefs refs, INowPlayingSource? nowPlaying = null)
+            IPhonePlayer player, PhoneRefs refs, INowPlayingSource? nowPlaying = null, PhoneBrowse? browse = null)
         {
             _search = search; _shows = shows; _deleter = deleter; _channels = channels; _now = now; _player = player; _refs = refs; _nowPlaying = nowPlaying;
+            _browse = browse;
         }
 
         /// <summary>Answers one request from a phone (from any thread). Never throws: a failure is a <c>done</c> with ok false.</summary>
@@ -87,6 +92,14 @@ namespace Baird.NewUi.Remote
                     case PlayRequest p: Send(link, p.Id, await PlayAsync(p.Ref).ConfigureAwait(false)); break;
                     case ActionRequest a: Send(link, a.Id, await ActAsync(a).ConfigureAwait(false)); break;
                     case NowPlayingRequest n: link.Send(PhoneAppJson.NowPlaying(n.Id, await ListsAsync().ConfigureAwait(false))); break;
+                    case HomeRequest h: await HomeAsync(link, h).ConfigureAwait(false); break;
+                    case GuideRequest g: await GuideAsync(link, g).ConfigureAwait(false); break;
+                    case ScheduleRequest sc: await ScheduleAsync(link, sc).ConfigureAwait(false); break;
+                    case RecentRequest rr: await RecentAsync(link, rr).ConfigureAwait(false); break;
+                    case RememberCommand rc: _search.Remember(rc.Query); break;
+                    case HoldRequest hr: await HoldAsync(link, hr).ConfigureAwait(false); break;
+                    case SettingsRequest st: await SettingsAsync(link, st.Id, st.Refresh).ConfigureAwait(false); break;
+                    case SettingCommand sg: await SettingAsync(link, sg).ConfigureAwait(false); break;
                 }
             }
             catch (ShowLoadTimeoutException ex) { Send(link, IdOf(request), new Outcome(false, $"{ex.Message} — try again.")); }
@@ -105,10 +118,17 @@ namespace Baird.NewUi.Remote
             SeasonRequest n => n.Id,
             ActionRequest a => a.Id,
             NowPlayingRequest n => n.Id,
+            HomeRequest h => h.Id,
+            GuideRequest g => g.Id,
+            ScheduleRequest sc => sc.Id,
+            RecentRequest rr => rr.Id,
+            HoldRequest hr => hr.Id,
+            SettingsRequest st => st.Id,
+            SettingCommand sg => sg.Id,
             _ => 0,
         };
 
-        private static void Send(IPhoneLink link, int id, Outcome o) => link.Send(PhoneAppJson.Done(id, o.Ok, o.Message, o.Confirm, o.Started));
+        private static void Send(IPhoneLink link, int id, Outcome o) => link.Send(PhoneAppJson.Done(id, o.Ok, o.Message, o.Confirm, o.Started, o.Open, o.OpenTitle));
 
         // ------------------------------------------------------------------ search
         /// <summary>Streams results as each source answers, then the final ones (done). A newer search from the phone stops this one.</summary>
@@ -165,7 +185,10 @@ namespace Baird.NewUi.Remote
             var c = h.Card;
             var art = c.ImageUrl != null;
             if (h.Kind == HitKind.Channel && c.Channel is { } channel)
+            {
+                RememberProgramme(channel, c.Programme);
                 return new(ChannelRef(channel), "channel", c.Label, c.Sublabel, c.Badge, c.Progress, art, true);
+            }
             if (h.Kind == HitKind.Listing && c.Channel is { } on && c.Programme is { } p)
                 return new(_refs.Add(new ListingRef(on, p), $"listing:{on.Id}:{p.Id}"), "listing", c.Label, c.Sublabel, c.Badge, c.Progress, art, p.IsOnAt(now));
             var t = h.Title ?? ShowData.FromCard(c);
@@ -523,6 +546,7 @@ namespace Baird.NewUi.Remote
         // ------------------------------------------------------------------ actions
         private async Task<Outcome> ActAsync(ActionRequest r)
         {
+            if (await HoldActAsync(r).ConfigureAwait(false) is { } held) return held;
             if (_refs.TryGet<Channel>(r.Ref, out var channel))
                 return r.Action == "watch" ? await WatchAsync(channel).ConfigureAwait(false) : NotOffered(channel.Name);
             if (_refs.TryGet<ListingRef>(r.Ref, out var listing))
