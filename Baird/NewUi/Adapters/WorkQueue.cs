@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Baird.NewUi.Playback;
+using Baird.Services;
 
 namespace Baird.NewUi.Adapters
 {
@@ -230,6 +231,13 @@ namespace Baird.NewUi.Adapters
             }
         }
 
+        /// <summary>Everything a queue runs is background work: its yt-dlp runs must leave a slot free for the page on screen.</summary>
+        private static async Task RunInBackground(WorkItem item, CancellationToken ct)
+        {
+            using var _ = BackgroundWork.Enter();
+            await item.Run(ct).ConfigureAwait(false);
+        }
+
         private async Task WorkerLoop()
         {
             var ranBefore = false; // a job has run since the queue last went empty
@@ -266,7 +274,7 @@ namespace Baird.NewUi.Adapters
                     _runningKey = entry.Item.Key;
                 }
 
-                try { await entry.Item.Run(_cts.Token).ConfigureAwait(false); }
+                try { await RunInBackground(entry.Item, _cts.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
                 catch (Exception ex) { Console.WriteLine($"[WorkQueue] {entry.Item.Key} failed: {ex.GetType().Name}: {ex.Message}"); }
 

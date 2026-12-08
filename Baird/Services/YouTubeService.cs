@@ -111,15 +111,10 @@ namespace Baird.Services
             }
         }
 
-        // Each yt-dlp is a Python start-up costing seconds of CPU on the Pi: never more than a couple at once, however many lookups queue up.
-        private static readonly SemaphoreSlim YtDlpSlots = new(2);
+        private static readonly YtDlpSlots Slots = new(2);
 
-        private static async Task<IReadOnlyList<string>> RunYtDlpAsync(IReadOnlyList<string> args, CancellationToken ct)
-        {
-            await YtDlpSlots.WaitAsync(ct);
-            try { return await StartYtDlpAsync(args, ct); }
-            finally { YtDlpSlots.Release(); }
-        }
+        private static Task<IReadOnlyList<string>> RunYtDlpAsync(IReadOnlyList<string> args, CancellationToken ct) =>
+            Slots.RunAsync(c => StartYtDlpAsync(args, c), ct);
 
         // Baird's own up-to-date yt-dlp when it is there: the distro's (on PATH) no longer lists a channel's videos.
         private static readonly Lazy<string> YtDlpPath = new(() =>
