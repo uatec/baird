@@ -30,7 +30,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(HeroStyle.FullBleed, s.Hero);
             Assert.Equal(OpeningStyle.NetflixN, s.Opening);
             Assert.Equal("N {0}", s.Eyebrow);
-            Assert.Equal(new[] { "Home", "TV Shows", "Films", "My List" }, s.MenuWords);
+            Assert.Equal(new[] { "Home", "TV Shows", "Films", "My List" }, s.Menu.Select(m => m.Label));
         }
 
         [Fact]
@@ -47,7 +47,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new TileStyle(0, Color.Parse("#FF4C98"), false, false, Color.Parse("#FF4C98")), iplayer.Tiles);
             Assert.Equal(HeroStyle.Split, iplayer.Hero);
             Assert.Equal("Channels", iplayer.RowNames[ProviderRowKind.LiveChannels]);
-            Assert.Empty(iplayer.MenuWords);
+            Assert.Empty(iplayer.Menu);
             var c4 = ProviderSkins.For(Providers.ByKey("channel4")!);
             Assert.Equal(new[] { ProviderRowKind.Trending, ProviderRowKind.ContinueWatching, ProviderRowKind.LiveChannels, ProviderRowKind.New, ProviderRowKind.Genre }, c4.RowOrder);
             Assert.Equal("Box sets", c4.RowNames[ProviderRowKind.Trending]);
@@ -55,6 +55,31 @@ namespace Baird.Tests.NewUi
             Assert.Equal(OpeningStyle.LogoFade, ProviderSkins.For(Providers.ByKey("prime")!).Opening);
             Assert.Equal("Top 10 in the UK", ProviderSkins.For(Providers.ByKey("prime")!).RowNames[ProviderRowKind.Top10]);
             Assert.Equal("Live now", ProviderSkins.For(Providers.ByKey("itvx")!).RowNames[ProviderRowKind.LiveChannels]);
+        }
+
+        private static MenuItem M(string label, MenuTarget target) => new(label, target);
+
+        [Fact]
+        public void Menus_match_the_owner_table()
+        {
+            MenuItem[] Menu(string key) => ProviderSkins.For(Providers.ByKey(key)!).Menu.ToArray();
+            Assert.Equal(new[] { M("Home", MenuTarget.Home), M("TV Shows", MenuTarget.Series), M("Films", MenuTarget.Films), M("My List", MenuTarget.Watchlist) }, Menu("netflix"));
+            Assert.Equal(new[] { M("HOME", MenuTarget.Home), M("SEARCH", MenuTarget.Search), M("WATCHLIST", MenuTarget.Watchlist), M("ORIGINALS", MenuTarget.Originals),
+                M("MOVIES", MenuTarget.Films), M("SERIES", MenuTarget.Series) }, Menu("disney"));
+            Assert.Equal(new[] { M("Home", MenuTarget.Home), M("Live", MenuTarget.Live), M("Categories", MenuTarget.Categories), M("Box sets", MenuTarget.Series),
+                M("My ITVX", MenuTarget.Watchlist) }, Menu("itvx"));
+            Assert.Equal(new[] { M("Home", MenuTarget.Home), M("Box sets", MenuTarget.Series), M("Categories", MenuTarget.Categories), M("Live", MenuTarget.Live) }, Menu("channel4"));
+            Assert.Equal(new[] { M("Home", MenuTarget.Home), M("Films", MenuTarget.Films), M("TV shows", MenuTarget.Series) }, Menu("prime"));
+            Assert.Empty(Menu("iplayer")); // its category pills are its menu
+        }
+
+        [Fact]
+        public void Removed_words_are_gone()
+        {
+            var labels = Providers.All.SelectMany(p => ProviderSkins.For(p).Menu.Select(m => (p.Key, m.Label))).ToList();
+            Assert.DoesNotContain(("channel4", "Coming soon"), labels);
+            Assert.DoesNotContain(("prime", "Live TV"), labels);
+            Assert.DoesNotContain(("prime", "Subscriptions"), labels);
         }
     }
 }

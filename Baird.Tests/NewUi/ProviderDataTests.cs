@@ -491,5 +491,91 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { "Comedy", "Drama" }, rows.Select(r => r.Title));
             Assert.Equal(2, rows[0].Cards.Count);
         }
+
+        [Fact]
+        public void Menu_scopes_are_keyed_by_their_target()
+        {
+            var series = ProviderScope.For(MenuTarget.Series, Netflix);
+            Assert.Equal(("menu:series", "tv", MenuTarget.Series), (series.Key, series.MediaType, series.Kind));
+            Assert.Equal("movie", ProviderScope.For(MenuTarget.Films, Netflix).MediaType);
+            Assert.Equal(2739, ProviderScope.For(MenuTarget.Originals, Disney).TvCompany); // Disney+'s own network
+            Assert.Null(ProviderScope.For(MenuTarget.Originals, Netflix).TvCompany);
+            Assert.Equal(MenuTarget.Watchlist, ProviderScope.For(MenuTarget.Watchlist, Netflix).Kind);
+        }
+
+        [Fact]
+        public async Task Series_scope_asks_only_for_tv()
+        {
+            var (s, f) = Seerr();
+            var rows = await new ProviderData(new IProviderRowSource[] { s }).RowsAsync(Netflix, ProviderScope.For(MenuTarget.Series, Netflix));
+            Assert.Equal(new[] { ProviderRowKind.Trending, ProviderRowKind.New }.Concat(Enumerable.Repeat(ProviderRowKind.Genre, 6)), rows.Select(r => r.Kind));
+            Assert.NotEmpty(f.Asked);
+            Assert.All(f.Asked, a => Assert.Equal("tv", a.Type));
+            Assert.Contains(f.Asked, a => a.Genre == 10762); // the series genre, not the film one
+            Assert.All(rows.SelectMany(r => r.Cards), c => Assert.NotEqual(CardKind.Film, c.Kind));
+
+            var (films, ff) = Seerr();
+            Assert.NotEmpty(await films.RowsAsync(Netflix, ProviderScope.For(MenuTarget.Films, Netflix), default));
+            Assert.All(ff.Asked, a => Assert.Equal("movie", a.Type));
+        }
+
+        [Fact]
+        public async Task Originals_scope_lists_the_provider_s_own_network()
+        {
+            var (s, f) = Seerr();
+            var rows = await new ProviderData(new IProviderRowSource[] { s }).RowsAsync(Disney, ProviderScope.For(MenuTarget.Originals, Disney));
+            Assert.Equal(new[] { "Originals" }, rows.Select(r => r.Title));
+            Assert.All(f.Asked, a => Assert.Equal((Disney.TmdbId, "tv", (int?)2739), (a.Provider, a.Type, a.Company)));
+        }
+
+        private static ProviderData MenuData(HomeData home, IJellyseerrService? seerr) => new(new IProviderRowSource[]
+        {
+            new ContinueWatchingSource(home), new SeerrProviderSource(home, seerr, () => Now), new Top10Source(home), new LiveChannelsSource(home),
+            new BrandTilesSource(), new CategoryPillsSource(), new WatchlistSource(home),
+        });
+
+        [Fact]
+        public async Task Watchlist_scope_lists_only_that_services_titles()
+        {
+            var watchlist = new HomeDataTests.Watchlist(); // Casper (Jellyfin) is on it
+            await watchlist.AddAsync("nf1");               // and Stranger Things (Netflix)
+            var (home, _, _, _) = HomeDataTests.Build(watchlist: watchlist);
+            var rows = await MenuData(home, new Fake()).RowsAsync(Netflix, ProviderScope.For(MenuTarget.Watchlist, Netflix));
+            var row = Assert.Single(rows);
+            Assert.Equal("My List", row.Title); // the menu's own word
+            Assert.Equal(new[] { "nf1" }, row.Cards.Select(c => c.Id));
+
+            await watchlist.RemoveAsync("nf1"); // not cached: it follows the watchlist
+            Assert.Empty(await MenuData(home, new Fake()).RowsAsync(Netflix, ProviderScope.For(MenuTarget.Watchlist, Netflix)));
+        }
+
+        [Fact]
+        public async Task Empty_watchlist_scope_has_no_rows()
+        {
+            var (home, _, _, _) = HomeDataTests.Build(); // only Casper (Jellyfin)
+            Assert.Empty(await MenuData(home, new Fake()).RowsAsync(Disney, ProviderScope.For(MenuTarget.Watchlist, Disney)));
+        }
+
+        [Fact]
+        public async Task Live_scope_gives_the_live_row()
+        {
+            var home = WithChannels("BBC One", "ITV1", "ITV2", "Channel 4");
+            var rows = await MenuData(home, new Fake()).RowsAsync(Itvx, ProviderScope.For(MenuTarget.Live, Itvx));
+            var row = Assert.Single(rows);
+            Assert.Equal(ProviderRowKind.LiveChannels, row.Kind);
+            Assert.Equal(new[] { "ITV1", "ITV2" }, row.Cards.Select(c => c.Channel!.Name));
+        }
+
+        [Fact]
+        public async Task Categories_scope_starts_with_the_pills_for_itvx()
+        {
+            var fake = new Fake();
+            var home = new HomeData(null!, null!, fake);
+            var rows = await MenuData(home, fake).RowsAsync(Itvx, ProviderScope.For(MenuTarget.Categories, Itvx));
+            Assert.Equal(ProviderRowKind.CategoryPills, rows[0].Kind);
+            Assert.Equal(CategoryPillsSource.Categories.Select(c => c.Label), rows[0].Cards.Select(c => c.Label));
+            Assert.Equal(new[] { "Trending on ITVX", "New on ITVX" }, rows.Skip(1).Take(2).Select(r => r.Title)); // then Featured: the space's own rows
+            Assert.Empty(await new CategoryPillsSource().RowsAsync(Netflix, ProviderScope.For(MenuTarget.Categories, Netflix), default)); // no Categories in its menu
+        }
     }
 }

@@ -226,8 +226,8 @@ namespace Baird.NewUi.Screens
                 header.Children.Add(new TextBlock { Name = "scopeName", Text = scopeName, FontSize = 40, FontWeight = FontWeight.Bold, FontFamily = font, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center });
                 return header;
             }
-            foreach (var word in s.MenuWords)
-                header.Children.Add(new TextBlock { Text = word, FontSize = 24, FontFamily = font, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
+            foreach (var item in s.Menu)
+                header.Children.Add(new TextBlock { Text = item.Label, FontSize = 24, FontFamily = font, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
             return header;
         }
 
