@@ -7,7 +7,7 @@ Bundled under `Baird/Assets/`, exposed via `Baird.NewUi.Theme.ProviderAssets`.
 Copied unchanged from `logo-<key>.png` in this directory (300x300) for netflix, disney, iplayer, itvx, channel4, prime.
 
 ## Wordmarks (`Providers/<key>-wordmark.png`, transparent, 160 px tall)
-Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-h 200`). None bundled for iplayer, channel4.
+Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-h 240`, its opening size). None bundled for iplayer, channel4.
 - netflix: https://commons.wikimedia.org/wiki/Special:FilePath/Netflix_2015_logo.svg
 - prime: https://commons.wikimedia.org/wiki/Special:FilePath/Prime_Video_logo_(2024).svg (blue "prime video" with smile)
 - itvx: https://en.wikipedia.org/wiki/Special:FilePath/ITVX_logo.svg
