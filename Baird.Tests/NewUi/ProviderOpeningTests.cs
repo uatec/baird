@@ -154,6 +154,23 @@ namespace Baird.Tests.NewUi
             rig.Window.Close();
         }
 
+        [AvaloniaTheory]
+        [InlineData("itvx", "openingWordmark")]
+        [InlineData("prime", "openingWordmark")]
+        [InlineData("iplayer", "openingLogo")]
+        [InlineData("channel4", "openingLogo")]
+        public void A_logo_fade_shows_the_wordmark_where_there_is_one(string key, string shown)
+        {
+            var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), null);
+            var w = new Window { Width = 1920, Height = 1080, Content = new Panel { Children = { opening } } };
+            w.Show();
+            opening.Play();
+            Assert.Equal(OpeningStyle.LogoFade, opening.Style);
+            Assert.Equal(new[] { shown }, opening.GetLogicalDescendants().OfType<Image>().Select(i => i.Name));
+            opening.Stop();
+            w.Close();
+        }
+
         [AvaloniaFact]
         public async Task Brand_pages_have_no_opening()
         {

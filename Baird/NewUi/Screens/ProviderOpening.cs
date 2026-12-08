@@ -150,10 +150,10 @@ namespace Baird.NewUi.Screens
             After(DurationOf(OpeningStyle.Sparkle), End);
         }
 
-        /// <summary>The logo fades and scales in, then out with the ground.</summary>
+        /// <summary>The wordmark (else the logo) fades and scales in, then out with the ground.</summary>
         private void LogoFade()
         {
-            var logo = (Control?)Logo() ?? new Panel();
+            var logo = (Control?)(Wordmark() ?? Logo()) ?? new Panel();
             var stage = new Panel { Width = 600, Height = 340, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             stage.Children.Add(logo);
             Children.Add(stage);
@@ -169,14 +169,19 @@ namespace Baird.NewUi.Screens
 
         // ------------------------------------------------------------------ helpers
 
-        private Image? Logo()
+        private Image? Logo() => Picture(ProviderAssets.Logo(_skin.Key), "openingLogo");
+
+        /// <summary>The service's wordmark (ITVX's, Prime Video's), not its square app icon; null where none is bundled.</summary>
+        private Image? Wordmark() => ProviderAssets.Wordmark(_skin.Key) is { } uri ? Picture(uri, "openingWordmark") : null;
+
+        private Image? Picture(Uri uri, string name)
         {
             try
             {
-                using var stream = AssetLoader.Open(ProviderAssets.Logo(_skin.Key));
-                return new Image { Source = new Bitmap(stream), Stretch = Stretch.Uniform, Width = 600, Height = 340 };
+                using var stream = AssetLoader.Open(uri);
+                return new Image { Name = name, Source = new Bitmap(stream), Stretch = Stretch.Uniform, Width = 600, Height = 340 };
             }
-            catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} logo: {ex.Message}"); return null; }
+            catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} {name}: {ex.Message}"); return null; }
         }
 
         private static void From(Visual v, double opacity, double scale)
