@@ -107,7 +107,8 @@ namespace Baird.NewUi.Screens
         /// hero isn't a card's: no rows yet, or <see cref="HeroOverride"/>), and where it must end (just above the lit row's
         /// heading). It owns the whole hero area, backdrop and fades included (Baird's text, backdrop and scrims are hidden while
         /// it is set), and is asked again only when the hero's <see cref="HeroContent.Key"/> or where it must end changes (or
-        /// after <see cref="ForgetHero"/>); the one before fades out. Null draws nothing. Its height (measured with no limit) is
+        /// after <see cref="ForgetHero"/>); the one before goes at once (keep a picture from one to the next to crossfade it, and
+        /// change it after a pause, as <see cref="ProviderPage"/> does). Null draws nothing. Its height (measured with no limit) is
         /// taken as where its text ends, for the peek of the row above: a picture running on behind the rows must not count
         /// to it (draw it in a <see cref="Canvas"/>).
         /// </summary>
@@ -353,15 +354,11 @@ namespace Baird.NewUi.Screens
                 if (h.Key == _heroKey && limit == _heroLimit) return;
                 _heroKey = h.Key;
                 _heroLimit = limit;
-                if (_drawnHero is { } old)
-                {
-                    // The hero before fades out, over the new one (beneath it), whose picture fades in as it loads.
-                    Motion.Animate(old, T.Fast);
-                    old.Opacity = 0;
-                    DispatcherTimer.RunOnce(() => _customHero.Children.Remove(old), T.Fast + TimeSpan.FromMilliseconds(50));
-                }
+                // The text and chrome change at once, as Baird's own hero's do: the hero before goes now (no fading layers piling
+                // up while a key is held). A picture the renderer keeps from one hero to the next crossfades on its own.
+                if (_drawnHero != null) _customHero.Children.Remove(_drawnHero);
                 _drawnHero = HeroRenderer!(h, card, limit);
-                if (_drawnHero != null) _customHero.Children.Insert(0, _drawnHero);
+                if (_drawnHero != null) _customHero.Children.Add(_drawnHero);
                 return;
             }
             SetHero(h.Key, h.Image, h.Eyebrow, h.Title, h.Meta, h.Synopsis);

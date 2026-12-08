@@ -39,6 +39,11 @@ namespace Baird.NewUi.Screens
         private readonly TextBlock _empty;
         /// <summary>What each row shown is, by the title it's shown under.</summary>
         private readonly Dictionary<string, ProviderRowKind> _kindOf = new();
+        /// <summary>The hero's backdrop, one for the page: each hero places it, and it changes picture (crossfading) after <see cref="PictureDelay"/>.</summary>
+        private readonly ArtImage _picture = new() { Name = "heroPicture" };
+        private IDisposable? _pictureSwap;
+        /// <summary>The backdrop follows the lit card after this pause, so a held key doesn't load and crossfade a picture per step.</summary>
+        internal static readonly TimeSpan PictureDelay = TimeSpan.FromMilliseconds(300);
         /// <summary>Whether the viewer has moved the lit card yet: until then every rebuild lights the first card.</summary>
         private bool _moved;
 
@@ -58,7 +63,7 @@ namespace Baird.NewUi.Screens
             {
                 ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
-                HeroRenderer = (hero, card, limit) => ProviderHero.Build(_skin, hero, card, limit),
+                HeroRenderer = (hero, card, limit) => { ShowPicture(hero.Image); return ProviderHero.Build(_skin, hero, card, limit, _picture); },
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1),
             };
             _browser.Activated += (card, _) => Open(card);
@@ -78,6 +83,16 @@ namespace Baird.NewUi.Screens
             _root.Children.Add(_empty);
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
+        }
+
+        /// <summary>The backdrop shows <paramref name="image"/> after <see cref="PictureDelay"/> (at once for the first); a later ask replaces a waiting one.</summary>
+        private void ShowPicture(string? image)
+        {
+            _pictureSwap?.Dispose();
+            _pictureSwap = null;
+            if (image == _picture.Url) return;
+            if (_picture.Url == null && _picture.Opacity == 0) { _picture.SetUrl(image); return; } // nothing showing yet: no reason to wait
+            _pictureSwap = DispatcherTimer.RunOnce(() => _picture.SetUrl(image), PictureDelay);
         }
 
         /// <summary>The space's ground: top to bottom, or (Disney+) radiating from the top centre.</summary>

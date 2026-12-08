@@ -114,5 +114,30 @@ namespace Baird.Tests.NewUi
             var first = b.View.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == "First").Parent!;
             Assert.NotNull(((Avalonia.Controls.Control)first).Clip); // the row above shows as a sliver (it fades to it, so its opacity is still on the way)
         }
+
+        [AvaloniaFact]
+        public void A_new_provider_hero_replaces_the_one_before_at_once()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            b.HeroRenderer = (h, card, limit) => new Avalonia.Controls.Border { Name = "hero:" + card?.Id };
+            b.Build(new[] { Row("First", "a1", "a2", "a3") });
+            b.OnAction(UiAction.Right);
+            b.OnAction(UiAction.Right); // a held key
+            var heroes = b.View.GetLogicalDescendants().OfType<Avalonia.Controls.Border>().Where(x => x.Name?.StartsWith("hero:") == true).Select(x => x.Name).ToList();
+            Assert.Equal(new[] { "hero:a3" }, heroes);
+        }
+
+        [AvaloniaFact]
+        public void Moving_to_a_row_that_sits_higher_asks_for_a_hero_that_ends_higher()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            var limits = new List<double>();
+            b.HeroFor = (c, e) => new HeroContent("same", null, "", "Same", null, null); // the same hero: only where it must end changes
+            b.HeroRenderer = (h, card, limit) => { limits.Add(limit); return new Avalonia.Controls.Border(); };
+            b.Build(new[] { ("Wide", "Wide", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("a1") }), Row("Posters", "b1") });
+            b.OnAction(UiAction.Down);
+            Assert.Equal(2, limits.Count);
+            Assert.True(limits[1] < limits[0]);
+        }
     }
 }

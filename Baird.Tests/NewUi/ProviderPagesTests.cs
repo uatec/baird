@@ -462,6 +462,21 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_held_key_keeps_one_hero_picture_and_changes_it_after_a_pause()
+        {
+            HomeCard Pictured(int i) => Discovered(i) with { BackdropUrl = $"https://example.invalid/b{i}.jpg" };
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(new ProviderRow("Trending", Enumerable.Range(1, 5).Select(Pictured).ToList(), ProviderRowKind.Trending)));
+            ArtImage Picture() => page.View.GetLogicalDescendants().OfType<ArtImage>().Single(a => a.Name == "heroPicture");
+            var picture = Picture();
+            Assert.Equal("https://example.invalid/b1.jpg", picture.Url); // the first shows at once
+            for (var i = 0; i < 3; i++) page.OnAction(UiAction.Right, false);
+            Assert.Same(picture, Picture()); // one picture, moved from hero to hero
+            Assert.Equal("https://example.invalid/b1.jpg", picture.Url); // not yet: the key may still be held
+            await Wait((int)ProviderPage.PictureDelay.TotalMilliseconds + 150);
+            Assert.Equal("https://example.invalid/b4.jpg", picture.Url);
+        }
+
+        [AvaloniaFact]
         public async Task Back_from_video_returns_to_the_same_card()
         {
             var rig = HomeScreenTests.Context();

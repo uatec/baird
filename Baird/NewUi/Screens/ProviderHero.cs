@@ -28,25 +28,47 @@ namespace Baird.NewUi.Screens
         private static IBrush B(Color c) => new SolidColorBrush(c);
         private static Color A(Color c, double alpha) => Color.FromArgb((byte)Math.Round(alpha * 255), c.R, c.G, c.B);
 
-        /// <summary>The hero for <paramref name="content"/> (the lit <paramref name="card"/>, or null for the loading hero), ending above <paramref name="limit"/>.</summary>
-        public static Control Build(ProviderSkin skin, HeroContent content, HomeCard? card, double limit = double.PositiveInfinity) => skin.Hero switch
+        /// <summary>
+        /// The hero for <paramref name="content"/> (the lit <paramref name="card"/>, or null for the loading hero), ending above
+        /// <paramref name="limit"/>. Given a <paramref name="picture"/>, that one is placed as the backdrop (moved out of the hero
+        /// before) and its picture left to the caller, so a held key doesn't load and crossfade a picture per step; otherwise
+        /// the hero makes its own from <see cref="HeroContent.Image"/>.
+        /// </summary>
+        public static Control Build(ProviderSkin skin, HeroContent content, HomeCard? card, double limit = double.PositiveInfinity, ArtImage? picture = null)
         {
-            HeroStyle.Banner => Banner(skin, content, card, limit),
-            HeroStyle.Split => Split(skin, content, card, limit),
-            HeroStyle.FullWidth => FullWidth(skin, content, card, limit),
-            _ => FullBleed(skin, content, card, limit),
-        };
+            var pic = picture != null ? Reuse(picture) : string.IsNullOrEmpty(content.Image) ? null : new ArtImage(content.Image) { Name = "heroPicture" };
+            return skin.Hero switch
+            {
+                HeroStyle.Banner => Banner(skin, content, card, limit, pic),
+                HeroStyle.Split => Split(skin, content, card, limit, pic),
+                HeroStyle.FullWidth => FullWidth(skin, content, card, limit, pic),
+                _ => FullBleed(skin, content, card, limit, pic),
+            };
+        }
+
+        /// <summary>A picture kept from one hero to the next: taken out of the hero before, its size and place left to the new one.</summary>
+        private static ArtImage Reuse(ArtImage picture)
+        {
+            switch (picture.Parent)
+            {
+                case Panel p: p.Children.Remove(picture); break;
+                case Border b: b.Child = null; break;
+            }
+            picture.Width = picture.Height = double.NaN;
+            Canvas.SetTop(picture, 0);
+            return picture;
+        }
 
         // ------------------------------------------------------------------ the styles
 
         /// <summary>Netflix, ITVX, Prime: the backdrop full width over the top two thirds, fading into the ground on the left and
         /// bottom; the text on the left.</summary>
-        private static Control FullBleed(ProviderSkin skin, HeroContent h, HomeCard? card, double limit)
+        private static Control FullBleed(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
         {
             var g = skin.GroundEnd;
             var artH = T.H * 0.66;
             var art = new Canvas();
-            if (Picture(h) is { } pic) art.Children.Add(Sized(pic, T.W, artH));
+            if (pic != null) art.Children.Add(Sized(pic, T.W, artH));
             art.Children.Add(Sized(Fade(g, horizontal: true, (1, 0), (0.85, 0.3), (0.4, 0.5), (0, 0.7)), T.W, artH));
             art.Children.Add(Sized(Fade(g, horizontal: false, (1, 0), (0, 0.35)), T.W, artH));
             art.Children.Add(Sized(new Border { Background = Linear(false, true, (A(g, 0.7), 0), (A(g, 0), 1)) }, T.W, 260)); // the header stays readable
@@ -59,12 +81,12 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>Disney+: a rounded banner inset from the edges, the picture fading from the left under the text, with carousel dots.</summary>
-        private static Control Banner(ProviderSkin skin, HeroContent h, HomeCard? card, double limit)
+        private static Control Banner(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
         {
             const double top = 140, pad = 40;
             var height = Math.Max(240, Math.Min(T.H * 0.38, limit - top));
             var inside = new Panel();
-            if (Picture(h) is { } pic) inside.Children.Add(pic);
+            if (pic != null) inside.Children.Add(pic);
             inside.Children.Add(Fade(skin.GroundEnd, horizontal: true, (0.9, 0), (0.5, 0.4), (0, 0.7)));
             var text = Text(skin, h, card, meta: card == null, synopsis: true, maxWidth: 1000);
             text.Margin = new Thickness(70, 0, 0, 0);
@@ -89,11 +111,11 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>BBC iPlayer: the picture on the left (58%) over an accent underline, the text on the right.</summary>
-        private static Control Split(ProviderSkin skin, HeroContent h, HomeCard? card, double limit)
+        private static Control Split(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
         {
             const double top = 162, padTop = 24;
             var height = Math.Max(240, Math.Min(T.H * 0.36, limit - top));
-            var picture = new Border { BorderBrush = B(skin.Accent), BorderThickness = new Thickness(0, 0, 0, 4), Background = B(A(Colors.White, 0.06)), Child = Picture(h) };
+            var picture = new Border { BorderBrush = B(skin.Accent), BorderThickness = new Thickness(0, 0, 0, 4), Background = B(A(Colors.White, 0.06)), Child = pic };
             var text = Text(skin, h, card, meta: card == null, synopsis: true, maxWidth: double.PositiveInfinity);
             text.Margin = new Thickness(0, padTop, 0, 0);
             Grid.SetColumn(text, 2);
@@ -112,12 +134,12 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>Channel 4: the picture full width, fading into the ground at the bottom, with the text low over it.</summary>
-        private static Control FullWidth(ProviderSkin skin, HeroContent h, HomeCard? card, double limit)
+        private static Control FullWidth(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
         {
             var g = skin.GroundEnd;
             double picTop = T.H * 0.12, picH = T.H * 0.44;
             var art = new Canvas();
-            if (Picture(h) is { } pic) { Canvas.SetTop(pic, picTop); art.Children.Add(Sized(pic, T.W, picH)); }
+            if (pic != null) { Canvas.SetTop(pic, picTop); art.Children.Add(Sized(pic, T.W, picH)); }
             var fade = Sized(Fade(g, horizontal: false, (1, 0), (0, 0.55)), T.W, picH);
             Canvas.SetTop(fade, picTop);
             art.Children.Add(fade);
@@ -267,9 +289,6 @@ namespace Baird.NewUi.Screens
             Padding = new Thickness(30, 12),
             Child = new TextBlock { Text = text, FontFamily = font, FontSize = 24, FontWeight = FontWeight.Bold, Foreground = B(ink) },
         };
-
-        /// <summary>The backdrop, or null when there's no picture.</summary>
-        private static ArtImage? Picture(HeroContent h) => string.IsNullOrEmpty(h.Image) ? null : new ArtImage(h.Image);
 
         private static Control Sized(Control c, double w, double h) { c.Width = w; c.Height = h; return c; }
 
