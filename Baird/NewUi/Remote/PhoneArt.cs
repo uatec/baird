@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
@@ -52,22 +53,23 @@ namespace Baird.NewUi.Remote
             return buffer.ToArray();
         }
 
-        /// <summary>The picture for a ref and its content type, or null when the ref is unknown, has no picture, or the fetch fails or gives something that is not a picture.</summary>
+        /// <summary>
+        /// The picture for a ref and its content type, or null when the ref is unknown, has no picture, or every fetch fails or gives something
+        /// that is not a picture. An episode with no picture of its own (or one that won't load) shows its show's.
+        /// </summary>
         public async Task<(byte[] Bytes, string ContentType)?> GetAsync(string @ref)
         {
-            var url = ImageUrlOf(@ref);
-            if (string.IsNullOrEmpty(url)) return null;
-            try
+            foreach (var url in ImageUrlsOf(@ref).Where(u => !string.IsNullOrEmpty(u)).Distinct())
             {
-                if (_store.TryRead(url, out var cached) && ContentTypeOf(cached) is { } known) return (cached, known);
-                var bytes = await _inFlight.GetOrAdd(url, u => new Lazy<Task<byte[]?>>(() => FetchOnceAsync(u))).Value.ConfigureAwait(false);
-                return bytes != null && ContentTypeOf(bytes) is { } type ? (bytes, type) : null;
+                try
+                {
+                    if (_store.TryRead(url!, out var cached) && ContentTypeOf(cached) is { } known) return (cached, known);
+                    var bytes = await _inFlight.GetOrAdd(url!, u => new Lazy<Task<byte[]?>>(() => FetchOnceAsync(u))).Value.ConfigureAwait(false);
+                    if (bytes != null && ContentTypeOf(bytes) is { } type) return (bytes, type);
+                }
+                catch (Exception ex) { Console.WriteLine($"[PhoneArt] {ex.GetType().Name}"); }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[PhoneArt] {ex.GetType().Name}");
-                return null;
-            }
+            return null;
         }
 
         /// <summary>One fetch per link however many phones ask, a few at a time, stopped at the timeout; a good picture is kept on disk.</summary>
@@ -88,13 +90,14 @@ namespace Baird.NewUi.Remote
             finally { _inFlight.TryRemove(url, out _); }
         }
 
-        private string? ImageUrlOf(string @ref)
+        /// <summary>The pictures to try for a ref, best first.</summary>
+        private string?[] ImageUrlsOf(string @ref)
         {
-            if (_refs.TryGet<PhoneApp.TitleRef>(@ref, out var t)) return t.Title.ImageUrl ?? t.Card.ImageUrl;
-            if (_refs.TryGet<PhoneApp.EpisodeRef>(@ref, out var e)) return e.Card.ImageUrl;
-            if (_refs.TryGet<PhoneApp.ListingRef>(@ref, out var l)) return l.Programme.ImageUrl ?? l.Channel.LogoUrl;
-            if (_refs.TryGet<Channel>(@ref, out var c)) return c.LogoUrl;
-            return null;
+            if (_refs.TryGet<PhoneApp.TitleRef>(@ref, out var t)) return new[] { t.Title.ImageUrl, t.Card.ImageUrl };
+            if (_refs.TryGet<PhoneApp.EpisodeRef>(@ref, out var e)) return new[] { e.Card.ImageUrl, e.Show.Title.ImageUrl };
+            if (_refs.TryGet<PhoneApp.ListingRef>(@ref, out var l)) return new[] { l.Programme.ImageUrl, l.Channel.LogoUrl };
+            if (_refs.TryGet<Channel>(@ref, out var c)) return new[] { c.LogoUrl };
+            return Array.Empty<string?>();
         }
 
         /// <summary>From the first bytes: PNG, WebP or JPEG; null for anything else (never served).</summary>

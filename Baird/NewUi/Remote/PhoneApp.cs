@@ -501,7 +501,7 @@ namespace Baird.NewUi.Remote
         {
             var card = ShowActions.EpisodeCard(show, e);
             return new(_refs.Add(new EpisodeRef(card, show), EpisodeKey(show, e)), "episode", card.Label, card.Sublabel, card.Badge, card.Progress,
-                card.ImageUrl != null, false);
+                card.ImageUrl != null || show.Title.ImageUrl != null, false); // no picture of its own: its show's (PhoneArt)
         }
 
         private static string EpisodeKey(ShowDetails show, Episode e) => $"episode:{CatalogueSearch.IdentityOf(show.Title)}:{e.Season}:{e.Number}";

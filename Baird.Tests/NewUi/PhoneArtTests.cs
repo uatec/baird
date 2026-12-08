@@ -53,6 +53,19 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task An_episode_without_a_picture_that_loads_shows_its_shows()
+        {
+            var refs = new PhoneRefs();
+            var show = new ShowDetails(new CatalogueTitle("bluey", TitleKind.Series, "Bluey", null, "https://img.example/bluey.jpg", null,
+                Array.Empty<TitleSource>()), Array.Empty<Season>());
+            var episode = new HomeCard(CardKind.Episode, "e1", "Magic Xylophone", null, "https://img.example/broken.jpg", null, null, "Disney+", PlayVia.Browser, "x");
+            var noPicture = episode with { Id = "e2", ImageUrl = null };
+            var art = new PhoneArt(new DiskImageStore(_dir), (u, _) => Task.FromResult<byte[]?>(u.Contains("bluey") ? Jpeg() : null), refs);
+            Assert.Equal(Jpeg(), (await art.GetAsync(refs.Add(new PhoneApp.EpisodeRef(episode, show))))!.Value.Bytes);
+            Assert.Equal(Jpeg(), (await art.GetAsync(refs.Add(new PhoneApp.EpisodeRef(noPicture, show))))!.Value.Bytes);
+        }
+
+        [Fact]
         public async Task Art_for_unknown_ref_or_without_image_or_failed_fetch_is_null()
         {
             var refs = new PhoneRefs();
