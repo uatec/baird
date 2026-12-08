@@ -79,14 +79,19 @@ namespace Baird.NewUi.Screens
         private static IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows) =>
             rows.Select(r => (r.Title, r.Title, r.Title == ContinueWatching ? CardShape.Wide : CardShape.Poster, r.Cards));
 
+        /// <summary>
+        /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in source order, the lit card kept
+        /// lit; the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
+        /// </summary>
         private async Task LoadAsync()
         {
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
-            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p); }
+            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) _browser.RebuildIfChanged(AsRows(soFar)); });
+            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, progress: Arrived); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} failed: {ex.Message}"); }
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                _browser.Build(AsRows(rows));
+                _browser.RebuildIfChanged(AsRows(rows));
                 ShowEmpty();
             });
         }

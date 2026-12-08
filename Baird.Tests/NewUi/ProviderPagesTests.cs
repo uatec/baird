@@ -204,6 +204,54 @@ namespace Baird.Tests.NewUi
             Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Nothing to show from Netflix yet" && t.IsEffectivelyVisible);
         }
 
+        /// <summary>Rows that come only once <paramref name="wait"/> completes (a slow Seerr).</summary>
+        private sealed class SlowRows(Task wait, params ProviderRow[] rows) : IProviderRowSource
+        {
+            public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) { await wait; return rows; }
+        }
+
+        private static bool SaysNothing(ProviderPage page) =>
+            page.View.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "Nothing to show from Netflix yet" && t.IsEffectivelyVisible);
+
+        [AvaloniaFact]
+        public async Task Continue_watching_shows_without_waiting_for_a_slow_source()
+        {
+            var rig = HomeScreenTests.Context();
+            var seerr = new TaskCompletionSource();
+            var rows = NetflixRows();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new FakeRows(rows[0]), new SlowRows(seerr.Task, rows[1], rows[2]) });
+            var page = new ProviderPage(rig.Ctx, Netflix);
+            new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
+            await Wait(200);
+            Assert.False(page.Loaded.IsCompleted);
+            Assert.Equal(new[] { "Continue watching" }, page.RowTitles);
+            Assert.False(SaysNothing(page));
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("cw2", ((Card)page.LitElement!).Data.Id);
+
+            seerr.SetResult();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Continue watching", "Trending on Netflix", "New on Netflix" }, page.RowTitles);
+            Assert.Equal("cw2", ((Card)page.LitElement!).Data.Id); // the lit card stayed lit as the rest came
+        }
+
+        [AvaloniaFact]
+        public async Task Nothing_to_show_waits_until_every_source_has_answered()
+        {
+            var rig = HomeScreenTests.Context();
+            var seerr = new TaskCompletionSource();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new FakeRows(), new SlowRows(seerr.Task) });
+            var page = new ProviderPage(rig.Ctx, Netflix);
+            new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
+            await Wait(200);
+            Assert.False(SaysNothing(page)); // one source has nothing, but the other hasn't answered
+            seerr.SetResult();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(SaysNothing(page));
+        }
+
         [AvaloniaFact]
         public async Task The_page_wears_the_providers_colours_and_name()
         {

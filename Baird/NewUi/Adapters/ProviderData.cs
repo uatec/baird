@@ -118,11 +118,32 @@ namespace Baird.NewUi.Adapters
     {
         public TimeSpan SourceTimeout { get; init; } = TimeSpan.FromSeconds(8);
 
-        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct = default)
+        /// <summary>
+        /// All the sources' rows, in source order, empty rows left out and a repeated title kept only the first time.
+        /// <paramref name="progress"/>, if given, is told the rows so far (the same rules, over the sources finished so far)
+        /// each time a source finishes, in the order they finish, so a page can show quick rows without waiting for slow ones.
+        /// </summary>
+        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct = default, Action<IReadOnlyList<ProviderRow>>? progress = null)
         {
-            var results = await Task.WhenAll(sources.Select(s => One(s, p, ct))).ConfigureAwait(false);
+            var done = new IReadOnlyList<ProviderRow>?[sources.Count];
+            var tasks = sources.Select(async (s, i) =>
+            {
+                var rows = await One(s, p, ct).ConfigureAwait(false);
+                if (progress == null) { done[i] = rows; return; }
+                lock (done) // one at a time, so the snapshots arrive in the order they were taken
+                {
+                    done[i] = rows;
+                    progress(Merge(done));
+                }
+            }).ToList();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+            return Merge(done);
+        }
+
+        private static IReadOnlyList<ProviderRow> Merge(IEnumerable<IReadOnlyList<ProviderRow>?> results)
+        {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            return results.SelectMany(r => r).Where(r => r.Cards.Count > 0 && seen.Add(r.Title)).ToList();
+            return results.Where(r => r != null).SelectMany(r => r!).Where(r => r.Cards.Count > 0 && seen.Add(r.Title)).ToList();
         }
 
         private async Task<IReadOnlyList<ProviderRow>> One(IProviderRowSource source, Provider p, CancellationToken ct)

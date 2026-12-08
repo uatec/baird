@@ -218,6 +218,36 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Each_source_s_rows_are_told_as_it_finishes_in_source_order()
+        {
+            var slow = new TaskCompletionSource();
+            var data = new ProviderData(new IProviderRowSource[] { new After(slow.Task, ("Trending", 2)), new Row(("Continue watching", 1)), new Row(("Empty", 0)) });
+            var told = new List<string[]>();
+            var load = data.RowsAsync(Netflix, default, rows => { lock (told) told.Add(rows.Select(r => r.Title).ToArray()); });
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < until) { lock (told) if (told.Count >= 2) break; await Task.Delay(10); }
+            lock (told)
+            {
+                Assert.Contains(told, t => t.SequenceEqual(new[] { "Continue watching" })); // the quick rows, without waiting
+                Assert.All(told, t => Assert.DoesNotContain("Trending", t));
+            }
+            Assert.False(load.IsCompleted);
+            slow.SetResult();
+            var final = await load;
+            Assert.Equal(new[] { "Trending", "Continue watching" }, final.Select(r => r.Title)); // source order, not arrival order
+            Assert.Equal(new[] { "Trending", "Continue watching" }, told[^1]);
+        }
+
+        private sealed class After(Task wait, params (string Title, int Cards)[] rows) : IProviderRowSource
+        {
+            public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
+            {
+                await wait;
+                return await new Row(rows).RowsAsync(p, ct);
+            }
+        }
+
+        [Fact]
         public async Task At_most_four_of_the_sources_own_discover_calls_are_in_flight()
         {
             var (s, f) = Seerr();
