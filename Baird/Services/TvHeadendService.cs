@@ -218,6 +218,9 @@ namespace Baird.Services
                 ?? schedule.FirstOrDefault();
         }
 
+        public IReadOnlyList<EpgProgram> HeldSchedule(string channelId) =>
+            _scheduleCache.TryGetValue(channelId, out var held) ? held.Programs : Array.Empty<EpgProgram>();
+
         public async Task<IReadOnlyList<EpgProgram>> GetChannelScheduleAsync(string channelId, int limit = 20)
         {
             // Reuse a cached schedule only if it was fetched with at least this limit (a 5-programme lookup for "what's

@@ -11,6 +11,18 @@ namespace Baird.Tests.NewUi
     {
         private static readonly DateTimeOffset Now = new(2026, 12, 7, 20, 0, 0, TimeSpan.Zero);
 
+        [Fact]
+        public void An_episode_is_known_by_its_source_else_its_show_and_code()
+        {
+            var t = Series(new TitleSource("Jellyfin", "andor", PlayVia.None));
+            var held = new Episode(1, 2, "2. Cassian", null, null, EpisodeState.Available, new TitleSource("Jellyfin", "ep2", PlayVia.Mpv, "http://s/ep2"));
+            var missing = new Episode(1, 3, "3. Reckoning", null, null, EpisodeState.Missing);
+            var d = new ShowDetails(t, new[] { new Season(1, "Season 1", SeasonState.Available, "Jellyfin", new[] { held, missing }) });
+            Assert.Equal("ep2", ShowActions.EpisodeId(d, held));
+            Assert.Equal("series:andor:S1 E3", ShowActions.EpisodeId(d, missing));
+            Assert.Equal(ShowActions.EpisodeId(d, missing), ShowActions.EpisodeCard(d, missing).Id); // the card goes by the same id
+        }
+
         private static CatalogueTitle Series(params TitleSource[] sources) =>
             new("series:andor", TitleKind.Series, "Andor", 2022, null, null, sources, new SeerrRef(83867, "tv", 4));
 

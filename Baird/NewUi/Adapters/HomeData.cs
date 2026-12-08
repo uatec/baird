@@ -250,6 +250,10 @@ namespace Baird.NewUi.Adapters
             catch (Exception ex) { Console.WriteLine($"[HomeData] Guide for {channelId} failed: {ex.Message}"); return null; }
         }
 
+        /// <summary>The channel's programmes the guide service already holds (from asking what's on now), in order; never asks again.</summary>
+        public IReadOnlyList<Programme> HeldSchedule(string channelId) =>
+            _epg.HeldSchedule(channelId).Select(Map).OfType<Programme>().OrderBy(p => p.Start).ToList();
+
         /// <summary>The first programme starting after what's on now (for "Next: 18:30 Regional News").</summary>
         public async Task<Programme?> NextProgrammeAsync(string channelId, DateTimeOffset now)
         {

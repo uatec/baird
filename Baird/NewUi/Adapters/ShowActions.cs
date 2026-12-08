@@ -82,6 +82,9 @@ namespace Baird.NewUi.Adapters
         }
 
         /// <summary>An episode as a card to play (or act on): its progress, badge and "Up next" from the show around it.</summary>
+        /// <summary>The id an episode's card has (what plays it, or its show and code when nothing does): how a playing card is matched to its episode.</summary>
+        public static string EpisodeId(ShowDetails d, Episode e) => e.Source?.ItemId ?? $"{d.Title.Key}:{e.Code}";
+
         public static HomeCard EpisodeCard(ShowDetails d, Episode e)
         {
             var title = d.Title;
@@ -94,7 +97,7 @@ namespace Baird.NewUi.Adapters
                 _ => e.Watched ? "watched" : null,
             };
             var src = e.Source;
-            return new HomeCard(CardKind.Episode, src?.ItemId ?? $"{title.Key}:{e.Code}", e.Label, sub.Length > 0 ? sub : null, e.ImageUrl,
+            return new HomeCard(CardKind.Episode, EpisodeId(d, e), e.Label, sub.Length > 0 ? sub : null, e.ImageUrl,
                 e.Watched ? 1 : src?.Progress, badge, src?.Service ?? "", src?.Via ?? PlayVia.None, src?.StreamUrl, src?.Resume ?? TimeSpan.Zero, Synopsis: e.Synopsis, Show: title.Name, Code: e.Code);
         }
 

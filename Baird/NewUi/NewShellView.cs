@@ -554,6 +554,7 @@ namespace Baird.NewUi
                         wakeFirst: () => _life.HandleInput(RemoteInput.Other), // as a key would: wakes the TV, honours the input lock
                         controls: _phoneNowPlaying?.Source.Controls);
                     remote.PushTo(hub, _ctx.Playback);
+                    if (_phoneNowPlaying is { } np) np.Source.Changed += remote.PushNow;
                     _phoneRemote = remote;
                 }
             }

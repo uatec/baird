@@ -23,7 +23,6 @@ namespace Baird.NewUi.Remote
         private volatile NowPlayingSnapshot? _snapshot;
         // UI thread only:
         private HomeCard? _played;
-        private string? _audio;
         private HeldKey? _heldKey;
         private Held _held = Held.None;
 
@@ -41,10 +40,13 @@ namespace Baird.NewUi.Remote
         {
             _ctx = ctx; _canCycleAudio = canCycleAudio; _heldGuide = heldGuide;
             ctx.Playback.Changed += Capture;
-            // The card as it was played (the context keeps it reworded, headed by its show); a new item's track isn't known yet.
-            ctx.Starting += card => { _played = card; _audio = null; Capture(); };
-            ctx.Tuning += _ => { _audio = null; Capture(); };
-            Controls = new NowPlayingControls(ctx.Playback.ToggleSubtitles, CycleAudio, ctx.Playback.StartOver, ctx.StopPlaying,
+            // The card as it was played (the context keeps it reworded, headed by its show).
+            ctx.Starting += card => { _played = card; Capture(); };
+            ctx.Tuning += _ => Capture();
+            // Neither changes playback, so the phones are told here.
+            ctx.AudioChanged += Retake;
+            ctx.FollowingFound += Retake;
+            Controls = new NowPlayingControls(ctx.Playback.ToggleSubtitles, () => ctx.CycleAudio(), ctx.Playback.StartOver, ctx.StopPlaying,
                 () => ctx.Playback.SeekBehindLive(TimeSpan.Zero));
         }
 
@@ -58,13 +60,16 @@ namespace Baird.NewUi.Remote
         /// <summary>Takes the snapshot again (UI thread): also before each push, so the time left and behind live are current.</summary>
         public void Capture() => _snapshot = Take();
 
-        /// <summary>Next audio track; its label is kept for Now playing (changing track raises nothing else on the TV).</summary>
-        private string? CycleAudio()
+        /// <summary>
+        /// The snapshot was taken again for something that changes no playback (an audio track, Up next found): push it to the phones
+        /// (UI thread).
+        /// </summary>
+        public event Action? Changed;
+
+        private void Retake()
         {
-            var label = _ctx.CycleAudio();
-            if (label != null) _audio = label;
             Capture();
-            return label;
+            Changed?.Invoke();
         }
 
         private NowPlayingSnapshot? Take()
@@ -78,7 +83,7 @@ namespace Baird.NewUi.Remote
             var held = HeldFor(cur, card, programme);
             TimeSpan? remaining = !live && p.Duration > TimeSpan.Zero ? (p.Duration > p.Position ? p.Duration - p.Position : TimeSpan.Zero) : null;
             return new NowPlayingSnapshot(cur.Kind, card, _ctx.Following, held.Show, programme, held.NextOnChannel, held.OnNowElsewhere,
-                p.SubtitlesOn, _canCycleAudio(), _audio, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero);
+                p.SubtitlesOn, _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero);
         }
 
         /// <summary>The show page and guide lists for what plays, worked out again only when the item, its sources or the minute change.</summary>
@@ -90,19 +95,20 @@ namespace Baird.NewUi.Remote
             if (key == _heldKey) return _held;
             _heldKey = key;
             return _held = cur.Channel is { } channel && cur.Kind == "live"
-                ? new Held(null, NextOn(key.Guide, channel, programme, now), Elsewhere(key.Guide, key.OnNow, channel, now))
+                ? new Held(null, NextOn(key.Guide, _ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, channel, now))
                 : new Held(ShowOf(key.Details, card), Array.Empty<Programme>(), Array.Empty<(Channel, Programme)>());
         }
 
         /// <summary>The show page the episodes came from, only when what plays is on it (Following outlives a film played after it).</summary>
         private static ShowDetails? ShowOf(ShowDetails? details, HomeCard card) =>
-            details != null && details.Seasons.Any(s => s.Episodes.Any(e => (e.Source?.ItemId ?? $"{details.Title.Key}:{e.Code}") == card.Id)) ? details : null;
+            details != null && details.Seasons.Any(s => s.Episodes.Any(e => ShowActions.EpisodeId(details, e) == card.Id)) ? details : null;
 
-        private static IReadOnlyList<Programme> NextOn(GuideModel? guide, Channel channel, Programme? programme, DateTimeOffset now)
+        /// <summary>What follows on the channel: from the guide when it's been loaded, else what the guide service holds from asking what's on now.</summary>
+        private static IReadOnlyList<Programme> NextOn(GuideModel? guide, HomeData home, Channel channel, Programme? programme, DateTimeOffset now)
         {
             var after = programme?.End ?? now;
-            return guide?.Channels.FirstOrDefault(c => c.Channel.Id == channel.Id)?.Schedule
-                .Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList() ?? (IReadOnlyList<Programme>)Array.Empty<Programme>();
+            var schedule = guide?.Channels.FirstOrDefault(c => c.Channel.Id == channel.Id)?.Schedule ?? home.HeldSchedule(channel.Id);
+            return schedule.Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
         }
 
         /// <summary>What's on now on the other channels: from the guide when it's been loaded, else Home's On now row (what's still on).</summary>

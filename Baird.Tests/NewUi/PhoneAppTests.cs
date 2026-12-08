@@ -659,6 +659,25 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task More_from_finds_the_show_of_an_episode_started_elsewhere()
+        {
+            // Started from Continue watching or the TV's remote: no show page held, so the answer looks it up as a show request would.
+            var src = new Source();
+            var rig = Build(src);
+            var (show, following) = await SimpsonsAsync(rig);
+            src.Current = following[1];
+            var np = await NowPlayingAsync(rig, 1);
+            Assert.Equal(JsonValueKind.Null, np.GetProperty("moreFrom").ValueKind); // the series can't be found: left out
+
+            rig.Player.Series = c => c.Id == following[1].Id ? show.Title : null;
+            var found = await NowPlayingAsync(rig, 2);
+            var items = found.GetProperty("moreFrom").GetProperty("items");
+            Assert.Contains(items.EnumerateArray(), i => i.GetProperty("badge").GetString() == "playing");
+            Assert.Equal(show.Seasons.First(x => x.Episodes.Any(e => e.Source?.ItemId == following[1].Id)).Label,
+                found.GetProperty("moreFrom").GetProperty("title").GetString());
+        }
+
+        [Fact]
         public async Task More_from_YouTube_is_the_channel_newest()
         {
             var now = DateTimeOffset.UtcNow;

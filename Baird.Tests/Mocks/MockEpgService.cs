@@ -12,6 +12,10 @@ namespace Baird.Tests.Mocks
     {
         public Dictionary<string, List<EpgProgram>> MockSchedules { get; } = new();
 
+        /// <summary>The mock's schedules count as already fetched.</summary>
+        public IReadOnlyList<EpgProgram> HeldSchedule(string channelId) =>
+            MockSchedules.TryGetValue(channelId, out var list) ? list.ToList() : Array.Empty<EpgProgram>();
+
         public Task<string?> GetCurrentProgrammeNameAsync(string channelId)
         {
             if (MockSchedules.TryGetValue(channelId, out var list) && list.Count > 0)

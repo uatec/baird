@@ -220,6 +220,21 @@ namespace Baird.Tests.NewUi
             Assert.Equal(1, pushed);
         }
 
+        [AvaloniaFact]
+        public void Push_now_sends_the_state_only_while_pushing()
+        {
+            var rig = HomeScreenTests.Context();
+            var pushed = 0;
+            using var hub = new RemoteHub(_ => { });
+            using var remote = new PhoneRemote((_, _) => { }, _ => { }, () => { pushed++; return new RemoteState(null, null, false, null); }, _ => { }, a => a());
+            remote.PushNow(); // not attached yet: nothing to push to
+            Assert.Equal(0, pushed);
+            remote.PushTo(hub, rig.Ctx.Playback);
+            pushed = 0;
+            remote.PushNow(); // e.g. the audio track changed on the TV
+            Assert.Equal(1, pushed);
+        }
+
         private sealed class PlainScreen : IScreen
         {
             public Control View { get; } = new Border();

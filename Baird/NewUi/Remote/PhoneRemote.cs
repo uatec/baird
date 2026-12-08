@@ -69,6 +69,9 @@ namespace Baird.NewUi.Remote
             if (c is KeyCommand { Down: true } or TextCommand or BackspaceCommand or NowPlayingButton) _push?.Invoke();
         });
 
+        /// <summary>Sends the state now (UI thread): something changed that raises no playback change (an audio track, Up next found).</summary>
+        public void PushNow() => _push?.Invoke();
+
         /// <summary>What the phones are told directly (a toast); set by <see cref="PushTo"/> to every connected phone.</summary>
         internal Action<string>? SendToPhones { get; set; }
 

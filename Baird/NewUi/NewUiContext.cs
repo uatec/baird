@@ -42,6 +42,8 @@ namespace Baird.NewUi
         public IReadOnlyDictionary<string, (string Title, string Meta)> FollowingInfo { get; set; } = new Dictionary<string, (string, string)>();
         /// <summary>The show page those episodes came from, when it was one (the phone's Now playing lists the rest of its season).</summary>
         public ShowDetails? FollowingDetails { get; private set; }
+        /// <summary>Up next's episodes were found after the episode started (the show is looked for when it wasn't played from its page).</summary>
+        public event Action? FollowingFound;
         /// <summary>Settings: play the next episode by itself after a countdown (off: the end card waits for OK).</summary>
         public bool Autoplay { get; set; } = true;
         private async System.Threading.Tasks.Task FindFollowingAsync(HomeCard card)
@@ -53,6 +55,7 @@ namespace Baird.NewUi
                 Following = found.Episodes;
                 FollowingDetails = null;
                 FollowingShow = found.Show;
+                FollowingFound?.Invoke();
             }
             catch (Exception ex) { Console.WriteLine($"[NewUi] Couldn't find {card.Label}'s show: {ex.Message}"); }
         }
@@ -84,7 +87,26 @@ namespace Baird.NewUi
         public event Action<HomeCard>? Starting;
         /// <summary>OK on the video answers the service's prompt ("Skip intro") if one is up.</summary>
         /// <summary>Next audio track (mpv); returns a label for it, or null when there's no choice.</summary>
-        public Func<string?> CycleAudio { get; set; } = () => null;
+        /// <remarks>Whoever changes track (the info bar, the hold-OK menu, a phone), its label is kept in <see cref="AudioLabel"/>.</remarks>
+        public Func<string?> CycleAudio
+        {
+            get => NextAudioTrack;
+            set => _cycleAudio = value;
+        }
+        private Func<string?> _cycleAudio = () => null;
+
+        private string? NextAudioTrack()
+        {
+            var label = _cycleAudio();
+            if (label != null) AudioLabel = label;
+            AudioChanged?.Invoke();
+            return label;
+        }
+
+        /// <summary>The audio track last chosen for what plays, or null until one is (something new playing forgets it).</summary>
+        public string? AudioLabel { get; private set; }
+        /// <summary>The audio track was changed (or there was only one): nothing else on the TV says so.</summary>
+        public event Action? AudioChanged;
         public Func<bool> TryActivatePrompt { get; set; } = () => false;
         /// <summary>What OK does about the current failure ("sign in to Channel 4"), if anything.</summary>
         public Func<string?> FailureAction { get; set; } = () => null;
@@ -173,6 +195,7 @@ namespace Baird.NewUi
             if (cur?.Channel?.Id == channel.Id && !Nav.State.AtVideo) { Nav.ToVideo(); return; }
             var from = PlaceLabel();
             Playback.PlayLive(channel);
+            AudioLabel = null;
             _nowPlaying = new HomeCard(CardKind.Channel, channel.Id, $"{channel.Number}  {channel.Name}", null, channel.LogoUrl, null, "playing",
                 "TV", PlayVia.Mpv, channel.StreamUrl, Channel: channel);
             Tuning?.Invoke(channel);
@@ -186,6 +209,7 @@ namespace Baird.NewUi
             if (cur?.ItemId == card.Id && !Nav.State.AtVideo) { Nav.ToVideo(); return; }
             var from = PlaceLabel();
             Playback.PlayItem(card.Id, card.StreamUrl!, card.Resume, card.Label);
+            AudioLabel = null;
             _nowPlaying = card.AsEpisodeOfItsShow() with { Badge = "playing", Progress = null };
             if (card.Kind == CardKind.Episode && !Following.Any(c => c.Id == card.Id) && FindFollowing != null) _ = FindFollowingAsync(card);
             Starting?.Invoke(card);

@@ -23,6 +23,8 @@ namespace Baird.Tests.NewUi
             public readonly PlaybackControllerTests.FakeEngine Engine = new();
             public readonly PlaybackControllerTests.FakeTimers Timers = new();
             public readonly HomeData Home;
+            public readonly Baird.Tests.Mocks.MockEpgService Epg;
+            public int Changes;
             public readonly ShellNowPlaying Source;
             public bool CanCycleAudio = true;
             public GuideModel? Guide;
@@ -30,9 +32,11 @@ namespace Baird.Tests.NewUi
             public Rig()
             {
                 var playback = new PlaybackController(Engine, a => a(), Timers, () => Timers.Now, null);
-                Home = HomeDataTests.Build().Home;
+                var built = HomeDataTests.Build();
+                (Home, Epg) = (built.Home, built.Epg);
                 Ctx = new NewUiContext(new Navigator(), playback, Home, () => DateTimeOffset.UtcNow) { Timers = Timers };
                 Source = new ShellNowPlaying(Ctx, () => CanCycleAudio, () => Guide);
+                Source.Changed += () => Changes++;
             }
         }
 
@@ -130,6 +134,61 @@ namespace Baird.Tests.NewUi
             rig.Ctx.PlayItem(Film("other"));
             Assert.Null(rig.Source.Snapshot!.AudioLabel);
             Assert.False(rig.Source.Snapshot!.CanCycleAudio);
+        }
+
+        [Fact]
+        public void A_track_chosen_on_the_tv_is_taken_too()
+        {
+            var rig = new Rig();
+            rig.Ctx.CycleAudio = () => "French";
+            rig.Ctx.PlayItem(Film("alien"));
+            var before = rig.Changes;
+            // The info bar's Audio button and the hold-OK menu call the context's CycleAudio themselves.
+            Assert.Equal("French", rig.Ctx.CycleAudio());
+            Assert.Equal("French", rig.Ctx.AudioLabel);
+            Assert.Equal("French", rig.Source.Snapshot!.AudioLabel);
+            Assert.Equal(before + 1, rig.Changes); // the phones are told at once: nothing else changed on the TV
+        }
+
+        [Fact]
+        public async Task Up_next_found_after_starting_is_taken_at_once()
+        {
+            var rig = new Rig();
+            var found = new TaskCompletionSource<(IReadOnlyList<HomeCard> Episodes, string Show)?>();
+            rig.Ctx.FindFollowing = _ => found.Task;
+            rig.Ctx.PlayItem(Episode(1)); // from Home: its show's episodes are looked for
+            Assert.Empty(rig.Source.Snapshot!.Following);
+            var before = rig.Changes;
+            found.SetResult((new[] { Episode(1), Episode(2) }, "The Simpsons"));
+            await Task.Yield();
+            Assert.Equal(new[] { "s1e1", "s1e2" }, rig.Source.Snapshot!.Following.Select(c => c.Id));
+            Assert.True(rig.Changes > before);
+        }
+
+        [Fact]
+        public void Next_on_the_channel_comes_from_the_guide_already_held_for_whats_on()
+        {
+            var rig = new Rig();
+            var now = DateTimeOffset.UtcNow;
+            Baird.Models.EpgProgram P(string id, string title, int from, int to) => new()
+            {
+                Id = id,
+                ChannelId = "ch4",
+                Title = title,
+                StartUnix = now.AddMinutes(from).ToUnixTimeSeconds(),
+                StopUnix = now.AddMinutes(to).ToUnixTimeSeconds(),
+            };
+            // What the TV learnt asking what's on now (TvHeadend's schedule for the channel), with no guide opened.
+            rig.Epg.MockSchedules["ch4"] = new() { P("a", "Countdown", -5, 10), P("b", "Hollyoaks", 10, 40), P("c", "News", 40, 60) };
+            rig.Ctx.PlayLive(CatalogueTests.Channels[1]);
+            rig.Ctx.Programme = HomeData.Map(rig.Epg.MockSchedules["ch4"][0]);
+            rig.Source.Capture();
+            Assert.Equal(new[] { "Hollyoaks", "News" }, rig.Source.Snapshot!.NextOnChannel.Select(p => p.Title));
+
+            rig.Epg.MockSchedules.Remove("ch4"); // nothing held: nothing listed
+            rig.Ctx.Programme = null;
+            rig.Source.Capture();
+            Assert.Empty(rig.Source.Snapshot!.NextOnChannel);
         }
 
         [Fact]

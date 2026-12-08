@@ -86,7 +86,7 @@ namespace Baird.NewUi.Remote
                     case SeasonRequest n: await SeasonAsync(link, n).ConfigureAwait(false); break;
                     case PlayRequest p: Send(link, p.Id, await PlayAsync(p.Ref).ConfigureAwait(false)); break;
                     case ActionRequest a: Send(link, a.Id, await ActAsync(a).ConfigureAwait(false)); break;
-                    case NowPlayingRequest n: link.Send(PhoneAppJson.NowPlaying(n.Id, Lists())); break;
+                    case NowPlayingRequest n: link.Send(PhoneAppJson.NowPlaying(n.Id, await ListsAsync().ConfigureAwait(false))); break;
                 }
             }
             catch (ShowLoadTimeoutException ex) { Send(link, IdOf(request), new Outcome(false, $"{ex.Message} — try again.")); }
@@ -374,17 +374,19 @@ namespace Baird.NewUi.Remote
                     Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name);
             }
             var now = _now();
-            var episode = EpisodeOf(s.Show, card);
+            var show = ShowOf(s);
+            var episode = EpisodeOf(show, card);
             var youTube = IsYouTube(card);
-            return new NowPlayingInfo(youTube ? "youtube" : "vod", PlayingRef(card, s.Show, episode), SubtitleOf(card, s.Show, episode, youTube, now),
+            return new NowPlayingInfo(youTube ? "youtube" : "vod", PlayingRef(card, show, episode), SubtitleOf(card, show, episode, youTube, now),
                 s.Remaining is { } left ? Clock(now + left) : null, s.SubtitlesOn, audio, CanStartOver: true, CanJumpToLive: false, null);
         }
 
         /// <summary>
         /// Now playing's lists, from what the TV holds (never fetched). Live: what's next on the channel and on now elsewhere; on demand:
-        /// Up next and More from. Always Home's Continue watching and watchlist rows, when Home has them.
+        /// Up next and More from (an episode started without its page has its show looked up, as a show request would). Always Home's
+        /// Continue watching and watchlist rows, when Home has them.
         /// </summary>
-        private PhoneNowPlaying Lists()
+        private async Task<PhoneNowPlaying> ListsAsync()
         {
             var src = _nowPlaying;
             var s = src?.Snapshot;
@@ -402,12 +404,42 @@ namespace Baird.NewUi.Remote
             else if (s != null)
             {
                 var card = s.Current;
+                var show = ShowOf(s) ?? await FindShowAsync(card).ConfigureAwait(false);
                 var i = s.Following.ToList().FindIndex(c => c.Id == card.Id);
-                if (i >= 0 && i + 1 < s.Following.Count) upNext = ItemOf(s.Following[i + 1], s.Show, now);
-                more = MoreFrom(card, s.Show, EpisodeOf(s.Show, card));
+                if (i >= 0 && i + 1 < s.Following.Count) upNext = ItemOf(s.Following[i + 1], show, now);
+                more = MoreFrom(card, show, EpisodeOf(show, card));
             }
             List<PhoneItem> Row(IReadOnlyList<HomeCard>? cards) => cards?.Select(c => ItemOf(c, null, now)).ToList() ?? new List<PhoneItem>();
             return new PhoneNowPlaying(upNext, more, next, elsewhere, Row(src?.HeldUpNext), Row(src?.HeldWatchlist));
+        }
+
+        /// <summary>An episode's show found by <see cref="FindShowAsync"/>, by the playing card's id (any thread: swapped whole).</summary>
+        private sealed record FoundShow(string CardId, ShowDetails Show);
+        private volatile FoundShow? _foundShow;
+
+        /// <summary>The show page of what plays: the TV's, else the one found for it here.</summary>
+        private ShowDetails? ShowOf(NowPlayingSnapshot s) => s.Show ?? (_foundShow is { } f && f.CardId == s.Current.Id ? f.Show : null);
+
+        /// <summary>
+        /// The show of an episode playing without its page (started from Continue watching, or on the TV): its series and that page, as
+        /// a show request finds them (the shared, cached details, within their budget). Null when it can't be found or doesn't list it.
+        /// </summary>
+        private async Task<ShowDetails?> FindShowAsync(HomeCard card)
+        {
+            if (card.Kind != CardKind.Episode) return null;
+            try
+            {
+                if (await _player.SeriesOfAsync(card).ConfigureAwait(false) is not { } series) return null;
+                var show = await _shows.DetailsAsync(series).ConfigureAwait(false);
+                if (EpisodeOf(show, card) == null) return null;
+                _foundShow = new FoundShow(card.Id, show);
+                return show;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[PhoneApp] Couldn't find {card.Label}'s show: {ex.Message}");
+                return null;
+            }
         }
 
         /// <summary>
@@ -420,7 +452,7 @@ namespace Baird.NewUi.Remote
             if (IsYouTube(card))
             {
                 var newest = (show.Seasons.FirstOrDefault()?.Episodes ?? Array.Empty<Episode>())
-                    .Where(e => EpisodeId(show, e) != card.Id).Take(MaxYouTubeMore).Select(e => EpisodeItem(show, e)).ToList();
+                    .Where(e => ShowActions.EpisodeId(show, e) != card.Id).Take(MaxYouTubeMore).Select(e => EpisodeItem(show, e)).ToList();
                 return newest.Count > 0 ? new PhoneMoreFrom(show.Title.Name, newest) : null;
             }
             if (playing == null) return null;
@@ -451,10 +483,8 @@ namespace Baird.NewUi.Remote
         /// </summary>
         private static Episode? EpisodeOf(ShowDetails? show, HomeCard card) =>
             show == null || card.Kind != CardKind.Episode ? null
-            : show.Seasons.SelectMany(s => s.Episodes).FirstOrDefault(e => EpisodeId(show, e) == card.Id);
+            : show.Seasons.SelectMany(s => s.Episodes).FirstOrDefault(e => ShowActions.EpisodeId(show, e) == card.Id);
 
-        /// <summary>The id of an episode's card on its show page (<see cref="ShowActions.EpisodeCard"/>'s).</summary>
-        private static string EpisodeId(ShowDetails show, Episode e) => e.Source?.ItemId ?? $"{show.Title.Key}:{e.Code}";
 
         /// <summary>
         /// The ref of what is playing (keyed by the item, so a play reply and Now playing name it alone): an episode of a show held as
