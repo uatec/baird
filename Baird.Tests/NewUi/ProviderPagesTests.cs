@@ -638,6 +638,56 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { "category:featured" }, CardsIn(page).Where(c => c.Selected).Select(c => c.Data.Id));
         }
 
+        /// <summary>A category's rows, answered only when <see cref="Answer"/> is called (or failing, given <c>fail</c>).</summary>
+        private sealed class SlowScopedRows(bool fail = false) : IProviderRowSource
+        {
+            private readonly TaskCompletionSource<IReadOnlyList<ProviderRow>> _answer = new();
+            public void Answer(params ProviderRow[] rows) => _answer.SetResult(rows);
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) => Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, System.Threading.CancellationToken ct) =>
+                scope == null ? RowsAsync(p, ct) : fail ? throw new InvalidOperationException("down") : _answer.Task;
+        }
+
+        private static TextBlock? CategoryNote(ProviderPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().SingleOrDefault(t => t.Name == "categoryNote" && t.IsVisible);
+
+        [AvaloniaFact]
+        public async Task A_chosen_category_pill_is_marked_at_once_and_an_empty_category_says_so_under_the_pills()
+        {
+            var slow = new SlowScopedRows();
+            var page = await PageOf(Providers.ByKey("iplayer")!, HomeScreenTests.Context().Ctx, new CategoryPillsSource(), new FakeRows(NetflixRows()), slow);
+            page.OnAction(UiAction.Right, false); // Drama
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "category:drama" }, CardsIn(page).Where(c => c.Selected).Select(c => c.Data.Id)); // before its rows come
+            Assert.Equal(new[] { "Categories", "Continue Watching", "Most Popular", "New" }, page.RowTitles); // the rows below wait
+            Assert.Null(CategoryNote(page));
+
+            slow.Answer(); // nothing in Drama
+            await Wait(200);
+            Assert.Equal(new[] { "Categories" }, page.RowTitles);
+            var note = CategoryNote(page);
+            Assert.NotNull(note);
+            Assert.Equal("Nothing in Drama right now", note!.Text);
+            var pill = (Card)page.LitElement!;
+            Assert.True(note.Margin.Top > Avalonia.VisualExtensions.TranslatePoint(pill, new Avalonia.Point(0, pill.Bounds.Height), page.View)!.Value.Y, "the note sits under the pills");
+
+            page.OnAction(UiAction.Left, false); // Featured: the whole page, no note
+            page.OnAction(UiAction.Ok, false);
+            await Wait(200);
+            Assert.Null(CategoryNote(page));
+        }
+
+        [AvaloniaFact]
+        public async Task A_category_that_fails_says_there_is_nothing_in_it()
+        {
+            var page = await PageOf(Providers.ByKey("iplayer")!, HomeScreenTests.Context().Ctx, new CategoryPillsSource(), new FakeRows(NetflixRows()), new SlowScopedRows(fail: true));
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.Right, false); // Comedy
+            page.OnAction(UiAction.Ok, false);
+            await Wait(300);
+            Assert.Equal("Nothing in Comedy right now", CategoryNote(page)?.Text);
+        }
+
         [AvaloniaFact]
         public async Task The_landing_hero_over_brand_tiles_and_category_pills_offers_no_play()
         {

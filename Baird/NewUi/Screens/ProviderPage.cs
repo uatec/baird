@@ -54,6 +54,8 @@ namespace Baird.NewUi.Screens
         private readonly RowBrowser _browser;
         private readonly Panel _root = new();
         private readonly TextBlock _empty;
+        /// <summary>Under the pills, when the chosen category has nothing (or didn't answer): "Nothing in Drama right now".</summary>
+        private readonly TextBlock _categoryNote;
         /// <summary>What each row shown is, by the title it's shown under.</summary>
         private readonly Dictionary<string, ProviderRowKind> _kindOf = new();
         /// <summary>The hero's backdrop, one for the page: each hero places it, and it changes picture (crossfading) after <see cref="PictureDelay"/>.</summary>
@@ -118,9 +120,21 @@ namespace Baird.NewUi.Screens
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            _categoryNote = new TextBlock
+            {
+                Name = "categoryNote",
+                FontSize = T.Body,
+                FontFamily = ProviderAssets.BodyFont(_skin.Key),
+                Foreground = T.Text2,
+                IsVisible = false,
+                IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+            };
             _root.Children.Add(_browser.View);
             _root.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null));
             _root.Children.Add(_empty);
+            _root.Children.Add(_categoryNote);
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
         }
@@ -265,15 +279,18 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>
-        /// A category pill chosen: the rows below the pills become that category's (Featured: the space's own again), the pills
-        /// stay and the chosen one shows it; no navigation. A slower answer for a pill since left is dropped.
+        /// A category pill chosen: it's marked at once; the rows below the pills become that category's when they come (Featured:
+        /// the space's own again), the pills stay; no navigation. A category with nothing (or no answer) says so under the pills.
+        /// A slower answer for a pill since left is dropped.
         /// </summary>
         private async Task ChooseCategoryAsync(HomeCard pill)
         {
             _category = pill.Id;
             _moved = true; // the pill stays lit as the rows change
+            _categoryNote.IsVisible = false;
             var scope = ProviderScope.Of(pill);
             if (scope == null) { _categoryRows = null; Show(_rows); return; }
+            Show(_rows); // the chosen pill is marked now; the rows below change when the category's come
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
             try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, scope); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} {pill.Label} failed: {ex.Message}"); }
@@ -283,7 +300,21 @@ namespace Baird.NewUi.Screens
                 _categoryRows = rows;
                 Show(_rows);
                 ShowEmpty();
+                if (rows.Count == 0) ShowCategoryNote($"Nothing in {pill.Label} right now");
             });
+        }
+
+        /// <summary>The note, under the pills (placed once they're laid out).</summary>
+        private void ShowCategoryNote(string text)
+        {
+            _categoryNote.Text = text;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_categoryNote.Text != text) return;
+                var pills = _browser.LitElement is { } lit && lit.TranslatePoint(new Point(0, lit.Bounds.Height), _root) is { } below ? below.Y : T.H / 2;
+                _categoryNote.Margin = new Thickness(T.SafeX, pills + 48, 0, 0);
+                _categoryNote.IsVisible = true;
+            }, DispatcherPriority.Background);
         }
 
         /// <summary>
