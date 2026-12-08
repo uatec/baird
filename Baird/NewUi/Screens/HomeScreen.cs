@@ -14,8 +14,8 @@ using Baird.NewUi.Shell;
 namespace Baird.NewUi.Screens
 {
     /// <summary>
-    /// Home: a hero that describes the lit card (no buttons of its own), then rows — Continue watching, Downloads, On now,
-    /// Watchlist, Discover. ▴ off the top row returns false so the shell lights the tab bar.
+    /// Home: a hero that describes the lit card (no buttons of its own), then rows — Continue watching, On now, Providers (round icons that open
+    /// each service's page), Watchlist, Downloads, Discover. ▴ off the top row returns false so the shell lights the tab bar.
     /// </summary>
     public sealed class HomeScreen : IScreen
     {
@@ -23,6 +23,7 @@ namespace Baird.NewUi.Screens
         /// "noopacity" (rows hide rather than fade), "noclip" (the row above isn't clipped), "nomask" (the backdrop has no gradient mask), "noart" (no backdrop image), "noscrim" (no gradients over it), "noshadow" (cards have no shadow), "novideo" (the video surface is hidden), "smallimg" (pictures decoded 400 px tall), "lowinterp" (pictures drawn with the cheapest filter).</summary>
         public static string Fx { get; set; } = "";
 
+        private const string ProvidersRow = "Providers", ProvidersEyebrow = "Apps";
         private readonly NewUiContext _ctx;
         private readonly RowBrowser _browser;
         private string? _seenPlaying;
@@ -38,10 +39,10 @@ namespace Baird.NewUi.Screens
         public HomeScreen(NewUiContext ctx)
         {
             _ctx = ctx;
-            _browser = new RowBrowser(ctx) { HeroOverride = NowPlayingHero };
+            _browser = new RowBrowser(ctx) { HeroOverride = NowPlayingHero, HeroFor = HeroFor };
             _browser.Moved += () => _browser.OverVideo = false;
             _browser.Activated += (card, _) => _ctx.Activate(card);
-            _browser.Held += (card, row) => _ctx.Nav.OpenOverlay(new OverlayRef(row == "Continue watching" ? "itemactions-upnext" : "itemactions", card));
+            _browser.Held += (card, row) => { if (card.Kind != CardKind.Provider) _ctx.Nav.OpenOverlay(new OverlayRef(row == "Continue watching" ? "itemactions-upnext" : "itemactions", card)); };
             _ = LoadAsync();
             _ctx.UpNextChanged += () => _ = RefreshUpNextAsync();
             _ctx.Home.WatchlistChanged += () => _ = RefreshWatchlistAsync();
@@ -52,6 +53,11 @@ namespace Baird.NewUi.Screens
             View.AttachedToVisualTree += (_, _) => refresh.Start();
             View.DetachedFromVisualTree += (_, _) => refresh.Stop();
         }
+
+        /// <summary>A provider's hero is its name and what it holds, with no picture; other cards use the default.</summary>
+        private HeroContent HeroFor(HomeCard c, string eyebrow) => c.Kind == CardKind.Provider
+            ? new HeroContent(c.Id, null, eyebrow, c.Label, c.Sublabel, null)
+            : _browser.CardHero(c, eyebrow);
 
         /// <summary>What the timer does while Home is up: On now and Downloads read again, in place, without moving the lit card.</summary>
         public void RefreshInBackground() { _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); }
@@ -79,53 +85,22 @@ namespace Baird.NewUi.Screens
             {
                 ("Continue watching", "Continue watching", CardShape.Wide, upNext.Result),
                 ("On now", "On now", CardShape.Wide, onNow.Result),
+                (ProvidersRow, ProvidersEyebrow, CardShape.Circle, HomeData.ProviderCards()),
                 ("Your watchlist", "In your watchlist", CardShape.Poster, watch.Result),
                 (DownloadsRow, DownloadsRow, CardShape.Poster, _downloads),
                 ("Discover", "Discover", CardShape.Poster, disc.Result),
-            }.Concat(ServiceRowsNow())));
+            }));
             Dispatcher.UIThread.Post(() => _ready.TrySetResult());
             // Downloads asks Seerr about every request, which can be slow: it joins Home when it answers rather than holding it up.
-            await Task.WhenAll(RefreshDownloadsAsync(), RefreshServiceRowsAsync());
+            await RefreshDownloadsAsync();
         }
-
-        private static readonly TimeSpan ServiceRowsEvery = TimeSpan.FromMinutes(5);
-        private DateTime _servicesAt = DateTime.MinValue;
-        private IReadOnlyList<IReadOnlyList<HomeCard>> _services = Array.Empty<IReadOnlyList<HomeCard>>();
-
-        private IEnumerable<(string, string, CardShape, IReadOnlyList<HomeCard>)> ServiceRowsNow() =>
-            _services.Select((cards, i) => (HomeData.ServiceRows[i].Title, HomeData.ServiceRows[i].Title, CardShape.Poster, cards));
 
         /// <summary>The order Home's rows are always in; rows that aren't known yet (or are empty) are simply missing.</summary>
         private static int RowRank(string title)
         {
-            string[] fixedRows = { "Continue watching", "On now", "Your watchlist", DownloadsRow, "Discover" };
+            string[] fixedRows = { "Continue watching", "On now", ProvidersRow, "Your watchlist", DownloadsRow, "Discover" };
             var i = Array.IndexOf(fixedRows, title);
-            if (i >= 0) return i;
-            var s = HomeData.ServiceRows.Select(r => r.Title).ToList().IndexOf(title);
-            return s >= 0 ? fixedRows.Length + s : int.MaxValue;
-        }
-
-        /// <summary>
-        /// Adds what's popular on each streaming service after Discover. Each is its own Seerr question (the data layer caches
-        /// the answers), so the rows join Home when they arrive instead of holding it up.
-        /// </summary>
-        public async Task RefreshServiceRowsAsync()
-        {
-            if (DateTime.UtcNow - _servicesAt < ServiceRowsEvery) return;
-            _servicesAt = DateTime.UtcNow;
-            IReadOnlyList<IReadOnlyList<HomeCard>> all;
-            try { all = await Task.WhenAll(HomeData.ServiceRows.Select(r => _ctx.Home.ServiceTrendingAsync(r.ProviderId))); }
-            catch (Exception ex) { Console.WriteLine($"[Home] Service rows failed: {ex.Message}"); return; }
-            void Apply()
-            {
-                // A service that answers with nothing (Seerr timed out, an error) keeps the row it has: a failure isn't an empty service.
-                _services = all.Select((cards, i) => cards.Count == 0 && i < _services.Count ? _services[i] : cards).ToList();
-                if (_browser.RowCount == 0) return; // the first Build includes them
-                var rows = CurrentRows().Where(r => !HomeData.ServiceRows.Any(sr => sr.Title == r.Title)).ToList();
-                rows.AddRange(ServiceRowsNow().Select(r => (r.Item1, r.Item2, r.Item3, r.Item4)));
-                RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
-            }
-            Dispatcher.UIThread.Post(Apply);
+            return i >= 0 ? i : int.MaxValue;
         }
 
         /// <summary>Something was added to (or removed from) the watchlist: refresh that row in place, adding or dropping it as needed.</summary>
@@ -237,7 +212,7 @@ namespace Baird.NewUi.Screens
                 if (playing != null && _browser.OverVideo && playing != _seenPlaying) _browser.Rewind();
                 _seenPlaying = playing;
             }
-            _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); _ = RefreshServiceRowsAsync();
+            _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync();
             _browser.Layout();
             _warmedFor = null; // shown again (back from a page): a new batch, so what's forward of the viewer is warmed first
             Unsettled();

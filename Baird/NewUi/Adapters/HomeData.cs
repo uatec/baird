@@ -285,11 +285,10 @@ namespace Baird.NewUi.Adapters
             catch (Exception ex) { Console.WriteLine($"[HomeData] Discover failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
         }
 
-        /// <summary>The per-service rows on Home, in order, with each service's TMDB watch-provider id (UK; checked against Seerr's own provider list).</summary>
-        public static readonly IReadOnlyList<(string Title, int ProviderId)> ServiceRows = new[]
-        {
-            ("Netflix", 8), ("Disney+", 337), ("ITVX", 41), ("Channel 4", 103), ("BBC iPlayer", 38),
-        };
+        /// <summary>The providers row on Home: one round icon per provider, in order. Needs no network.</summary>
+        public static IReadOnlyList<HomeCard> ProviderCards() => Providers.All
+            .Select(p => new HomeCard(CardKind.Provider, $"provider:{p.Key}", p.Name, $"Films and series on {p.Name}", null, null, null, p.Service, PlayVia.None))
+            .ToList();
 
         private const int ServiceRowCards = 20;
         /// <summary>How long a complete trending list is reused, so coming back to Home doesn't ask Seerr again.</summary>
