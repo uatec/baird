@@ -14,7 +14,11 @@ namespace Baird.NewUi.Adapters
 
     public enum Rank { Page = 0, Child = 1, Sibling = 2 }
 
-    public sealed record WorkItem(string Key, Rank Rank, Func<CancellationToken, Task> Run);
+    /// <summary>
+    /// A job. <paramref name="Foreground"/>: the viewer is waiting on it (set by <see cref="WorkQueue.Urgent"/>), so it is not run as
+    /// <see cref="BackgroundWork"/> and its yt-dlp runs don't queue behind background ones.
+    /// </summary>
+    public sealed record WorkItem(string Key, Rank Rank, Func<CancellationToken, Task> Run, bool Foreground = false);
 
     /// <summary>
     /// One prioritised queue for everything the show data layer fetches in the background (refreshes and warming).
@@ -106,7 +110,7 @@ namespace Baird.NewUi.Adapters
             {
                 if (_disposed || item.Key == _runningKey) return;
                 _queue.RemoveAll(e => e.Item.Key == item.Key);
-                _queue.Add(new Entry { Item = item, Batch = ++_batchCounter, Seq = ++_seqCounter, Rank = item.Rank, Urgent = true });
+                _queue.Add(new Entry { Item = item with { Foreground = true }, Batch = ++_batchCounter, Seq = ++_seqCounter, Rank = item.Rank, Urgent = true });
                 Trim();
                 Arrived();
                 wake = _wake;
@@ -231,10 +235,13 @@ namespace Baird.NewUi.Adapters
             }
         }
 
-        /// <summary>Everything a queue runs is background work: its yt-dlp runs must leave a slot free for the page on screen.</summary>
+        /// <summary>
+        /// What a queue runs is background work (its yt-dlp runs must leave a slot free for the page on screen), except urgent
+        /// items: those are what the viewer is looking at.
+        /// </summary>
         private static async Task RunInBackground(WorkItem item, CancellationToken ct)
         {
-            using var _ = BackgroundWork.Enter();
+            using var _ = item.Foreground ? null : BackgroundWork.Enter();
             await item.Run(ct).ConfigureAwait(false);
         }
 

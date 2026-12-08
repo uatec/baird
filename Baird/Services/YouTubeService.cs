@@ -116,17 +116,20 @@ namespace Baird.Services
         private static Task<IReadOnlyList<string>> RunYtDlpAsync(IReadOnlyList<string> args, CancellationToken ct) =>
             Slots.RunAsync(c => StartYtDlpAsync(args, c), ct);
 
-        // Baird's own up-to-date yt-dlp when it is there: the distro's (on PATH) no longer lists a channel's videos.
-        private static readonly Lazy<string> YtDlpPath = new(() =>
+        // Baird's own up-to-date yt-dlp when it is there: the distro's (on PATH) no longer lists a channel's videos. Looked up per run
+        // (one File.Exists), so a managed copy installed while Baird runs is picked up; logged whenever the choice changes.
+        private static string? _loggedYtDlpPath;
+
+        private static string YtDlpPath()
         {
             var path = YtDlpLocation.Path;
-            Console.WriteLine($"[YouTubeService] Using yt-dlp at {path}");
+            if (Interlocked.Exchange(ref _loggedYtDlpPath, path) != path) Console.WriteLine($"[YouTubeService] Using yt-dlp at {path}");
             return path;
-        });
+        }
 
         private static async Task<IReadOnlyList<string>> StartYtDlpAsync(IReadOnlyList<string> args, CancellationToken ct)
         {
-            var startInfo = new ProcessStartInfo { FileName = YtDlpPath.Value, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            var startInfo = new ProcessStartInfo { FileName = YtDlpPath(), RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
             foreach (var a in args) startInfo.ArgumentList.Add(a);
             using var process = Process.Start(startInfo);
             if (process == null) return Array.Empty<string>();

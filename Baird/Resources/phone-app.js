@@ -322,7 +322,7 @@
    * The open page: the ref tapped and its title (until the page arrives), the request answering it (id), the latest page
    * Baird sent (show), whether that's final, a failure, the season on screen and whether it has scrolled to its focus.
    */
-  let page = null, resultsScroll = 0;
+  let page = null, resultsScroll = 0, backPending = false;
 
   function openPage(item) {
     resultsScroll = resultsPane.scrollTop;
@@ -331,7 +331,8 @@
     showPane.hidden = false;
     showPane.scrollTop = 0;
     // A history entry for the page, so the browser's own back (iOS edge swipe, Android back) returns to the results.
-    history.pushState({ bairdShow: true }, "");
+    // (When our own back is still on its way, the entry is pushed once it lands, or that back would pop this page's entry.)
+    if (!backPending) history.pushState({ bairdShow: true }, "");
     loadPage(item.ref);
     renderPage();
   }
@@ -354,14 +355,24 @@
     resultsPane.scrollTop = resultsScroll;
   }
 
-  /** The back button and the swipe: through history when the page has its entry, so the browser's back stays in step. */
+  /**
+   * The back button and the swipe. The page closes at once (so a second back or swipe finds no page and can't leave the app),
+   * then its history entry is dropped so the browser's back stays in step.
+   */
   function goBack() {
     if (!page) return;
-    if (history.state && history.state.bairdShow) history.back(); // popstate closes the page
-    else closePage();
+    closePage();
+    if (history.state && history.state.bairdShow) { backPending = true; history.back(); } // history.back() is asynchronous
   }
+  // A page entry left from before a reload has no page behind it.
+  if (history.state && history.state.bairdShow) history.replaceState(null, "");
   $("back").addEventListener("click", goBack);
-  window.addEventListener("popstate", () => { if (page) closePage(); });
+  window.addEventListener("popstate", () => {
+    if (backPending) {
+      backPending = false;
+      if (page) history.pushState({ bairdShow: true }, ""); // a page opened while our back was on its way
+    } else if (page) closePage();
+  });
 
   // Swipe right on the show page = back. Not from the screen's left edge (the browser's own back swipe, which arrives as
   // popstate: both would go back twice and leave the app), not in a row that scrolls sideways (the season chips), not with a
@@ -387,7 +398,7 @@
     swipe = null;
     if (!page || e.touches.length !== 1 || !$("sheet").hidden) return;
     const t = e.touches[0];
-    if (t.clientX < SwipeBack.edge || scrollsSideways(e.target)) return;
+    if (t.clientX < SwipeBack.edge || e.target.closest(".seasons") || scrollsSideways(e.target)) return;
     swipe = { x: t.clientX, y: t.clientY, at: performance.now(), following: false };
   }, { passive: true });
 

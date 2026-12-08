@@ -114,6 +114,26 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Urgent_items_are_foreground_and_submitted_ones_background()
+        {
+            using var q = new WorkQueue(new NoTimers(), new Gate());
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool? urgent = null, urgentUnlessPaused = null, submitted = null;
+            q.Submit(new[] { new WorkItem("blocker", Rank.Page, async ct => { started.TrySetResult(); await release.Task.WaitAsync(ct); }) });
+            await started.Task.WaitAsync(Wait);
+            q.Submit(new[] { new WorkItem("bg", Rank.Page, async ct => { await Task.Yield(); submitted = BackgroundWork.IsActive; }) });
+            q.Urgent(new WorkItem("lit", Rank.Page, async ct => { await Task.Yield(); urgent = BackgroundWork.IsActive; }));
+            Assert.True(q.UrgentUnlessPaused(new WorkItem("guess", Rank.Page, async ct => { await Task.Yield(); urgentUnlessPaused = BackgroundWork.IsActive; })));
+            release.SetResult();
+            await q.Idle.WaitAsync(Wait);
+
+            Assert.False(urgent);              // the viewer is looking at it: must not wait behind background yt-dlp
+            Assert.False(urgentUnlessPaused);
+            Assert.True(submitted);
+        }
+
+        [Fact]
         public void Enter_scope_restores_the_flag_when_disposed()
         {
             Assert.False(BackgroundWork.IsActive);
