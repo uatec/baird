@@ -134,6 +134,26 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public void The_peeking_rows_fade_is_made_once_for_its_height()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            var skin = Baird.NewUi.Theme.ProviderSkins.For(Providers.ByKey("netflix")!);
+            b.HeroRenderer = (h, card, limit) => Baird.NewUi.Screens.ProviderHero.Build(skin, h with { Meta = null, Synopsis = null }, card, limit);
+            b.Build(new[] { ("First", "First", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("a1") }), ("Second", "Second", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("b1"), Show("b2") }) });
+            new Avalonia.Controls.Window { Width = 1920, Height = 1080, Content = b.View }.Show();
+            var first = (Avalonia.Controls.Control)b.View.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == "First").Parent!;
+            b.OnAction(UiAction.Down);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            b.Layout();
+            var mask = Assert.IsType<Avalonia.Media.LinearGradientBrush>(first.OpacityMask);
+            var clip = first.Clip;
+            b.OnAction(UiAction.Right); // a step along the row: laid out again, the same height
+            b.Layout();
+            Assert.Same(mask, first.OpacityMask);
+            Assert.Same(clip, first.Clip);
+        }
+
+        [AvaloniaFact]
         public void A_new_provider_hero_replaces_the_one_before_at_once()
         {
             var b = new RowBrowser(HomeScreenTests.Context().Ctx);

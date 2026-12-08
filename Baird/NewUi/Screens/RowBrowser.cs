@@ -260,14 +260,10 @@ namespace Baird.NewUi.Screens
                 if (Off("noopacity")) { r.View.IsVisible = !above || peek; r.View.Opacity = 1; }
                 else r.View.Opacity = peek ? PeekOpacity : above ? 0 : 1;
                 var h = r.View.Bounds.Height > 0 ? r.View.Bounds.Height : HeightOf(r) - 80;
-                r.View.Clip = peek && !Off("noclip") ? new RectangleGeometry(new Rect(0, Math.Max(0, h - PeekAbove), T.W, PeekAbove)) : null;
-                // The sliver's top edge is soft: transparent at its top, fully there by two thirds down, so it eases in rather than being cut.
-                r.View.OpacityMask = peek && !Off("noclip") ? new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0, Math.Max(0, h - PeekAbove), RelativeUnit.Absolute),
-                    EndPoint = new RelativePoint(0, Math.Max(PeekAbove, h), RelativeUnit.Absolute),
-                    GradientStops = { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Black, PeekFade), new GradientStop(Colors.Black, 1) },
-                } : null;
+                // Set only when it changes (Pi 5: a held key lays out every step, and a new mask or clip re-renders the row).
+                var sliver = peek && !Off("noclip") ? Sliver(h) : default;
+                if (!ReferenceEquals(r.View.Clip, sliver.Clip)) r.View.Clip = sliver.Clip;
+                if (!ReferenceEquals(r.View.OpacityMask, sliver.Mask)) r.View.OpacityMask = sliver.Mask;
                 r.View.RenderTransform = TransformOperations.Parse($"translate(0px, {(peek ? y - h - PeekGap : above ? RowTop - 200 : y)}px)");
                 if (!above) y += HeightOf(r);
                 var col = i == _pos.Row ? _pos.Col : (_memory.TryGetValue(i, out var m) ? m : 0);
@@ -285,6 +281,25 @@ namespace Baird.NewUi.Screens
             }
             _ctx.Warm?.Lit((LitElement as Card)?.Data); // a series' page gets ready while its card is lit
         }
+
+        /// <summary>
+        /// The peeking row's clip (its bottom <see cref="PeekAbove"/>) and soft top edge (transparent at its top, fully there by
+        /// two thirds down, so it eases in rather than being cut), for a row <paramref name="h"/> tall: made once per height.
+        /// </summary>
+        private (Geometry? Clip, IBrush? Mask) Sliver(double h)
+        {
+            if (_slivers.TryGetValue(h, out var made)) return made;
+            made = (new RectangleGeometry(new Rect(0, Math.Max(0, h - PeekAbove), T.W, PeekAbove)), new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, Math.Max(0, h - PeekAbove), RelativeUnit.Absolute),
+                EndPoint = new RelativePoint(0, Math.Max(PeekAbove, h), RelativeUnit.Absolute),
+                GradientStops = { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Black, PeekFade), new GradientStop(Colors.Black, 1) },
+            });
+            _slivers[h] = made;
+            return made;
+        }
+
+        private readonly Dictionary<double, (Geometry? Clip, IBrush? Mask)> _slivers = new();
 
         /// <summary>How far along a row its <paramref name="first"/> card starts (pills are as wide as their words).</summary>
         private static double OffsetOf(Row r, int first) => r.Shape == CardShape.Pill ? r.Cards.Take(first).Sum(c => c.Width + CardGap) : first * StepOf(r);
