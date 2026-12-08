@@ -40,9 +40,10 @@ namespace Baird.NewUi.Remote
         {
             _ctx = ctx; _canCycleAudio = canCycleAudio; _heldGuide = heldGuide;
             ctx.Playback.Changed += Capture;
-            // The card as it was played (the context keeps it reworded, headed by its show).
-            ctx.Starting += card => { _played = card; Capture(); };
-            ctx.Tuning += _ => Capture();
+            // The card as it was played (the context keeps it reworded, headed by its show). Playback's own change came before the TV
+            // named what started (its push had no card, or the last one): the phones are told again now it has.
+            ctx.Starting += card => { _played = card; Retake(); };
+            ctx.Tuning += _ => Retake();
             // Neither changes playback, so the phones are told here.
             ctx.AudioChanged += Retake;
             ctx.FollowingFound += Retake;
@@ -61,8 +62,8 @@ namespace Baird.NewUi.Remote
         public void Capture() => _snapshot = Take();
 
         /// <summary>
-        /// The snapshot was taken again for something that changes no playback (an audio track, Up next found): push it to the phones
-        /// (UI thread).
+        /// The snapshot was taken again for something playback's own change doesn't cover (something starting, an audio track, Up next
+        /// found): push it to the phones (UI thread).
         /// </summary>
         public event Action? Changed;
 

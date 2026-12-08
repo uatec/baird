@@ -151,6 +151,22 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Starting_or_tuning_tells_the_phones_what_now_plays()
+        {
+            // Playback's own change comes before the TV has named what started: the phones are told again once it has.
+            var rig = new Rig();
+            var told = new List<string?>();
+            rig.Source.Changed += () => told.Add(rig.Source.Snapshot?.Current.Id);
+            var card = Episode(1);
+            rig.Ctx.PlayItem(card);
+            Assert.Equal(card.Id, told.LastOrDefault());
+
+            var channel = CatalogueTests.Channels[1];
+            rig.Ctx.PlayLive(channel);
+            Assert.Equal(channel.Id, told.LastOrDefault());
+        }
+
+        [Fact]
         public async Task Up_next_found_after_starting_is_taken_at_once()
         {
             var rig = new Rig();
