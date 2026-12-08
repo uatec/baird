@@ -298,6 +298,24 @@ namespace Baird.NewUi.Adapters
         public TimeSpan ServiceRetryLifetime { get; init; } = TimeSpan.FromMinutes(2);
         private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime At, TimeSpan Keep, IReadOnlyList<HomeCard> Cards)> _service = new();
 
+        /// <summary>Movies and series alternated (movie first), at most <paramref name="max"/> in all.</summary>
+        internal static List<JellyseerrSearchResult> Interleave(IReadOnlyList<JellyseerrSearchResult> movies, IReadOnlyList<JellyseerrSearchResult> tv, int max)
+        {
+            var merged = new List<JellyseerrSearchResult>();
+            for (var i = 0; i < Math.Max(movies.Count, tv.Count) && merged.Count < max; i++)
+            {
+                if (i < movies.Count) merged.Add(movies[i]);
+                if (i < tv.Count && merged.Count < max) merged.Add(tv[i]);
+            }
+            return merged;
+        }
+
+        /// <summary>A Seerr result as a card: no badge, nothing to play.</summary>
+        internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
+            r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
+            r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
+            null, null, "Seerr", PlayVia.None, Synopsis: r.Overview);
+
         /// <summary>What's popular on one streaming service in the UK (Seerr/TMDB): movies and series interleaved.</summary>
         public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId)
         {
@@ -313,16 +331,7 @@ namespace Baird.NewUi.Adapters
             var tv = Ask("tv");
             await Task.WhenAll(movies, tv).ConfigureAwait(false);
             var m = movies.Result; var t = tv.Result;
-            var merged = new List<JellyseerrSearchResult>();
-            for (var i = 0; i < Math.Max(m.Count, t.Count) && merged.Count < ServiceRowCards; i++)
-            {
-                if (i < m.Count) merged.Add(m[i]);
-                if (i < t.Count && merged.Count < ServiceRowCards) merged.Add(t[i]);
-            }
-            IReadOnlyList<HomeCard> cards = merged.Select(r => new HomeCard(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
-                    r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
-                    r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
-                    null, null, "Seerr", PlayVia.None, Synopsis: r.Overview)).ToList();
+            IReadOnlyList<HomeCard> cards = Interleave(m, t, ServiceRowCards).Select(SeerrCard).ToList();
             // Only a full answer (movies and series, no errors) is kept for long; an empty or half answer is retried soon.
             var complete = !failed && m.Count > 0 && t.Count > 0;
             _service[providerId] = (DateTime.UtcNow, complete ? ServiceCacheLifetime : ServiceRetryLifetime, cards);

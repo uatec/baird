@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Baird.Models;
+using Baird.NewUi.Adapters;
+using Baird.NewUi.Model;
+using Baird.Services;
+using Xunit;
+
+namespace Baird.Tests.NewUi
+{
+    public class ProviderDataTests
+    {
+        private static readonly Provider Netflix = Providers.ByKey("netflix")!;
+        private static readonly Provider Disney = Providers.ByKey("disney")!;
+        private static readonly DateTimeOffset Now = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+        private static JellyseerrSearchResult R(int id, string type, string title) => new() { Id = id, MediaType = type, Title = title, PosterPath = "/p.jpg", ReleaseDate = "2020-01-01" };
+
+        private sealed class Fake : IJellyseerrService
+        {
+            public ConcurrentBag<(int Provider, string Type, string Sort, int? Genre, string? Cutoff)> Asked = new();
+            public int Calls, InFlight, MaxInFlight;
+            public bool Throw;
+            public Task<IEnumerable<JellyseerrSearchResult>> SearchAsync(string q, int p, CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
+            public Task<IEnumerable<JellyseerrSearchResult>> GetTrendingAsync(int p, CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
+            public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
+            public Task<IEnumerable<JellyseerrRequest>> GetRequestsAsync(CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrRequest>());
+            public Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken ct = default) =>
+                GetProviderDiscoverAsync(providerId, mediaType, "popularity.desc", null, null, ct);
+            public async Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, CancellationToken ct = default)
+            {
+                Interlocked.Increment(ref Calls);
+                Asked.Add((providerId, mediaType, sortBy, genreId, releasedOnOrBefore));
+                var n = Interlocked.Increment(ref InFlight);
+                int seen; while ((seen = MaxInFlight) < n && Interlocked.CompareExchange(ref MaxInFlight, n, seen) != seen) { }
+                await Task.Delay(20, ct);
+                Interlocked.Decrement(ref InFlight);
+                if (Throw) throw new InvalidOperationException("down");
+                return mediaType == "movie" ? new[] { R(1, "movie", "Alien") } : new[] { R(2, "tv", "Andor") };
+            }
+        }
+
+        private static (SeerrProviderSource Source, Fake Seerr) Seerr()
+        {
+            var fake = new Fake();
+            var home = new HomeData(null!, null!, fake);
+            return (new SeerrProviderSource(home, fake, () => Now), fake);
+        }
+
+        private sealed class Row(params (string Title, int Cards)[] rows) : IProviderRowSource
+        {
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) =>
+                Task.FromResult<IReadOnlyList<ProviderRow>>(rows.Select(r => new ProviderRow(r.Title, Enumerable.Range(0, r.Cards).Select(i => Card($"{r.Title}{i}")).ToList())).ToList());
+        }
+        private sealed class Hangs : IProviderRowSource
+        {
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) => Task.Delay(Timeout.Infinite, CancellationToken.None).ContinueWith<IReadOnlyList<ProviderRow>>(_ => Array.Empty<ProviderRow>());
+        }
+        private sealed class Throws : IProviderRowSource
+        {
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) => throw new InvalidOperationException("boom");
+        }
+        private static HomeCard Card(string id) => new(CardKind.Film, id, id, null, null, null, null, "Seerr", PlayVia.None);
+
+        [Fact]
+        public async Task Continue_watching_keeps_only_this_providers_items()
+        {
+            var (home, history, _, _) = HomeDataTests.Build();
+            history.Items.Add(new HistoryItem { Id = "nf1", LastPosition = TimeSpan.FromMinutes(10), Duration = TimeSpan.FromMinutes(50), LastWatched = DateTime.Now });
+            var source = new ContinueWatchingSource(home);
+            var row = Assert.Single(await source.RowsAsync(Netflix, default));
+            Assert.Equal("Continue watching", row.Title);
+            Assert.Equal(new[] { "nf1" }, row.Cards.Select(c => c.Id));
+            Assert.Empty(await source.RowsAsync(Disney, default));
+        }
+
+        [Fact]
+        public async Task Seerr_rows_come_in_order_trending_new_then_genres()
+        {
+            var (s, _) = Seerr();
+            var rows = await s.RowsAsync(Netflix, default);
+            Assert.Equal(new[] { "Trending on Netflix", "New on Netflix", "Comedy", "Drama", "Crime", "Documentaries", "Kids & family", "Action & adventure" }, rows.Select(r => r.Title));
+        }
+
+        [Fact]
+        public async Task Seerr_cards_carry_no_badge()
+        {
+            var (s, _) = Seerr();
+            var cards = (await s.RowsAsync(Netflix, default)).SelectMany(r => r.Cards).ToList();
+            Assert.NotEmpty(cards);
+            Assert.All(cards, c => { Assert.Null(c.Badge); Assert.Equal("Seerr", c.Source); });
+        }
+
+        [Fact]
+        public async Task New_rows_sort_by_release_date_up_to_today()
+        {
+            var (s, f) = Seerr();
+            await s.RowsAsync(Netflix, default);
+            Assert.Contains(f.Asked, a => a.Type == "movie" && a.Sort == "primary_release_date.desc" && a.Cutoff == "2026-12-08" && a.Genre == null);
+            Assert.Contains(f.Asked, a => a.Type == "tv" && a.Sort == "first_air_date.desc" && a.Cutoff == "2026-12-08" && a.Genre == null);
+        }
+
+        [Fact]
+        public async Task Genre_rows_use_the_tv_genre_id_for_tv()
+        {
+            var (s, f) = Seerr();
+            await s.RowsAsync(Netflix, default);
+            Assert.Contains(f.Asked, a => a.Type == "movie" && a.Genre == 10751);
+            Assert.Contains(f.Asked, a => a.Type == "tv" && a.Genre == 10762);
+            Assert.Contains(f.Asked, a => a.Type == "tv" && a.Genre == 10759);
+        }
+
+        [Fact]
+        public async Task No_seerr_means_no_seerr_rows()
+        {
+            var home = new HomeData(null!, null!, null);
+            Assert.Empty(await new SeerrProviderSource(home, null, () => Now).RowsAsync(Netflix, default));
+        }
+
+        [Fact]
+        public async Task Second_load_within_cache_lifetime_does_not_ask_seerr_again()
+        {
+            var (s, f) = Seerr();
+            await s.RowsAsync(Netflix, default);
+            var first = f.Calls;
+            Assert.True(first > 0);
+            await s.RowsAsync(Netflix, default);
+            Assert.Equal(first, f.Calls);
+        }
+
+        [Fact]
+        public async Task A_failed_load_is_retried_after_the_retry_wait_not_the_full_lifetime()
+        {
+            var fake = new Fake { Throw = true };
+            var home = new HomeData(null!, null!, fake) { ServiceRetryLifetime = TimeSpan.Zero };
+            var s = new SeerrProviderSource(home, fake, () => Now);
+            await s.RowsAsync(Netflix, default);
+            var first = fake.Calls;
+            await s.RowsAsync(Netflix, default);
+            Assert.True(fake.Calls > first);
+        }
+
+        [Fact]
+        public async Task At_most_four_seerr_calls_are_in_flight()
+        {
+            var (s, f) = Seerr();
+            await s.RowsAsync(Netflix, default);
+            Assert.InRange(f.MaxInFlight, 1, 4);
+        }
+
+        [Fact]
+        public async Task A_hanging_source_does_not_hold_up_the_others()
+        {
+            var data = new ProviderData(new IProviderRowSource[] { new Hangs(), new Row(("Good", 1)) }) { SourceTimeout = TimeSpan.FromMilliseconds(200) };
+            var rows = await data.RowsAsync(Netflix);
+            Assert.Equal(new[] { "Good" }, rows.Select(r => r.Title));
+        }
+
+        [Fact]
+        public async Task A_throwing_source_is_left_out()
+        {
+            var data = new ProviderData(new IProviderRowSource[] { new Throws(), new Row(("Good", 1)) });
+            Assert.Equal(new[] { "Good" }, (await data.RowsAsync(Netflix)).Select(r => r.Title));
+        }
+
+        [Fact]
+        public async Task Duplicate_row_titles_keep_the_first_and_empty_rows_go()
+        {
+            var data = new ProviderData(new IProviderRowSource[] { new Row(("Comedy", 2), ("Empty", 0)), new Row(("comedy", 3), ("Drama", 1)) });
+            var rows = await data.RowsAsync(Netflix);
+            Assert.Equal(new[] { "Comedy", "Drama" }, rows.Select(r => r.Title));
+            Assert.Equal(2, rows[0].Cards.Count);
+        }
+    }
+}
