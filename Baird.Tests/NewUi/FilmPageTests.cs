@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
@@ -47,6 +49,7 @@ namespace Baird.Tests.NewUi
             var rig = HomeScreenTests.Context();
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
+            rig.Ctx.About = new AboutData(w.Seerr);
             setup?.Invoke(w);
             if (withDeleter) rig.Ctx.Deleter = new Deletion(w.Data, w.Seerr, w.Search);
             var page = new ShowPage(rig.Ctx, ShowData.FromCard(card));
@@ -152,6 +155,146 @@ namespace Baird.Tests.NewUi
             var here = new HomeCard(CardKind.Series, "tmdb:tv:456", "The Simpsons", "1989", null, null, null, "Seerr", PlayVia.None);
             var (partly, _, _) = await Open(here);
             Assert.DoesNotContain("Discard download…", partly.ButtonLabels);
+        }
+
+        // ---- facts, full synopsis and a Trailer button ----
+        private static JellyseerrAbout AlienAbout(int votes = 14000, string? trailer = null) => new(
+            new[] { "Science Fiction", "Horror" }, 117, 8.2, votes, "15", new[] { "Ridley Scott" },
+            new[] { "Sigourney Weaver", "Tom Skerritt", "Veronica Cartwright" }, trailer);
+
+        private static HomeCard Simpsons(string? synopsis = null) =>
+            new(CardKind.Series, "tmdb:tv:456", "The Simpsons", "1989", null, null, null, "Seerr", PlayVia.None, Synopsis: synopsis);
+
+        private static string[] Texts(ShowPage page) =>
+            page.View.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToArray();
+
+        private static string Meta(ShowPage page) => Texts(page).First(t => t.StartsWith("1979", StringComparison.Ordinal));
+
+        [AvaloniaFact]
+        public async Task A_films_synopsis_is_shown_in_full()
+        {
+            var (film, _, _) = await Open(SeerrFilm(348, "Alien", "In space, no one can hear you scream.", "1979"));
+            Assert.Equal(6, film.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == "In space, no one can hear you scream.").MaxLines);
+            var (series, _, _) = await Open(Simpsons("A family in Springfield."));
+            Assert.Equal(2, series.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == "A family in Springfield.").MaxLines);
+        }
+
+        [AvaloniaFact]
+        public async Task A_films_facts_appear_when_seerr_answers()
+        {
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.About[348] = AlienAbout());
+            await page.AboutLoaded;
+            Assert.Equal(new[] { "Science Fiction · Horror", "Directed by Ridley Scott", "Sigourney Weaver, Tom Skerritt, Veronica Cartwright" }, page.FactLines);
+            foreach (var line in page.FactLines) Assert.Contains(line, Texts(page));
+            Assert.Contains("15", Meta(page));
+            Assert.Contains("★ 8.2", Meta(page));
+        }
+
+        [AvaloniaFact]
+        public async Task A_films_running_time_comes_from_seerr_when_its_source_has_none()
+        {
+            var (page, _, _) = await Open(SeerrFilm(999, "The Simpsons Movie", year: "2007"), setup: w => w.Seerr.About[999] = AlienAbout() with { RuntimeMinutes = 87 });
+            await page.AboutLoaded;
+            Assert.Contains("Film · 1 h 27 min", Texts(page).First(t => t.StartsWith("2007", StringComparison.Ordinal)));
+        }
+
+        [AvaloniaFact]
+        public async Task No_score_is_shown_under_fifty_votes()
+        {
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.About[348] = AlienAbout(votes: 49));
+            await page.AboutLoaded;
+            Assert.NotEmpty(page.FactLines);
+            Assert.DoesNotContain("★", Meta(page));
+            Assert.Contains("15", Meta(page));
+        }
+
+        [AvaloniaFact]
+        public async Task A_film_with_a_trailer_has_a_trailer_button_after_play()
+        {
+            var (page, rig, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.About[348] = AlienAbout(trailer: "LjLamj-b0I8"));
+            await page.AboutLoaded;
+            Assert.Equal(new[] { "Play", "Trailer" }, page.ButtonLabels.Take(2));
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.Ok, false);
+            Assert.StartsWith("trailer:", rig.Ctx.Playback.Current!.ItemId);
+        }
+
+        [AvaloniaFact]
+        public async Task No_trailer_no_button()
+        {
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.About[348] = AlienAbout(trailer: null));
+            await page.AboutLoaded;
+            Assert.Equal(new[] { "Play", "Watchlist", "Delete…" }, page.ButtonLabels);
+        }
+
+        [AvaloniaFact]
+        public async Task The_lit_button_stays_lit_when_the_trailer_arrives()
+        {
+            var gate = new TaskCompletionSource();
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w =>
+            {
+                w.Seerr.About[348] = AlienAbout(trailer: "LjLamj-b0I8");
+                w.Seerr.AboutGate = gate;
+            });
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs(); // the load's own late "–" update lands first: it isn't what this tests
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("Watchlist", ((PillButton)page.LitElement!).Label);
+            gate.SetResult();
+            await page.AboutLoaded;
+            Assert.Contains("Trailer", page.ButtonLabels);
+            Assert.Equal("Watchlist", ((PillButton)page.LitElement!).Label);
+        }
+
+        [AvaloniaFact]
+        public async Task Loaded_does_not_wait_for_the_details()
+        {
+            var (page, _, w) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.HangAbout = true);
+            Assert.Contains("Play", page.ButtonLabels);
+            Assert.False(page.AboutLoaded.IsCompleted);
+            Assert.Equal(1, w.Seerr.AboutCalls);
+            page.Destroy();
+        }
+
+        [AvaloniaFact]
+        public async Task Closing_the_page_before_seerr_answers_is_harmless()
+        {
+            var gate = new TaskCompletionSource();
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w =>
+            {
+                w.Seerr.About[348] = AlienAbout(trailer: "LjLamj-b0I8");
+                w.Seerr.AboutGate = gate;
+            });
+            page.Destroy();
+            gate.SetResult();
+            await page.AboutLoaded;
+            Assert.Empty(page.FactLines);
+            Assert.DoesNotContain("Trailer", page.ButtonLabels);
+        }
+
+        [AvaloniaFact]
+        public async Task A_film_unknown_to_seerr_asks_nothing()
+        {
+            var rig = HomeScreenTests.Context();
+            var w = CatalogueTests.Build();
+            rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
+            rig.Ctx.About = new AboutData(w.Seerr);
+            var title = new CatalogueTitle("film:alien", TitleKind.Film, "Alien", 1979, null, "A crew.", new[] { new TitleSource("Jellyfin", "alien", PlayVia.Mpv) });
+            var page = new ShowPage(rig.Ctx, title);
+            await page.Loaded;
+            await page.AboutLoaded;
+            Assert.Equal(0, w.Seerr.AboutCalls);
+            Assert.Empty(page.FactLines);
+            Assert.DoesNotContain("Trailer", page.ButtonLabels);
+        }
+
+        [AvaloniaFact]
+        public async Task Series_pages_get_no_facts_or_trailer()
+        {
+            var (page, _, _) = await Open(Simpsons(), setup: w => w.Seerr.About[456] = AlienAbout(trailer: "LjLamj-b0I8"));
+            await page.AboutLoaded;
+            Assert.Empty(page.FactLines);
+            Assert.DoesNotContain("Trailer", page.ButtonLabels);
+            Assert.DoesNotContain(Texts(page), t => t.Contains("★"));
         }
     }
 }

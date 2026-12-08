@@ -5,7 +5,7 @@ using Baird.NewUi.Model;
 
 namespace Baird.NewUi.Adapters
 {
-    public enum TitleActionKind { Checking, Play, Requested, RequestSeasons, InLibrary, OnTv, Watchlist, Delete, Discard, NotAvailable }
+    public enum TitleActionKind { Checking, Play, Requested, RequestSeasons, InLibrary, Trailer, OnTv, Watchlist, Delete, Discard, NotAvailable }
 
     /// <summary>
     /// One of a show page's buttons: what it is and says, and what it acts on (the card to play, delete or discard, the
@@ -29,10 +29,11 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>
         /// The buttons, in order. <paramref name="inWatchlist"/> is null when the watchlist can't be read (no button for it);
-        /// <paramref name="canRequest"/> is whether Seerr can take a request for this title.
+        /// <paramref name="canRequest"/> is whether Seerr can take a request for this title; <paramref name="trailerKey"/> is a film's
+        /// YouTube trailer, when Seerr lists one.
         /// </summary>
         public static IReadOnlyList<TitleAction> For(ShowDetails d, bool checking, bool canRequest, bool? inWatchlist, Deletion? deleter,
-            (Channel Channel, Programme Programme)? onTv, DateTimeOffset now)
+            (Channel Channel, Programme Programme)? onTv, DateTimeOffset now, string? trailerKey = null)
         {
             var list = new List<TitleAction>();
             var t = d.Title;
@@ -61,6 +62,11 @@ namespace Baird.NewUi.Adapters
                 list.Add(new(TitleActionKind.InLibrary, "In your library", true));
             else if (canRequest)
                 list.Add(new(TitleActionKind.RequestSeasons, "Request…", true));
+            if (t.Kind == TitleKind.Film && trailerKey is { Length: > 0 } key)
+            {
+                if (list.Count == 0) list.Add(new(TitleActionKind.NotAvailable, "Not available", false));
+                list.Add(new(TitleActionKind.Trailer, "Trailer", false, TrailerCard(t, key)));
+            }
 
             if (onTv is { } air)
                 list.Add(new(TitleActionKind.OnTv, $"On TV {CatalogueSearch.When(air.Programme, now)} · {air.Channel.Name}", false, Air: air));

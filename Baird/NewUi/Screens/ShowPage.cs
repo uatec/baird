@@ -74,6 +74,10 @@ namespace Baird.NewUi.Screens
         private bool _loadingMore;
         private (Channel Channel, Programme Programme)? _onTv;
         private string? _failure;
+        private Baird.Services.JellyseerrAbout? _about;
+        private IReadOnlyList<string> _factLines = Array.Empty<string>();
+        /// <summary>Seerr's details, on a film's page only (a series page shows none of them).</summary>
+        private Baird.Services.JellyseerrAbout? FilmAbout => _title.Kind == TitleKind.Film ? _about : null;
         private readonly Avalonia.Labs.Lottie.Lottie _spinner = new(new Uri("avares://Baird/")) { RepeatCount = -1, AutoPlay = true, Stretch = Stretch.Uniform, Width = 90, Height = 90, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 24, 0, 0) };
         private bool _spinnerLoaded;
         public const string SpinnerAsset = "avares://Baird/Assets/Lottie/loading-ring.json";
@@ -91,6 +95,10 @@ namespace Baird.NewUi.Screens
         public ShowDetails? Details => _details;
         public IReadOnlyList<string> ButtonLabels => _buttons.Select(b => b.Label).ToList();
         public int SeasonIndex => _season;
+        /// <summary>Seerr's details of the title (genres, cast, score, trailer) settled: shown, or not there to show. Never faults.</summary>
+        public Task AboutLoaded { get; }
+        /// <summary>A film's facts lines as shown under where it streams (genres, director, cast).</summary>
+        public IReadOnlyList<string> FactLines => _factLines;
         public Control? LitElement => _rows[_pos.Row] switch
         {
             RowKind.Buttons => _buttonEls.ElementAtOrDefault(_pos.Col),
@@ -135,6 +143,29 @@ namespace Baird.NewUi.Screens
             RenderBody();
             Loaded = LoadAsync();
             OnTvLoaded = LoadOnTvAsync();
+            AboutLoaded = LoadAboutAsync();
+        }
+
+        /// <summary>
+        /// Seerr's details of the title, asked alongside the page and never waited on by it: when they come the page gains its facts and
+        /// Trailer button. A slow or failed answer shows nothing more.
+        /// </summary>
+        private async Task LoadAboutAsync()
+        {
+            if (_ctx.About is not { } about || _title.Seerr is not { } seerr || _title.Kind == TitleKind.Episode) return;
+            try
+            {
+                var a = await about.AboutAsync(seerr, _life.Token);
+                if (a == null) return;
+                OnUi(() =>
+                {
+                    if (_life.IsCancellationRequested) return;
+                    _about = a;
+                    if (_details != null) Rebuild(); else RenderBody();
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Console.WriteLine($"[ShowPage] {_title.Name}'s details failed: {ex.Message}"); }
         }
 
         /// <summary>When the title next airs (from the guide), for the "On TV …" button.</summary>
@@ -290,7 +321,9 @@ namespace Baird.NewUi.Screens
         // ------------------------------------------------------------------ building
         private void Rebuild()
         {
+            var lit = _pos.Row == 0 ? _buttons.ElementAtOrDefault(_pos.Col)?.Label : null;
             _buttons = Buttons();
+            if (_pos.Row == 0) _pos = (0, Relocate(_buttons.Select(b => b.Label).ToList(), lit, _pos.Col));
             _rows = new() { RowKind.Buttons };
             if (_details is { Seasons.Count: > 0 }) { _rows.Add(RowKind.Seasons); _rows.Add(RowKind.Episodes); }
             _season = Math.Clamp(_season, 0, Math.Max(0, (_details?.Seasons.Count ?? 1) - 1));
@@ -301,6 +334,16 @@ namespace Baird.NewUi.Screens
             Draw();
         }
 
+        /// <summary>
+        /// Where the lit item went when its row was rebuilt (something arrived ahead of it, say): the column of the item with the
+        /// same key, else the old column (the caller clamps it).
+        /// </summary>
+        private static int Relocate(List<string> keys, string? lit, int col)
+        {
+            var i = lit == null ? -1 : keys.IndexOf(lit);
+            return i >= 0 ? i : col;
+        }
+
         private int RowCount(int row) => _rows[row] switch { RowKind.Buttons => _buttonEls.Count, RowKind.Seasons => _tabEls.Count, _ => _epEls.Count };
 
         private void RenderBody()
@@ -309,11 +352,15 @@ namespace Baird.NewUi.Screens
             _body.Children.Clear();
             _body.Children.Add(new TextBlock { Text = t.Name, FontSize = t.Name.Length > 18 ? 80 : 100, FontWeight = FontWeight.Bold, Foreground = T.Text, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 16) });
             var seasons = _details?.Seasons.Count(s => s.Number > 0) ?? 0;
+            var about = FilmAbout;
+            var dur = t.Best?.Duration is { TotalMinutes: > 0 } d ? d : about?.RuntimeMinutes is > 0 and var m ? TimeSpan.FromMinutes(m) : TimeSpan.Zero;
             var meta = string.Join("   ", new[]
             {
                 t.Year?.ToString(),
                 t.Kind == TitleKind.Series ? seasons > 0 ? $"Series · {seasons} season{(seasons == 1 ? "" : "s")}" : "Series"
-                    : t.Kind == TitleKind.Episode ? "Episode" : t.Best?.Duration is { TotalMinutes: > 0 } dur ? $"Film · {(int)dur.TotalHours} h {dur.Minutes} min" : "Film",
+                    : t.Kind == TitleKind.Episode ? "Episode" : dur > TimeSpan.Zero ? $"Film · {(int)dur.TotalHours} h {dur.Minutes} min" : "Film",
+                about?.Certification is { Length: > 0 } cert ? cert : null,
+                about is { VoteCount: >= 50, VoteAverage: { } score } ? $"★ {score.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}" : null,
             }.Where(x => x != null));
             _body.Children.Add(new TextBlock { Text = meta, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text2 });
             if (_details == null && _failure == null && _ctx.Shows != null)
@@ -337,8 +384,17 @@ namespace Baird.NewUi.Screens
                 Margin = new Thickness(0, 14, 0, 0),
                 Children = { new Icon(Icon.Series, 26, T.Text2) { VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = where, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, MaxWidth = 940 } },
             });
+            _factLines = about == null ? Array.Empty<string>() : new[]
+            {
+                string.Join(" · ", about.Genres),
+                about.Directors.Count > 0 ? $"Directed by {string.Join(", ", about.Directors)}" : "",
+                string.Join(", ", about.Cast.Take(3)),
+            }.Where(x => x.Length > 0).ToList();
+            for (var i = 0; i < _factLines.Count; i++)
+                _body.Children.Add(new TextBlock { Text = _factLines[i], FontSize = 27, FontWeight = i == 0 ? FontWeight.SemiBold : FontWeight.Normal, Foreground = T.Text2, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, i == 0 ? 14 : 4, 0, 0) });
+            // A film's synopsis is shown in full (capped so the buttons stay on screen); a series keeps two lines.
             if (t.Synopsis is { Length: > 0 } syn)
-                _body.Children.Add(new TextBlock { Text = syn, FontSize = 27, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0) });
+                _body.Children.Add(new TextBlock { Text = syn, FontSize = 27, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap, MaxLines = t.Kind == TitleKind.Film ? 6 : 2, TextTrimming = TextTrimming.WordEllipsis, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0) });
 
             _buttonEls = _details == null
                 ? new()
@@ -438,7 +494,7 @@ namespace Baird.NewUi.Screens
             var t = d.Title;
             var canRequest = CanRequest && t.Seerr != null;
             var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
-            var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now());
+            var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now(), FilmAbout?.TrailerKey);
             if (_provider != null) actions = Inside(actions, t, _provider);
             return actions.Select(a => Button(a, d, inWatchlist == true)).ToList();
         }
@@ -478,6 +534,7 @@ namespace Baird.NewUi.Screens
                 Adapters.TitleActionKind.Requested => new(a.Label, Icon.Get, a.Primary,
                     () => _ctx.Toast(d.FilmDownload is { } p ? $"{t.Name} is downloading ({p * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")),
                 Adapters.TitleActionKind.RequestSeasons => new(a.Label, Icon.Get, a.Primary, () => OpenRequest(null, null)),
+                Adapters.TitleActionKind.Trailer => new(a.Label, Icon.Play, a.Primary, () => _ctx.PlayItem(a.Card!)),
                 Adapters.TitleActionKind.InLibrary => new(a.Label, Icon.Check, a.Primary, () => _ctx.Toast($"Seerr says {t.Name} is in your library, but Baird can't find it to play yet.")),
                 Adapters.TitleActionKind.OnTv => new(a.Label, Icon.Series, a.Primary, () => _ctx.OpenGuide(a.Air!.Value.Channel.Id, a.Air.Value.Programme.Start)),
                 Adapters.TitleActionKind.Watchlist => new(a.Label, inWatchlist ? Icon.Check : Icon.Plus, a.Primary, ToggleWatchlist),

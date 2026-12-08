@@ -157,6 +157,23 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void A_films_trailer_follows_the_primary_button()
+        {
+            var film = new ShowDetails(Film(new SeerrRef(949, "movie", 5), new TitleSource("Jellyfin", "heat", PlayVia.Mpv)), Array.Empty<Season>());
+            var actions = ShowActions.For(film, false, false, false, null, null, Now, trailerKey: "abc123");
+            Assert.Equal(new[] { (TitleActionKind.Play, "Play", true), (TitleActionKind.Trailer, "Trailer", false), (TitleActionKind.Watchlist, "Watchlist", false) },
+                actions.Select(a => (a.Kind, a.Label, a.Primary)));
+            Assert.Equal("trailer:abc123", actions[1].Card!.Id);
+
+            var nothing = new ShowDetails(Film(new SeerrRef(949, "movie", 1)), Array.Empty<Season>());
+            Assert.Equal(new[] { TitleActionKind.NotAvailable, TitleActionKind.Trailer },
+                ShowActions.For(nothing, false, false, null, null, null, Now, trailerKey: "abc123").Select(a => a.Kind));
+
+            var series = new ShowDetails(Series(new TitleSource("Jellyfin", "andor", PlayVia.Mpv)), new[] { Season(1, SeasonState.Available, null, Ep(1, 1)) });
+            Assert.DoesNotContain(TitleActionKind.Trailer, ShowActions.For(series, false, false, false, null, null, Now, trailerKey: "abc123").Select(a => a.Kind));
+        }
+
+        [Fact]
         public void On_TV_follows_the_primary_button()
         {
             var air = (new Channel("c", "1", "BBC One", null, ""), new Programme("p", "c", "Heat", null, null, Now.AddHours(1), Now.AddHours(3)));

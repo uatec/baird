@@ -125,8 +125,11 @@ namespace Baird.Tests.NewUi
             public bool HangAbout;
             /// <summary>How many times <see cref="GetAboutAsync"/> was called.</summary>
             public int AboutCalls;
+            /// <summary>When set, <see cref="GetAboutAsync"/> answers only once it completes (a slow Seerr that does answer).</summary>
+            public TaskCompletionSource? AboutGate;
             public Task<JellyseerrAbout?> GetAboutAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
                 Interlocked.Increment(ref AboutCalls) > 0 && HangAbout ? new TaskCompletionSource<JellyseerrAbout?>().Task
+                : AboutGate is { } gate ? gate.Task.ContinueWith(_ => About.TryGetValue(tmdbId, out var g) ? g : null, TaskScheduler.Default)
                 : Task.FromResult(About.TryGetValue(tmdbId, out var a) ? a : null);
             /// <summary>How many times <see cref="GetRecommendationsAsync"/> was called.</summary>
             public int RecommendationsCalls;
