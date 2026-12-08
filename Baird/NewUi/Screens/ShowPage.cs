@@ -109,10 +109,19 @@ namespace Baird.NewUi.Screens
         public ShowDetails? Details => _details;
         public IReadOnlyList<string> ButtonLabels => _buttons.Select(b => b.Label).ToList();
         public int SeasonIndex => _season;
-        /// <summary>Seerr's details of the title (genres, cast, score, trailer) settled: shown, or not there to show. Never faults.</summary>
-        public Task AboutLoaded { get; }
-        /// <summary>More like this settled: shown, or nothing to show (none, slow, failed or the page closed). Never faults.</summary>
-        public Task MoreLoaded { get; }
+        /// <summary>
+        /// Seerr's details of the title (genres, cast, score, trailer) settled: shown, or not there to show. Never faults. The ask starts
+        /// once the title has a Seerr ref (at once for a Seerr card; a library card gains one as the page loads), so this completes when
+        /// that ask settles; at once when the page never asks (no Seerr, not a film); when the page's own load answers with no Seerr ref
+        /// (nothing to ask about); or when the page closes. A load that times out leaves it waiting: OK's retry may yet find Seerr.
+        /// </summary>
+        public Task AboutLoaded => _aboutSettled.Task;
+        /// <summary>More like this settled: shown, or nothing to show (none, slow, failed or the page closed). Never faults. Starts and
+        /// completes as <see cref="AboutLoaded"/> does.</summary>
+        public Task MoreLoaded => _moreSettled.Task;
+        private readonly TaskCompletionSource _aboutSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _moreSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _aboutAsked, _moreAsked;
         /// <summary>The More like this row's cards, by label, in order (empty when there is no row).</summary>
         public IReadOnlyList<string> MoreLikeThis => _moreCards.Select(c => c.Label).ToList();
         /// <summary>A film's facts lines as shown under where it streams (genres, director, cast).</summary>
@@ -167,8 +176,32 @@ namespace Baird.NewUi.Screens
             RenderBody();
             Loaded = LoadAsync();
             OnTvLoaded = LoadOnTvAsync();
-            AboutLoaded = LoadAboutAsync();
-            MoreLoaded = LoadMoreLikeThisAsync();
+            AskExtras(settled: false);
+        }
+
+        private bool WantsAbout => _ctx.About != null && _title.Kind == TitleKind.Film;
+        private bool WantsMore => _ctx.About != null && _title.Kind != TitleKind.Episode;
+
+        /// <summary>
+        /// Starts the details and More like this asks, once each, the first time the title has a Seerr ref (a library card learns it
+        /// as the page loads). One the page will never make (nothing to ask, or <paramref name="settled"/>: the page's load ended
+        /// without a Seerr ref) is marked settled.
+        /// </summary>
+        private void AskExtras(bool settled)
+        {
+            Ask(ref _aboutAsked, WantsAbout, _aboutSettled, LoadAboutAsync);
+            Ask(ref _moreAsked, WantsMore, _moreSettled, LoadMoreLikeThisAsync);
+
+            void Ask(ref bool asked, bool wanted, TaskCompletionSource done, Func<Task> load)
+            {
+                if (asked) return;
+                if (wanted && _title.Seerr != null && !_life.IsCancellationRequested)
+                {
+                    asked = true;
+                    load().ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
+                }
+                else if (!wanted || settled || _life.IsCancellationRequested) { asked = true; done.TrySetResult(); }
+            }
         }
 
         /// <summary>
@@ -258,6 +291,7 @@ namespace Baird.NewUi.Screens
                 OnUi(() =>
                 {
                     if (!Backwards(d)) Apply(d);
+                    AskExtras(settled: true);
                     // Settled still on "–" (the library or Seerr didn't answer within the budget): ask again a few times. The work carries
                     // on past the budget, so a later ask joins it (or starts again when it failed) and the page catches up.
                     _rejoin?.Dispose();
@@ -274,12 +308,13 @@ namespace Baird.NewUi.Screens
             catch (Adapters.ShowLoadTimeoutException)
             {
                 // Nothing at all in time: say so, and let OK try again (what's already on the page stays if there is any).
+                // (The extras aren't given up on: OK's retry may yet bring a Seerr ref.)
                 OnUi(() => { if (_details != null) return; _failure = FailureText; RenderBody(); });
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[ShowPage] {_title.Name} failed to load: {ex.Message}");
-                OnUi(() => { _details = new ShowDetails(_title, Array.Empty<Season>()); Rebuild(); });
+                OnUi(() => { _details = new ShowDetails(_title, Array.Empty<Season>()); Rebuild(); AskExtras(settled: true); });
             }
         }
 
@@ -341,6 +376,7 @@ namespace Baird.NewUi.Screens
             var first = !_moved;
             if (d.Title.ImageUrl != _title.ImageUrl) SetArt(d.Title.ImageUrl);
             _details = d; _title = d.Title; _failure = null;
+            AskExtras(settled: false); // a library card's Seerr ref arrives with the page's answer
             if (first && d.Seasons.Count > 0)
             {
                 // Open on the season of the next episode, else the first season with something to watch.
@@ -924,6 +960,7 @@ namespace Baird.NewUi.Screens
         public void Destroy()
         {
             _life.Cancel(); _poll?.Dispose(); _rejoin?.Dispose(); _ctx.LibraryChanged -= _onLibraryChanged;
+            AskExtras(settled: true); // an ask already made settles as it ends (cancelled); one never made won't be
             if (_shows != null && _onChanged != null) _shows.Changed -= _onChanged;
         }
     }

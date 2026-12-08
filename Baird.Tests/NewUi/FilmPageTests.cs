@@ -280,16 +280,38 @@ namespace Baird.Tests.NewUi
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
             rig.Ctx.About = new AboutData(w.Seerr);
-            var title = new CatalogueTitle("film:alien", TitleKind.Film, "Alien", 1979, null, "A crew.", new[] { new TitleSource("Jellyfin", "alien", PlayVia.Mpv) });
+            // (Alien itself would now be found in Seerr as the page loads: a film Seerr has never heard of.)
+            var title = new CatalogueTitle("film:x", TitleKind.Film, "Nobody Knows This", 2001, null, "A crew.", new[] { new TitleSource("Jellyfin", "x", PlayVia.Mpv, "http://stream/x") });
             var page = new ShowPage(rig.Ctx, title);
             await page.Loaded;
-            await page.AboutLoaded;
-            await page.MoreLoaded;
+            await page.AboutLoaded.WaitAsync(TimeSpan.FromSeconds(5)); // the page's answer has no Seerr ref: settled, nothing asked
+            await page.MoreLoaded.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(0, w.Seerr.AboutCalls);
             Assert.Equal(0, w.Seerr.RecommendationsCalls);
             Assert.Empty(page.FactLines);
             Assert.Empty(page.MoreLikeThis);
             Assert.DoesNotContain("Trailer", page.ButtonLabels);
+        }
+
+        [AvaloniaFact]
+        public async Task A_library_film_gets_its_facts_and_more_like_this_once_seerr_is_found()
+        {
+            // A Jellyfin card (Continue watching, the library) carries no Seerr ref: the page finds Seerr's Alien (348) as it loads.
+            var jellyfin = new HomeCard(CardKind.Film, "alien", "Alien", "1979", null, null, null, "Jellyfin: nas", PlayVia.Mpv, "http://stream/alien");
+            Assert.Null(ShowData.FromCard(jellyfin).Seerr);
+            var (page, _, w) = await Open(jellyfin, setup: w =>
+            {
+                w.Seerr.About[348] = AlienAbout(trailer: "LjLamj-b0I8");
+                w.Seerr.Recommendations[348] = AlienLike;
+            });
+            await page.AboutLoaded;
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, w.Seerr.AboutCalls);
+            Assert.Equal(1, w.Seerr.RecommendationsCalls);
+            Assert.Contains("Directed by Ridley Scott", page.FactLines);
+            Assert.Contains("Trailer", page.ButtonLabels);
+            Assert.Equal(new[] { "Aliens", "Alien 3", "Alien: Covenant" }, page.MoreLikeThis);
         }
 
         [AvaloniaFact]
