@@ -252,6 +252,107 @@ namespace Baird.Services
             }
         }
 
+        public async Task<JellyseerrAbout?> GetAboutAsync(int tmdbId, string mediaType, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var endpoint = mediaType == "movie" ? $"api/v1/movie/{tmdbId}" : $"api/v1/tv/{tmdbId}";
+                var response = await _httpClient.GetAsync(endpoint, cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    Console.WriteLine($"[JellyseerrService] Details of {mediaType} {tmdbId} failed: {response.StatusCode}");
+                    return null;
+                }
+                var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                return ParseAbout(json, mediaType);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                Console.WriteLine($"[JellyseerrService] Details of {mediaType} {tmdbId} error: {ex.Message}");
+                return null;
+            }
+        }
+
+        public async Task<IReadOnlyList<JellyseerrSearchResult>> GetRecommendationsAsync(int tmdbId, string mediaType, CancellationToken cancellationToken = default)
+        {
+            var kind = mediaType == "movie" ? "movie" : "tv";
+            foreach (var list in new[] { "recommendations", "similar" })
+            {
+                try
+                {
+                    var response = await _httpClient.GetAsync($"api/v1/{kind}/{tmdbId}/{list}?page=1", cancellationToken).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        Console.WriteLine($"[JellyseerrService] {list} for {kind} {tmdbId} failed: {response.StatusCode}");
+                        continue;
+                    }
+                    var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    var results = ParseSearchResults(json, $"{list} for {kind} {tmdbId}", kind);
+                    if (results.Count > 0) return results;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    Console.WriteLine($"[JellyseerrService] {list} for {kind} {tmdbId} error: {ex.Message}");
+                }
+            }
+            return Array.Empty<JellyseerrSearchResult>();
+        }
+
+        /// <summary>Reads a movie or tv details response. Anything missing comes out empty or null.</summary>
+        public static JellyseerrAbout ParseAbout(string json, string mediaType)
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            bool isMovie = mediaType == "movie";
+
+            static IEnumerable<JsonElement> Items(JsonElement parent, string name) =>
+                parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+                    ? a.EnumerateArray() : Enumerable.Empty<JsonElement>();
+            static string? Str(JsonElement e, string name) =>
+                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            static int? Int(JsonElement e) => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var i) ? i : null;
+            static double? Dbl(JsonElement e) => e.ValueKind == JsonValueKind.Number ? e.GetDouble() : null;
+            JsonElement Prop(JsonElement e, string name) =>
+                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v : default;
+
+            var genres = Items(root, "genres").Select(g => Str(g, "name")).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!).ToList();
+
+            int? runtime = isMovie ? Int(Prop(root, "runtime")) : Items(root, "episodeRunTime").Select(Int).FirstOrDefault(i => i > 0);
+            if (runtime <= 0) runtime = null;
+
+            var vote = Dbl(Prop(root, "voteAverage"));
+            var voteCount = Int(Prop(root, "voteCount")) ?? 0;
+
+            string? certification = null;
+            if (isMovie)
+            {
+                var gb = Items(Prop(root, "releases"), "results").FirstOrDefault(r => Str(r, "iso_3166_1") == "GB");
+                certification = Items(gb, "release_dates").Select(d => Str(d, "certification")).FirstOrDefault(c => !string.IsNullOrEmpty(c));
+            }
+            else
+            {
+                certification = Items(Prop(root, "contentRatings"), "results")
+                    .Where(r => Str(r, "iso_3166_1") == "GB").Select(r => Str(r, "rating")).FirstOrDefault(c => !string.IsNullOrEmpty(c));
+            }
+
+            var credits = Prop(root, "credits");
+            var directors = isMovie
+                ? Items(credits, "crew").Where(c => Str(c, "job") == "Director").Select(c => Str(c, "name")).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!).Distinct().ToList()
+                : Items(root, "createdBy").Select(c => Str(c, "name")).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!).ToList();
+            var cast = Items(credits, "cast")
+                .Select((c, i) => (Name: Str(c, "name"), Order: Int(Prop(c, "order")) ?? int.MaxValue, Index: i))
+                .Where(c => !string.IsNullOrEmpty(c.Name))
+                .OrderBy(c => c.Order).ThenBy(c => c.Index)
+                .Take(3).Select(c => c.Name!).ToList();
+
+            var videos = Items(root, "relatedVideos").Where(v => Str(v, "site") == "YouTube" && !string.IsNullOrEmpty(Str(v, "key"))).ToList();
+            var trailer = videos.FirstOrDefault(v => Str(v, "type") == "Trailer") is { ValueKind: JsonValueKind.Object } t ? t
+                : videos.FirstOrDefault(v => Str(v, "type") == "Teaser");
+            var trailerKey = Str(trailer, "key");
+
+            return new JellyseerrAbout(genres, runtime, vote, voteCount, certification, directors, cast, trailerKey);
+        }
+
         public async Task<JellyseerrSeasonDetails?> GetSeasonAsync(int tmdbId, int season, CancellationToken cancellationToken = default)
         {
             try

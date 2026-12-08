@@ -119,6 +119,17 @@ namespace Baird.Tests.NewUi
                 Interlocked.Increment(ref StatusCalls) > 0 && HangStatus ? new TaskCompletionSource<JellyseerrMediaStatus?>().Task
                 : StatusGate is { } gate ? gate.Task.ContinueWith(_ => Status.TryGetValue(tmdbId, out var g) ? g : null, TaskScheduler.Default)
                 : Task.FromResult(Status.TryGetValue(tmdbId, out var s) ? s : null);
+            public readonly Dictionary<int, JellyseerrAbout> About = new();
+            public readonly Dictionary<int, IReadOnlyList<JellyseerrSearchResult>> Recommendations = new();
+            /// <summary>Make <see cref="GetAboutAsync"/> never answer.</summary>
+            public bool HangAbout;
+            /// <summary>How many times <see cref="GetAboutAsync"/> was called.</summary>
+            public int AboutCalls;
+            public Task<JellyseerrAbout?> GetAboutAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
+                Interlocked.Increment(ref AboutCalls) > 0 && HangAbout ? new TaskCompletionSource<JellyseerrAbout?>().Task
+                : Task.FromResult(About.TryGetValue(tmdbId, out var a) ? a : null);
+            public Task<IReadOnlyList<JellyseerrSearchResult>> GetRecommendationsAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
+                Task.FromResult(Recommendations.TryGetValue(tmdbId, out var r) ? r : Array.Empty<JellyseerrSearchResult>());
             public readonly Dictionary<(int TmdbId, int Season), JellyseerrSeasonDetails> Seasons = new();
             /// <summary>Make <see cref="GetSeasonAsync"/> never answer.</summary>
             public bool HangSeason;
