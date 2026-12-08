@@ -12,6 +12,7 @@ using Baird.NewUi.Controls;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
 using Baird.NewUi.Screens;
+using Baird.NewUi.Theme;
 using Baird.Services;
 using Xunit;
 
@@ -108,15 +109,17 @@ namespace Baird.Tests.NewUi
 
         private static ProviderRow[] NetflixRows() => new[]
         {
-            new ProviderRow("Continue watching", new[] { Playable("cw1"), Playable("cw2") }),
-            new ProviderRow("Trending on Netflix", Enumerable.Range(1, 6).Select(Discovered).ToList()),
-            new ProviderRow("New on Netflix", new[] { Playable("n1"), Playable("n2"), Playable("n3"), Playable("n4"), Playable("n5") }),
+            new ProviderRow("Continue watching", new[] { Playable("cw1"), Playable("cw2") }, ProviderRowKind.ContinueWatching),
+            new ProviderRow("Trending on Netflix", Enumerable.Range(1, 6).Select(Discovered).ToList(), ProviderRowKind.Trending),
+            new ProviderRow("New on Netflix", new[] { Playable("n1"), Playable("n2"), Playable("n3"), Playable("n4"), Playable("n5") }, ProviderRowKind.New),
         };
 
-        private static async Task<ProviderPage> Page(NewUiContext ctx, params IProviderRowSource[] sources)
+        private static Task<ProviderPage> Page(NewUiContext ctx, params IProviderRowSource[] sources) => PageOf(Netflix, ctx, sources);
+
+        private static async Task<ProviderPage> PageOf(Provider p, NewUiContext ctx, params IProviderRowSource[] sources)
         {
             ctx.Providers = new ProviderData(sources);
-            var page = new ProviderPage(ctx, Netflix);
+            var page = new ProviderPage(ctx, p);
             var w = new Window { Width = 1920, Height = 1080, Content = page.View };
             w.Show();
             await page.Loaded;
@@ -129,7 +132,7 @@ namespace Baird.Tests.NewUi
         {
             var rig = HomeScreenTests.Context();
             var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
-            Assert.Equal(new[] { "Continue watching", "Trending on Netflix", "New on Netflix" }, page.RowTitles);
+            Assert.Equal(new[] { "Continue Watching", "Trending Now", "New Releases" }, page.RowTitles);
             Assert.Equal("cw1", ((Card)page.LitElement!).Data.Id);
         }
 
@@ -191,7 +194,7 @@ namespace Baird.Tests.NewUi
             var rig = HomeScreenTests.Context();
             var ctx = new NewUiContext(new Navigator(), rig.Ctx.Playback, noSeerr, () => DateTimeOffset.UtcNow);
             var page = await Page(ctx, new ContinueWatchingSource(noSeerr), new SeerrProviderSource(noSeerr, null, () => DateTimeOffset.UtcNow));
-            Assert.Equal(new[] { "Continue watching" }, page.RowTitles);
+            Assert.Equal(new[] { "Continue Watching" }, page.RowTitles);
             Assert.Equal("nf1", ((Card)page.LitElement!).Data.Id);
         }
 
@@ -224,7 +227,7 @@ namespace Baird.Tests.NewUi
             new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
             await Wait(200);
             Assert.False(page.Loaded.IsCompleted);
-            Assert.Equal(new[] { "Continue watching" }, page.RowTitles);
+            Assert.Equal(new[] { "Continue Watching" }, page.RowTitles);
             Assert.False(SaysNothing(page));
             page.OnAction(UiAction.Right, false);
             Assert.Equal("cw2", ((Card)page.LitElement!).Data.Id);
@@ -232,7 +235,7 @@ namespace Baird.Tests.NewUi
             seerr.SetResult();
             await page.Loaded;
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal(new[] { "Continue watching", "Trending on Netflix", "New on Netflix" }, page.RowTitles);
+            Assert.Equal(new[] { "Continue Watching", "Trending Now", "New Releases" }, page.RowTitles);
             Assert.Equal("cw2", ((Card)page.LitElement!).Data.Id); // the lit card stayed lit as the rest came
         }
 
@@ -304,13 +307,131 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task The_page_wears_the_providers_colours_and_name()
+        public async Task The_page_wears_the_skins_ground()
         {
             var rig = HomeScreenTests.Context();
             var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
             var bg = Assert.IsType<Avalonia.Media.LinearGradientBrush>(((Panel)page.View).Background);
-            Assert.Equal(Netflix.Background, bg.GradientStops[0].Color);
-            Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Netflix" && t.FontSize == 40);
+            Assert.Equal(Avalonia.Media.Color.Parse("#141414"), bg.GradientStops[0].Color);
+            var disney = await PageOf(Providers.ByKey("disney")!, HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            var radial = Assert.IsType<Avalonia.Media.RadialGradientBrush>(((Panel)disney.View).Background);
+            Assert.Equal(Avalonia.Media.Color.Parse("#1F2A4D"), radial.GradientStops[0].Color);
+            Assert.Equal(Avalonia.Media.Color.Parse("#040714"), radial.GradientStops[^1].Color);
+        }
+
+        // ------------------------------------------------------------------ the space: header, tiles, rows
+
+        private static Border BackChip(Baird.NewUi.Shell.Shell shell) =>
+            shell.Stage.GetLogicalDescendants().OfType<Border>().First(b => b.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "‹"));
+
+        [AvaloniaFact]
+        public async Task Space_header_shows_the_wordmark_top_left_and_no_back_chip()
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new FakeRows(NetflixRows()) });
+            var nav = rig.Ctx.Nav;
+            ProviderPage? page = null;
+            var shell = new Baird.NewUi.Shell.Shell(new Baird.NewUi.Shell.ShellDeps(new Border(), nav, p => new FakeScreen(), pr => pr.Name == NewUiContext.ProviderPage ? page = new ProviderPage(rig.Ctx, Providers.ByKey((string)pr.Params!)!) : new FakeScreen(), o => new FakeScreen(), (_, _) => true, () => "x"));
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            nav.OpenPage(new PageRef(NewUiContext.ProviderPage, "netflix", "Netflix"));
+            Dispatcher.UIThread.RunJobs();
+            await page!.Loaded;
+            await Wait(300);
+
+            var wordmark = page.View.GetLogicalDescendants().OfType<Image>().Single(i => i.Name == "wordmark");
+            Assert.NotNull(wordmark.Source);
+            var at = Avalonia.VisualExtensions.TranslatePoint(wordmark, new Avalonia.Point(0, 0), page.View)!.Value;
+            Assert.Equal(Baird.NewUi.Theme.T.SafeX, at.X, 1);
+            Assert.Equal(48, at.Y, 1);
+            Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "TV Shows" && t.FontSize == 24);
+            Assert.DoesNotContain(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Netflix"); // no name beside the logo now
+            Assert.Equal(0, BackChip(shell).Opacity);
+
+            nav.OpenPage(new PageRef("show", null, "Stranger Things")); // a page over the space: the chip is back
+            await Wait(400);
+            Assert.Equal(1, BackChip(shell).Opacity);
+            w.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_space_without_a_wordmark_shows_its_logo()
+        {
+            var page = await PageOf(Providers.ByKey("disney")!, HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            Assert.DoesNotContain(page.View.GetLogicalDescendants().OfType<Image>(), i => i.Name == "wordmark");
+            Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "WATCHLIST");
+        }
+
+        private sealed class FakeScreen : IScreen
+        {
+            public Control View { get; } = new Border();
+            public bool OnAction(UiAction a, bool repeat) => a != UiAction.Back;
+        }
+
+        [AvaloniaFact]
+        public async Task Tiles_use_the_skins_ring_and_radius()
+        {
+            var netflix = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            var lit = (Card)netflix.LitElement!;
+            Assert.Equal(Avalonia.Media.Color.Parse("#FFFFFF"), ((Avalonia.Media.ISolidColorBrush)lit.RingBorder.BorderBrush!).Color);
+            Assert.Equal(4, lit.ArtBorder.CornerRadius.TopLeft);
+            Assert.NotEqual(Baird.NewUi.Shell.Motion.None, lit.RenderTransform); // Netflix lifts
+
+            var iplayer = await PageOf(Providers.ByKey("iplayer")!, HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            lit = (Card)iplayer.LitElement!;
+            Assert.Equal(Avalonia.Media.Color.Parse("#FF4C98"), ((Avalonia.Media.ISolidColorBrush)lit.RingBorder.BorderBrush!).Color);
+            Assert.Equal(0, lit.ArtBorder.CornerRadius.TopLeft);
+            Assert.Equal(0, lit.RingBorder.CornerRadius.TopLeft);
+
+            var plain = new Card(Playable("x"), CardShape.Wide) { Lit = true }; // Home's cards: as before
+            Assert.Equal(Baird.NewUi.Theme.T.RCard, plain.ArtBorder.CornerRadius.TopLeft);
+            Assert.Equal(Avalonia.Media.Colors.White, ((Avalonia.Media.ISolidColorBrush)plain.RingBorder.BorderBrush!).Color);
+            Assert.Equal(Baird.NewUi.Theme.T.FocusGlow, plain.RingBorder.BoxShadow);
+        }
+
+        [AvaloniaFact]
+        public async Task Wide_tiles_use_the_backdrop()
+        {
+            var r = new JellyseerrSearchResult { Id = 5, MediaType = "tv", Title = "Dark", PosterPath = "/p.jpg", BackdropPath = "/b.jpg" };
+            var seerrCard = HomeData.SeerrCard(r);
+            Assert.Equal("https://image.tmdb.org/t/p/w780/b.jpg", seerrCard.BackdropUrl);
+            Assert.Null(HomeData.SeerrCard(new JellyseerrSearchResult { Id = 6, MediaType = "movie", Title = "X" }).BackdropUrl);
+
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(new ProviderRow("Trending on Netflix", new[] { seerrCard }, ProviderRowKind.Trending)));
+            var card = (Card)page.LitElement!;
+            Assert.Equal("https://image.tmdb.org/t/p/w780/b.jpg", card.Picture.Url);
+            Assert.Equal(Card.SizeOf(CardShape.Wide).Width, card.Width);
+        }
+
+        [AvaloniaFact]
+        public async Task Rows_follow_the_skins_order_and_channel4_box_sets_are_bigger()
+        {
+            var rows = NetflixRows().Reverse().Append(new ProviderRow("Comedy", new[] { Discovered(50) }, ProviderRowKind.Genre)).ToArray();
+            var c4 = await PageOf(Providers.ByKey("channel4")!, HomeScreenTests.Context().Ctx, new FakeRows(rows));
+            Assert.Equal(new[] { "Box sets", "Continue watching", "New on Channel 4", "Comedy" }, c4.RowTitles);
+            Assert.Equal(Card.SizeOf(CardShape.Wide).Width * 1.3, ((Card)c4.LitElement!).Width, 1);
+            var netflix = await Page(HomeScreenTests.Context().Ctx, new FakeRows(rows));
+            Assert.Equal(new[] { "Continue Watching", "Trending Now", "New Releases", "Comedy" }, netflix.RowTitles);
+        }
+
+        [AvaloniaFact]
+        public async Task Reopen_lands_on_the_first_card_even_when_cached_rows_arrive_first()
+        {
+            var rig = HomeScreenTests.Context();
+            var history = new TaskCompletionSource();
+            var rows = NetflixRows();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new SlowRows(history.Task, rows[0]), new FakeRows(rows[1], rows[2]) });
+            var page = new ProviderPage(rig.Ctx, Netflix);
+            new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
+            await Wait(200);
+            Assert.Equal(new[] { "Trending Now", "New Releases" }, page.RowTitles);
+            Assert.Equal("tmdb:tv:1", ((Card)page.LitElement!).Data.Id);
+
+            history.SetResult(); // Continue watching comes after the cached Seerr rows
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Continue Watching", "Trending Now", "New Releases" }, page.RowTitles);
+            Assert.Equal("cw1", ((Card)page.LitElement!).Data.Id); // the viewer hadn't moved: the first card
         }
 
         [AvaloniaFact]

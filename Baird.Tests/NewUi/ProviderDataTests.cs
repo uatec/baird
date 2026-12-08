@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Baird.Models;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Model;
+using Baird.NewUi.Theme;
 using Baird.Services;
 using Xunit;
 
@@ -63,7 +64,7 @@ namespace Baird.Tests.NewUi
         private sealed class Row(params (string Title, int Cards)[] rows) : IProviderRowSource
         {
             public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) =>
-                Task.FromResult<IReadOnlyList<ProviderRow>>(rows.Select(r => new ProviderRow(r.Title, Enumerable.Range(0, r.Cards).Select(i => Card($"{r.Title}{i}")).ToList())).ToList());
+                Task.FromResult<IReadOnlyList<ProviderRow>>(rows.Select(r => new ProviderRow(r.Title, Enumerable.Range(0, r.Cards).Select(i => Card($"{r.Title}{i}")).ToList(), ProviderRowKind.Genre)).ToList());
         }
         private sealed class Hangs : IProviderRowSource
         {
@@ -83,6 +84,7 @@ namespace Baird.Tests.NewUi
             var source = new ContinueWatchingSource(home);
             var row = Assert.Single(await source.RowsAsync(Netflix, default));
             Assert.Equal("Continue watching", row.Title);
+            Assert.Equal(ProviderRowKind.ContinueWatching, row.Kind);
             Assert.Equal(new[] { "nf1" }, row.Cards.Select(c => c.Id));
             Assert.Empty(await source.RowsAsync(Disney, default));
         }
@@ -93,6 +95,7 @@ namespace Baird.Tests.NewUi
             var (s, _) = Seerr();
             var rows = await s.RowsAsync(Netflix, default);
             Assert.Equal(new[] { "Trending on Netflix", "New on Netflix", "Comedy", "Drama", "Crime", "Documentaries", "Kids & family", "Action & adventure" }, rows.Select(r => r.Title));
+            Assert.Equal(new[] { ProviderRowKind.Trending, ProviderRowKind.New }.Concat(Enumerable.Repeat(ProviderRowKind.Genre, 6)), rows.Select(r => r.Kind));
         }
 
         [Fact]

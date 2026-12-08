@@ -313,7 +313,8 @@ namespace Baird.NewUi.Adapters
         internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
             r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
             r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
-            null, null, "Seerr", PlayVia.None, Synopsis: r.Overview);
+            null, null, "Seerr", PlayVia.None, Synopsis: r.Overview,
+            BackdropUrl: r.BackdropPath is { Length: > 0 } bp ? $"https://image.tmdb.org/t/p/w780{bp}" : null);
 
         /// <summary>What's popular on one streaming service in the UK (Seerr/TMDB): movies and series interleaved.</summary>
         public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId)

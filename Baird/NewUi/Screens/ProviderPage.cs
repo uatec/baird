@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -6,6 +7,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Controls;
@@ -16,18 +19,28 @@ using Baird.NewUi.Theme;
 namespace Baird.NewUi.Screens
 {
     /// <summary>
-    /// A streaming service's own page, in its colours: its round icon and name, then rows of its titles (Continue watching,
-    /// trending, new, genres) under a hero that describes the lit card. OK plays what can play and opens the rest inside the
-    /// provider (its copy first). Back is the shell's (to Home); the lit card stays where it was when the page comes back.
+    /// A streaming service's own page, a "space" in its look (<see cref="ProviderSkin"/>): its ground, its wordmark (or logo)
+    /// top left with its menu words, then its rows of titles (Continue watching, trending, new, genres), in its order and by its
+    /// names, as its own tiles, under a hero that describes the lit card. OK plays what can play and opens the rest inside the
+    /// provider (its copy first). Back is the shell's (no Back chip here: the logo sits where it would); the lit card stays
+    /// where it was when the page comes back.
     /// </summary>
     public sealed class ProviderPage : IScreen
     {
-        private const string ContinueWatching = "Continue watching";
+        /// <summary>Channel 4's box sets are bigger tiles than its other rows'.</summary>
+        private const double BoxSetScale = 1.3;
+        private static readonly ConcurrentDictionary<string, Bitmap> Wordmarks = new();
+
         private readonly NewUiContext _ctx;
         private readonly Provider _p;
+        private readonly ProviderSkin _skin;
         private readonly RowBrowser _browser;
         private readonly Panel _root = new();
         private readonly TextBlock _empty;
+        /// <summary>What each row shown is, by the title it's shown under.</summary>
+        private readonly Dictionary<string, ProviderRowKind> _kindOf = new();
+        /// <summary>Whether the viewer has moved the lit card yet: until then every rebuild lights the first card.</summary>
+        private bool _moved;
 
         public Control View => _root;
         public Control? LitElement => _browser.LitElement;
@@ -39,14 +52,17 @@ namespace Baird.NewUi.Screens
         {
             _ctx = ctx;
             _p = p;
-            _root.Background = Providers.BackgroundBrush(p);
+            _skin = ProviderSkins.For(p);
+            _root.Background = Ground(_skin);
             _browser = new RowBrowser(ctx)
             {
-                ScrimTint = p.BackgroundEnd,
+                ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
+                TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1),
             };
             _browser.Activated += (card, _) => Open(card);
-            _browser.Held += (card, row) => { if (row == ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
+            _browser.Held += (card, row) => { if (_kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
+            _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {
                 Text = $"Nothing to show from {p.Name} yet",
@@ -56,42 +72,99 @@ namespace Baird.NewUi.Screens
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            var header = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 24,
-                Margin = new Thickness(T.SafeX, 56, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Top,
-                Children =
-                {
-                    ProviderIcon.Create(p, 96),
-                    new TextBlock { Text = p.Name, FontSize = 40, FontWeight = FontWeight.Bold, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center },
-                },
-            };
             _root.Children.Add(_browser.View);
-            _root.Children.Add(header);
+            _root.Children.Add(Header(p, _skin));
             _root.Children.Add(_empty);
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
         }
 
-        private static IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows) =>
-            rows.Select(r => (r.Title, r.Title, r.Title == ContinueWatching ? CardShape.Wide : CardShape.Poster, r.Cards));
+        /// <summary>The space's ground: top to bottom, or (Disney+) radiating from the top centre.</summary>
+        private static IBrush Ground(ProviderSkin s) => s.RadialGround
+            ? new RadialGradientBrush
+            {
+                Center = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                GradientOrigin = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                RadiusX = new RelativeScalar(1, RelativeUnit.Relative),
+                RadiusY = new RelativeScalar(1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(s.Ground, 0), new GradientStop(s.GroundEnd, 1) },
+            }
+            : new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(s.Ground, 0), new GradientStop(s.GroundEnd, 1) },
+            };
+
+        /// <summary>Top left, where the Back chip would be: the wordmark (else the logo), then the menu words (decoration only).</summary>
+        private static Control Header(Provider p, ProviderSkin s)
+        {
+            var header = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 36,
+                Margin = new Thickness(T.SafeX, 48, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            header.Children.Add(Wordmark(p.Key) is { } mark
+                ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
+                : ProviderIcon.Create(p, 64));
+            var font = ProviderAssets.BodyFont(s.Key);
+            foreach (var word in s.MenuWords)
+                header.Children.Add(new TextBlock { Text = word, FontSize = 24, FontFamily = font, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
+            return header;
+        }
+
+        /// <summary>The service's wordmark, decoded once; null if it has none.</summary>
+        private static Bitmap? Wordmark(string key)
+        {
+            if (ProviderAssets.Wordmark(key) is not { } uri) return null;
+            try
+            {
+                return Wordmarks.GetOrAdd(key, _ =>
+                {
+                    using var stream = AssetLoader.Open(uri);
+                    return new Bitmap(stream);
+                });
+            }
+            catch (Exception ex) { Console.WriteLine($"[Provider] {key} wordmark: {ex.Message}"); return null; }
+        }
 
         /// <summary>
-        /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in source order, the lit card kept
-        /// lit; the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
+        /// The rows as the space shows them: in its order (kinds it doesn't list go last, as they came), under its names (genre
+        /// rows keep theirs), as wide 16:9 tiles (Top 10 as posters until it gets its own shape).
+        /// </summary>
+        private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
+        {
+            int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
+            _kindOf.Clear();
+            var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
+            foreach (var r in rows.OrderBy(r => Rank(r.Kind))) // a stable sort: same-kind rows (genres) keep their order
+            {
+                var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
+                if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
+                shown.Add((title, title, r.Kind == ProviderRowKind.Top10 ? CardShape.Poster : CardShape.Wide, r.Cards));
+            }
+            return shown;
+        }
+
+        /// <summary>Until the viewer moves, a rebuild lights the first card (rows arrive in any order); after, the lit card stays lit.</summary>
+        private void Show(IReadOnlyList<ProviderRow> rows) => _browser.RebuildIfChanged(AsRows(rows), keepLit: _moved);
+
+        /// <summary>
+        /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in the space's order (see
+        /// <see cref="Show"/> for which card is lit); the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
         /// </summary>
         private async Task LoadAsync()
         {
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
-            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) _browser.RebuildIfChanged(AsRows(soFar)); });
+            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) Show(soFar); });
             try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, progress: Arrived); }
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} failed: {ex.Message}"); }
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                _browser.RebuildIfChanged(AsRows(rows));
+                Show(rows);
                 ShowEmpty();
             });
         }
@@ -114,7 +187,7 @@ namespace Baird.NewUi.Screens
             Dispatcher.UIThread.Post(() =>
             {
                 if (rows.Count == 0) return; // keep what's shown rather than blank the page
-                _browser.RebuildIfChanged(AsRows(rows));
+                Show(rows);
                 ShowEmpty();
             });
         }

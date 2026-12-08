@@ -5,12 +5,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Baird.NewUi.Model;
+using Baird.NewUi.Theme;
 using Baird.Services;
 
 namespace Baird.NewUi.Adapters
 {
-    /// <summary>One titled row on a provider page.</summary>
-    public sealed record ProviderRow(string Title, IReadOnlyList<HomeCard> Cards);
+    /// <summary>One titled row on a provider page; <paramref name="Kind"/> is what it is, which the space orders and names it by.</summary>
+    public sealed record ProviderRow(string Title, IReadOnlyList<HomeCard> Cards, ProviderRowKind Kind);
 
     /// <summary>Somewhere a provider page's rows come from.</summary>
     public interface IProviderRowSource
@@ -24,7 +25,7 @@ namespace Baird.NewUi.Adapters
         public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
         {
             var cards = (await home.UpNextAsync().ConfigureAwait(false)).Where(c => Providers.ForSource(c.Source) == p).ToList();
-            return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Continue watching", cards) };
+            return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Continue watching", cards, ProviderRowKind.ContinueWatching) };
         }
     }
 
@@ -85,24 +86,24 @@ namespace Baird.NewUi.Adapters
                 catch (Exception ex) { failed = true; Console.WriteLine($"[ProviderData] {p.Name} {type} {sort} {genre}: {ex.Message}"); return new(); }
                 finally { _gate.Release(); }
             }
-            async Task<ProviderRow> Row(string title, string movieSort, string tvSort, int? movieGenre, int? tvGenre, string? before)
+            async Task<ProviderRow> Row(ProviderRowKind kind, string title, string movieSort, string tvSort, int? movieGenre, int? tvGenre, string? before)
             {
                 var movies = Ask("movie", movieSort, movieGenre, before);
                 var tv = Ask("tv", tvSort, tvGenre, before);
                 await Task.WhenAll(movies, tv).ConfigureAwait(false);
                 // Neither films nor series for a whole row is far likelier a Seerr hiccup than a genre the provider lacks.
                 if (movies.Result.Count == 0 && tv.Result.Count == 0) failed = true;
-                return new ProviderRow(title, HomeData.Interleave(movies.Result, tv.Result, RowCards).Select(HomeData.SeerrCard).ToList());
+                return new ProviderRow(title, HomeData.Interleave(movies.Result, tv.Result, RowCards).Select(HomeData.SeerrCard).ToList(), kind);
             }
 
             // Trending is HomeData's own (cached) pair of calls; only this source's discover calls go through the gate.
             var trending = home.ServiceTrendingAsync(p.TmdbId);
-            var others = new List<Task<ProviderRow>> { Row($"New on {p.Name}", "primary_release_date.desc", "first_air_date.desc", null, null, cutoff) };
-            others.AddRange(Genres.Select(g => Row(g.Title, "popularity.desc", "popularity.desc", g.Movie, g.Tv, null)));
+            var others = new List<Task<ProviderRow>> { Row(ProviderRowKind.New, $"New on {p.Name}", "primary_release_date.desc", "first_air_date.desc", null, null, cutoff) };
+            others.AddRange(Genres.Select(g => Row(ProviderRowKind.Genre, g.Title, "popularity.desc", "popularity.desc", g.Movie, g.Tv, null)));
             var trendingCards = await trending.ConfigureAwait(false);
             var rest = await Task.WhenAll(others).ConfigureAwait(false);
 
-            var rows = new List<ProviderRow> { new($"Trending on {p.Name}", trendingCards) };
+            var rows = new List<ProviderRow> { new($"Trending on {p.Name}", trendingCards, ProviderRowKind.Trending) };
             rows.AddRange(rest);
             // A load that ran out of time isn't kept at all (its empties are the timeout's, not Seerr's answer). A complete
             // answer (nothing failed or came back empty, something found) is kept for the full lifetime; anything less is retried soon.

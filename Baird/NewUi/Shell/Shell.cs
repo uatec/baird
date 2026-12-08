@@ -280,7 +280,9 @@ namespace Baird.NewUi.Shell
             if (!_chipFlashing)
             {
                 var below = st.Pages.Count >= 2 ? st.Pages[^2].Label : null;
-                string? backTo = page != null && st.Overlay == null ? below ?? (st.Video != null && st.AtVideo ? _d.BackToVideoLabel() : TabLabels[st.Place]) : null;
+                // A provider space has its logo where the chip would be: no chip (Back still works).
+                var space = st.Pages.Count > 0 && st.Pages[^1].Name == Navigator.ProviderPage;
+                string? backTo = page != null && st.Overlay == null && !space ? below ?? (st.Video != null && st.AtVideo ? _d.BackToVideoLabel() : TabLabels[st.Place]) : null;
                 _backChip.Opacity = backTo != null ? 1 : 0;
                 _backChip.RenderTransform = backTo != null ? Motion.None : Avalonia.Media.Transformation.TransformOperations.Parse("translate(-16px, 0px)");
                 if (backTo != null) _backChipText.Text = $"Back to {backTo}";

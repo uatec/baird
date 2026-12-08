@@ -13,7 +13,9 @@ namespace Baird.NewUi.Controls
 
     /// <summary>
     /// A card: artwork (or a typographic fallback, never a grey box), badges, progress, and a label underneath.
-    /// Lit = lifted ×1.12 with a bright ring and soft glow; Dimmed = a neighbour of the lit card.
+    /// Lit = lifted ×1.12 with a bright ring and soft glow; Dimmed = a neighbour of the lit card. A <see cref="TileStyle"/>
+    /// (a provider space's) sets the corners, the ring's colour, whether it lifts and glows, and the progress bar's colour;
+    /// without one the card looks as it always has. A wide card shows a title's backdrop (16:9) rather than its poster.
     /// </summary>
     public sealed class Card : StackPanel
     {
@@ -22,6 +24,7 @@ namespace Baird.NewUi.Controls
         public HomeCard Data { get; private set; }
         private readonly Size _size;
         private readonly CardShape _shape;
+        private readonly TileStyle? _style;
         private readonly bool _fallbackTitle;
         private readonly Border _fallback = new();
         private readonly ArtImage _picture = new();
@@ -40,11 +43,16 @@ namespace Baird.NewUi.Controls
 
         /// <summary>The card's artwork control (the programme's picture on a channel); it stays the same one across <see cref="Update"/>.</summary>
         public ArtImage Picture => _picture;
+        /// <summary>The space's look this card wears; null for Baird's own.</summary>
+        public TileStyle? Style => _style;
+        internal Border ArtBorder => _art;
+        internal Border RingBorder => _ring;
 
-        public Card(HomeCard data, CardShape shape, Size? customSize = null, bool fallbackTitle = true)
+        public Card(HomeCard data, CardShape shape, Size? customSize = null, bool fallbackTitle = true, TileStyle? style = null)
         {
             Data = data;
             _shape = shape;
+            _style = style;
             _fallbackTitle = fallbackTitle;
             var size = _size = customSize ?? SizeOf(shape);
             Spacing = 16;
@@ -55,15 +63,16 @@ namespace Baird.NewUi.Controls
             Motion.Animate(_logo, T.Slow);
             _logo.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty && _logo.Source != null) { _logo.Opacity = 1; Tint(); } };
             _progress.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#4DFFFFFF")), CornerRadius = new CornerRadius(3) });
-            _progress.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left });
+            _progress.Children.Add(new Border { Background = style is { } ps ? new SolidColorBrush(ps.Progress) : Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left });
             _dim = new Border { Background = Brushes.Black, Opacity = 0 };
             Motion.Animate(_dim, T.Fast);
             _layers = new Grid { Children = { _fallback, _picture, _stillShade, _logo, _decor, _progress, _dim } };
 
             // A circle (a provider's icon) is round all the way, its focus ring too.
-            var radius = shape == CardShape.Circle ? size.Width / 2 : T.RCard;
+            // A square-cornered tile (iPlayer, Channel 4) has a square ring.
+            var radius = shape == CardShape.Circle ? size.Width / 2 : style?.CornerRadius ?? T.RCard;
             _art = new Border { Width = size.Width, Height = size.Height, CornerRadius = new CornerRadius(radius), ClipToBounds = true, Background = T.CardBack, BoxShadow = NoShadow ? default : T.CardShadow, Child = _layers };
-            _ring = new Border { Width = size.Width + 8, Height = size.Height + 8, Margin = new Thickness(-4), CornerRadius = new CornerRadius(radius + 4), BorderBrush = Brushes.White, BorderThickness = new Thickness(4), BoxShadow = T.FocusGlow, Opacity = 0, IsHitTestVisible = false };
+            _ring = new Border { Width = size.Width + 8, Height = size.Height + 8, Margin = new Thickness(-4), CornerRadius = new CornerRadius(radius > 0 ? radius + 4 : 0), BorderBrush = style is { } rs ? new SolidColorBrush(rs.Ring) : Brushes.White, BorderThickness = new Thickness(4), BoxShadow = style is { Glow: false } ? default : T.FocusGlow, Opacity = 0, IsHitTestVisible = false };
             Motion.Animate(_ring, T.Fast);
             var artStack = new Grid();
             artStack.Children.Add(_art);
@@ -95,7 +104,8 @@ namespace Baird.NewUi.Controls
             var isLogo = IsLogo;
             var hasStill = HasStill;
             // What's on, when the guide has a picture of it, fills the card behind the channel's logo; otherwise the artwork does.
-            _picture.SetUrl(data.Kind == CardKind.Channel ? data.Programme?.ImageUrl is { Length: > 0 } still ? still : null : data.Kind == CardKind.Provider ? null : data.ImageUrl);
+            _picture.SetUrl(data.Kind == CardKind.Channel ? data.Programme?.ImageUrl is { Length: > 0 } still ? still : null : data.Kind == CardKind.Provider ? null
+                : _shape == CardShape.Wide && data.BackdropUrl is { Length: > 0 } backdrop ? backdrop : data.ImageUrl);
             _stillShade.IsVisible = hasStill;
             // A provider's card is its round icon: no title over it, no badge.
             var provider = data.Kind == CardKind.Provider && data.Id.StartsWith("provider:", StringComparison.Ordinal) ? Providers.ByKey(data.Id["provider:".Length..]) : null;
@@ -202,7 +212,7 @@ namespace Baird.NewUi.Controls
             {
                 _lit = value;
                 Classes.Set("focused", value);
-                RenderTransform = value ? Motion.Scale(T.FocusLift) : Motion.None;
+                RenderTransform = value && _style is not { Lift: false } ? Motion.Scale(T.FocusLift) : Motion.None;
                 ZIndex = value ? 2 : 0;
                 _ring.Opacity = value ? 1 : 0;
                 _text.Opacity = value ? 1 : 0.55;
