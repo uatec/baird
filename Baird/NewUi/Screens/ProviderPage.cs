@@ -63,6 +63,10 @@ namespace Baird.NewUi.Screens
         internal static readonly TimeSpan PictureDelay = TimeSpan.FromMilliseconds(300);
         /// <summary>Whether the viewer has moved the lit card yet: until then every rebuild lights the first card.</summary>
         private bool _moved;
+        /// <summary>The branded opening while it shows (keys skip it); null once it's gone.</summary>
+        private ProviderOpening? _opening;
+        /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
+        private bool _shown;
 
         public Control View => _root;
         public Control? LitElement => _browser.LitElement;
@@ -300,8 +304,18 @@ namespace Baird.NewUi.Screens
             _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service });
         }
 
+        /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
+        private void PlayOpening()
+        {
+            var opening = new ProviderOpening(_skin, _ctx.Sounds);
+            _opening = opening;
+            _root.Children.Add(opening);
+            opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
+        }
+
         public bool OnAction(UiAction a, bool repeat)
         {
+            if (_opening is { } opening) { _opening = null; opening.Skip(); return true; } // any key ends the opening, and that's all it does
             if (a == UiAction.Back) return false; // the shell pops to Home
             if (_browser.RowCount == 0) return InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
             if (_browser.OnAction(a)) return true;
@@ -310,6 +324,8 @@ namespace Baird.NewUi.Screens
 
         public void OnShow()
         {
+            if (!_shown && !Scoped) PlayOpening(); // entered from Home: a brand page is the same space, a return isn't an entry
+            _shown = true;
             _browser.ForgetHero();
             _browser.Layout();
             if (Loaded.IsCompleted) _ = RefreshAsync();

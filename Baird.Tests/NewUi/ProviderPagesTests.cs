@@ -582,6 +582,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { Avalonia.Media.Color.Parse("#0A6E8A"), Avalonia.Media.Color.Parse("#21A3C4") }, ground.GradientStops.Select(g => g.Color));
             Assert.Contains(pixarTile.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Pixar" && t.IsEffectivelyVisible);
 
+            Assert.True(disney.OnAction(UiAction.Left, false)); // skips the opening (entered from Home)
             disney.OnAction(UiAction.Right, false);
             Assert.Equal("brand:pixar", ((Card)disney.LitElement!).Data.Id);
             Assert.True(disney.OnAction(UiAction.Ok, false));
