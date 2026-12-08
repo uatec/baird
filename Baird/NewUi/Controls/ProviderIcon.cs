@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -41,10 +42,13 @@ namespace Baird.NewUi.Controls
             };
         }
 
-        private static Bitmap LoadLogo(string key)
+        private static readonly ConcurrentDictionary<string, Bitmap> Logos = new();
+
+        /// <summary>The decoded logo, shared by every icon for the key (decoded once).</summary>
+        internal static Bitmap LoadLogo(string key) => Logos.GetOrAdd(key, k =>
         {
-            using var stream = AssetLoader.Open(ProviderAssets.Logo(key));
+            using var stream = AssetLoader.Open(ProviderAssets.Logo(k));
             return new Bitmap(stream);
-        }
+        });
     }
 }

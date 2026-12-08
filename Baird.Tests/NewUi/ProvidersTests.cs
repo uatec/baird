@@ -52,6 +52,15 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public void Icons_for_the_same_provider_share_one_bitmap()
+        {
+            var p = Providers.ByKey("netflix")!;
+            var a = ((Border)ProviderIcon.Create(p, 100)).GetVisualDescendants().OfType<Image>().First();
+            var b = ((Border)ProviderIcon.Create(p, 60)).GetVisualDescendants().OfType<Image>().First();
+            Assert.Same(a.Source, b.Source);
+        }
+
+        [AvaloniaFact]
         public void Icon_is_a_circle_of_the_given_size()
         {
             var icon = (Border)ProviderIcon.Create(Providers.ByKey("netflix")!, 200);
