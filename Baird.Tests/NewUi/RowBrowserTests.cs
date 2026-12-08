@@ -116,6 +116,24 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public void The_peeking_row_fades_in_at_its_top()
+        {
+            var b = new RowBrowser(HomeScreenTests.Context().Ctx);
+            var skin = Baird.NewUi.Theme.ProviderSkins.For(Providers.ByKey("netflix")!);
+            b.HeroRenderer = (h, card, limit) => Baird.NewUi.Screens.ProviderHero.Build(skin, h with { Meta = null, Synopsis = null }, card, limit);
+            b.Build(new[] { ("First", "First", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("a1") }), ("Second", "Second", CardShape.Wide, (IReadOnlyList<HomeCard>)new[] { Show("b1") }) });
+            new Avalonia.Controls.Window { Width = 1920, Height = 1080, Content = b.View }.Show();
+            var first = (Avalonia.Controls.Control)b.View.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == "First").Parent!;
+            var second = (Avalonia.Controls.Control)b.View.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Single(t => t.Text == "Second").Parent!;
+            Assert.Null(first.OpacityMask);
+            b.OnAction(UiAction.Down);
+            var mask = Assert.IsType<Avalonia.Media.LinearGradientBrush>(first.OpacityMask);
+            Assert.Equal(0, mask.GradientStops[0].Color.A);
+            Assert.Equal(255, mask.GradientStops[^1].Color.A);
+            Assert.Null(second.OpacityMask);
+        }
+
+        [AvaloniaFact]
         public void A_new_provider_hero_replaces_the_one_before_at_once()
         {
             var b = new RowBrowser(HomeScreenTests.Context().Ctx);

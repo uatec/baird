@@ -41,18 +41,18 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Home_rows_are_continue_watching_on_now_providers_then_the_rest()
+        public async Task Home_rows_are_continue_watching_on_now_apps_then_the_rest()
         {
             var (home, _) = await Shown(FullSeerr());
             await Wait(300);
-            Assert.Equal(new[] { "Continue watching", "On now", "Providers", "Your watchlist", "Downloads", "Discover" }, home.CurrentRows().Select(r => r.Title));
+            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }, home.CurrentRows().Select(r => r.Title));
         }
 
         [AvaloniaFact]
         public async Task Providers_row_has_the_six_in_order()
         {
             var (home, _) = await Shown(FullSeerr());
-            var row = home.CurrentRows().Single(r => r.Title == "Providers");
+            var row = home.CurrentRows().Single(r => r.Title == "Apps");
             Assert.Equal(new[] { "provider:netflix", "provider:disney", "provider:iplayer", "provider:itvx", "provider:channel4", "provider:prime" }, row.Cards.Select(c => c.Id));
             Assert.Equal(CardShape.Circle, row.Shape);
             Assert.Equal("Apps", row.Eyebrow);
@@ -68,7 +68,7 @@ namespace Baird.Tests.NewUi
             var home = new HomeScreen(ctx);
             await home.LoadAsync();
             Dispatcher.UIThread.RunJobs();
-            Assert.Contains(home.CurrentRows(), r => r.Title == "Providers" && r.Cards.Count == 6);
+            Assert.Contains(home.CurrentRows(), r => r.Title == "Apps" && r.Cards.Count == 6);
         }
 
         [AvaloniaFact]
@@ -81,6 +81,21 @@ namespace Baird.Tests.NewUi
             Assert.Equal("provider:netflix", ((Card)home.LitElement!).Data.Id);
             home.OnAction(UiAction.Ok, false);
             Assert.Equal(new PageRef("provider", "netflix", "Netflix"), rig.Ctx.Nav.State.Pages[^1]);
+        }
+
+        [AvaloniaFact]
+        public async Task Provider_icons_have_no_sublabel_and_the_hero_still_says_films_and_series()
+        {
+            var (home, _) = await Shown(FullSeerr());
+            home.OnAction(UiAction.Down, false);
+            home.OnAction(UiAction.Down, false);
+            await Wait(700);
+            Assert.Equal("provider:netflix", ((Card)home.LitElement!).Data.Id);
+            var row = home.CurrentRows().Single(r => r.Title == "Apps");
+            Assert.All(row.Cards, c => Assert.Null(c.Sublabel));
+            var texts = home.View.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Where(t => t.IsVisible && (t.Text ?? "").Contains("Films and series on")).ToList();
+            Assert.DoesNotContain(texts, t => t.GetLogicalAncestors().OfType<Card>().Any()); // nothing under a circle
+            Assert.Contains(texts, t => t.Text == "Films and series on Netflix"); // the hero's meta line
         }
 
         [AvaloniaFact]

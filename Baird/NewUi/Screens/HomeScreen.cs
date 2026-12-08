@@ -14,7 +14,7 @@ using Baird.NewUi.Shell;
 namespace Baird.NewUi.Screens
 {
     /// <summary>
-    /// Home: a hero that describes the lit card (no buttons of its own), then rows — Continue watching, On now, Providers (round icons that open
+    /// Home: a hero that describes the lit card (no buttons of its own), then rows — Continue watching, On now, Apps (round icons that open
     /// each service's page), Watchlist, Downloads, Discover. ▴ off the top row returns false so the shell lights the tab bar.
     /// </summary>
     public sealed class HomeScreen : IScreen
@@ -24,7 +24,7 @@ namespace Baird.NewUi.Screens
         /// The hero and rows read it as <see cref="RowBrowser.Fx"/>, which this sets.</summary>
         public static string Fx { get => RowBrowser.Fx; set => RowBrowser.Fx = value; }
 
-        private const string ProvidersRow = "Providers", ProvidersEyebrow = "Apps";
+        private const string ProvidersRow = "Apps", ProvidersEyebrow = "Apps";
         private readonly NewUiContext _ctx;
         private readonly RowBrowser _browser;
         private IDisposable? _settle;
@@ -56,7 +56,7 @@ namespace Baird.NewUi.Screens
 
         /// <summary>A provider's hero is its name and what it holds, with no picture; other cards use the default.</summary>
         private HeroContent HeroFor(HomeCard c, string eyebrow) => c.Kind == CardKind.Provider
-            ? new HeroContent(c.Id, null, eyebrow, c.Label, c.Sublabel, null)
+            ? new HeroContent(c.Id, null, eyebrow, c.Label, $"Films and series on {c.Label}", null)
             : _browser.CardHero(c, eyebrow);
 
         /// <summary>What the timer does while Home is up: On now and Downloads read again, in place, without moving the lit card.</summary>

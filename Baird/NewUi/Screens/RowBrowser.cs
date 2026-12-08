@@ -37,7 +37,7 @@ namespace Baird.NewUi.Screens
         public static string Fx { get; set; } = "";
         private static bool Off(string what) => Fx.Contains(what, StringComparison.OrdinalIgnoreCase);
 
-        private const double PeekAbove = 90, PeekGap = 24, PeekOpacity = 0.55; // the sliver of the row above that shows: how tall, how far over the current row, how dim
+        private const double PeekAbove = 90, PeekGap = 24, PeekOpacity = 0.55, PeekFade = 0.65; // the sliver of the row above that shows: how tall, how far over the current row, how dim
         private const double PeekClear = 24; // the sliver keeps this far below the hero's text; if it doesn't fit whole it isn't shown (a part sliver cuts through its labels)
         // A ranked row has no words under its posters; a pill row has no heading.
         private static readonly Dictionary<CardShape, double> RowHeight = new() { [CardShape.Wide] = 412, [CardShape.Poster] = 520, [CardShape.Circle] = 330, [CardShape.Ranked] = 440, [CardShape.Pill] = 110 };
@@ -261,6 +261,13 @@ namespace Baird.NewUi.Screens
                 else r.View.Opacity = peek ? PeekOpacity : above ? 0 : 1;
                 var h = r.View.Bounds.Height > 0 ? r.View.Bounds.Height : HeightOf(r) - 80;
                 r.View.Clip = peek && !Off("noclip") ? new RectangleGeometry(new Rect(0, Math.Max(0, h - PeekAbove), T.W, PeekAbove)) : null;
+                // The sliver's top edge is soft: transparent at its top, fully there by two thirds down, so it eases in rather than being cut.
+                r.View.OpacityMask = peek && !Off("noclip") ? new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(0, Math.Max(0, h - PeekAbove), RelativeUnit.Absolute),
+                    EndPoint = new RelativePoint(0, Math.Max(PeekAbove, h), RelativeUnit.Absolute),
+                    GradientStops = { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Black, PeekFade), new GradientStop(Colors.Black, 1) },
+                } : null;
                 r.View.RenderTransform = TransformOperations.Parse($"translate(0px, {(peek ? y - h - PeekGap : above ? RowTop - 200 : y)}px)");
                 if (!above) y += HeightOf(r);
                 var col = i == _pos.Row ? _pos.Col : (_memory.TryGetValue(i, out var m) ? m : 0);
