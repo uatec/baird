@@ -96,7 +96,29 @@ namespace Baird.Services
 
                 var response = await _httpClient.GetStringAsync(url, cancellationToken);
                 Console.WriteLine($"[BBCiPlayer] Response received ({response.Length} chars)");
+                return ParseSearch(response);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[BBCiPlayer] Search failed: {ex.Message}");
+                if (ex.InnerException != null) Console.WriteLine($"[BBCiPlayer] Inner: {ex.InnerException.Message}");
+                return Enumerable.Empty<MediaItemData>();
+            }
+        }
 
+        /// <summary>
+        /// Is an iBL search result something to list: a series ("brand"/"programme"), or a one-off ("episode" that is its own top-level
+        /// programme: a film or a single documentary)? An episode of a series is not: its series is listed instead.
+        /// </summary>
+        private static bool Listed(JsonElement item, string? type) =>
+            type is "brand" or "programme" ||
+            (type == "episode" && item.TryGetProperty("id", out var id) && item.TryGetProperty("tleo_id", out var tleo) && tleo.ValueKind == JsonValueKind.String && tleo.GetString() == id.GetString());
+
+        /// <summary>The items in an iBL new-search answer.</summary>
+        public static IEnumerable<MediaItemData> ParseSearch(string response)
+        {
+            try
+            {
                 using var doc = JsonDocument.Parse(response);
                 if (!doc.RootElement.TryGetProperty("new_search", out var newSearch))
                 {
@@ -118,7 +140,7 @@ namespace Baird.Services
                     if (item.TryGetProperty("type", out var typeProp))
                     {
                         var type = typeProp.GetString();
-                        if (type == "brand" || type == "programme")
+                        if (Listed(item, type))
                         {
                             var id = item.GetProperty("id").GetString();
                             if (id == null)
@@ -206,8 +228,7 @@ namespace Baird.Services
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[BBCiPlayer] Search failed: {ex.Message}");
-                if (ex.InnerException != null) Console.WriteLine($"[BBCiPlayer] Inner: {ex.InnerException.Message}");
+                Console.WriteLine($"[BBCiPlayer] Reading the search answer failed: {ex.Message}");
                 return Enumerable.Empty<MediaItemData>();
             }
         }
