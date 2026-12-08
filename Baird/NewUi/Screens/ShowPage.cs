@@ -379,9 +379,23 @@ namespace Baird.NewUi.Screens
         private HomeCard EpisodeCard(Episode e)
         {
             var card = Adapters.ShowActions.EpisodeCard(_details!, e);
+            if (_provider == null) return card;
             // Inside a provider, nothing is requested or downloaded: no badge says so.
-            return _provider != null && card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal)) ? card with { Badge = null } : card;
+            if (card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal))) card = card with { Badge = null };
+            // An episode the provider hasn't got plays from elsewhere: its card says where, so it never plays from there unannounced.
+            return SourceNote(e.Source?.Service, _provider) is { } note
+                ? card with { Sublabel = card.Sublabel is { Length: > 0 } sub ? $"{note}  ·  {sub}" : note }
+                : card;
         }
+
+        /// <summary>
+        /// Where something plays, inside a provider, when it isn't the provider ("From your library", "On BBC iPlayer"); null when it
+        /// is the provider's own (or there's no provider or source). The same rule as <see cref="PlayLabel"/>.
+        /// </summary>
+        public static string? SourceNote(string? service, Provider? provider) =>
+            provider == null || service is null or "" || service == provider.Service ? null
+            : service == "Jellyfin" ? "From your library"
+            : $"On {service}";
 
         /// <summary>
         /// A season as this page shows it: inside a provider nothing is requested or downloading, so such a season reads as not
@@ -431,12 +445,13 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// The buttons inside a provider: a play button says where it plays when that isn't the provider; nothing requested, downloading
-        /// or waiting in the library is offered; and when nothing can play, the last button says it isn't on the provider.
+        /// or waiting in the library is offered, nor deleting or discarding anything; and when nothing can play, the last button says it isn't on the provider.
         /// </summary>
         private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p)
         {
             var list = actions
-                .Where(a => a.Kind is not (Adapters.TitleActionKind.Requested or Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard or Adapters.TitleActionKind.NotAvailable))
+                .Where(a => a.Kind is not (Adapters.TitleActionKind.Requested or Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard
+                    or Adapters.TitleActionKind.Delete or Adapters.TitleActionKind.NotAvailable))
                 .Select(a => a.Kind == Adapters.TitleActionKind.Play
                     ? a with { Label = PlayLabel(a.Label, a.Episode?.Source?.Service ?? a.Card?.Source ?? t.Best?.Service, p) }
                     : a)

@@ -121,6 +121,58 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Netflix", (await shows.DetailsAsync(BothAliens with { PreferService = "Netflix" })).Title.Best!.Service);
         }
 
+        [Theory]
+        [InlineData("Netflix", "netflix", null)]
+        [InlineData("Jellyfin", "netflix", "From your library")]
+        [InlineData("BBC iPlayer", "netflix", "On BBC iPlayer")]
+        [InlineData("Jellyfin", null, null)]
+        [InlineData(null, "netflix", null)]
+        public void SourceNote_says_where_it_plays_when_not_the_provider(string? service, string? key, string? expected) =>
+            Assert.Equal(expected, ShowPage.SourceNote(service, key == null ? null : Providers.ByKey(key)));
+
+        [AvaloniaFact]
+        public async Task Inside_netflix_episodes_from_elsewhere_say_where_they_play()
+        {
+            var rig = Build();
+            var page = await Open(rig, SeerrCard("tmdb:tv:456", "The Simpsons", CardKind.Series) with { PreferService = "Netflix" });
+            page.OnAction(UiAction.Down, false);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0, page.SeasonIndex); // season 1: Netflix's own, no note
+            var s1 = page.View.GetLogicalDescendants().OfType<Card>().Where(c => c.Data.Kind == CardKind.Episode).ToList();
+            Assert.NotEmpty(s1);
+            Assert.All(s1, c => Assert.DoesNotContain("From your library", c.Data.Sublabel ?? ""));
+
+            page.OnAction(UiAction.Right, false); // season 2: only in Jellyfin
+            Dispatcher.UIThread.RunJobs();
+            var s2 = page.View.GetLogicalDescendants().OfType<Card>().Where(c => c.Data.Kind == CardKind.Episode && c.Data.Source == "Jellyfin").ToList();
+            Assert.NotEmpty(s2);
+            Assert.All(s2, c => Assert.StartsWith("From your library", c.Data.Sublabel));
+
+            // Without a provider: no note.
+            var plain = await Open(rig, SeerrCard("tmdb:tv:456", "The Simpsons", CardKind.Series));
+            plain.OnAction(UiAction.Down, false);
+            plain.OnAction(UiAction.Right, false);
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(plain.View.GetLogicalDescendants().OfType<Card>(), c => (c.Data.Sublabel ?? "").Contains("From your library", StringComparison.Ordinal));
+        }
+
+        [AvaloniaFact]
+        public async Task Inside_netflix_a_library_film_offers_no_delete_and_a_download_no_discard()
+        {
+            var rig = Build();
+            rig.Ctx.Deleter = new Deletion(rig.World.Data, rig.World.Seerr, rig.World.Search);
+            var onlyJellyfin = SeerrCard("tmdb:movie:348", "Alien", CardKind.Film) with { PreferService = "Disney+" }; // Disney+ hasn't got it
+            var outside = await Open(rig, SeerrCard("tmdb:movie:348", "Alien", CardKind.Film) with { PreferService = null });
+            var inside = await Open(rig, onlyJellyfin);
+            Assert.Equal("Play from your library", inside.ButtonLabels[0]); // it falls back to the Jellyfin film...
+            Assert.DoesNotContain("Delete…", inside.ButtonLabels);             // ...which can't be deleted from here
+            Assert.Contains("Delete…", outside.ButtonLabels);                   // (it can from its own page)
+
+            rig.World.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), new[] { new JellyseerrDownload(null, null, 100, 25) });
+            var downloading = await Open(rig, SeerrCard("tmdb:movie:999", "The Simpsons Movie", CardKind.Film) with { PreferService = "Netflix" });
+            Assert.DoesNotContain("Discard download…", downloading.ButtonLabels);
+        }
+
         [Fact]
         public async Task A_series_inside_a_provider_lists_its_seasons_and_plays_them_first()
         {
