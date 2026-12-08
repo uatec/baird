@@ -374,9 +374,9 @@ namespace Baird.Tests.NewUi
         [AvaloniaFact]
         public async Task A_space_without_a_wordmark_shows_its_logo()
         {
-            var page = await PageOf(Providers.ByKey("disney")!, HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            var page = await PageOf(Providers.ByKey("channel4")!, HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
             Assert.DoesNotContain(page.View.GetLogicalDescendants().OfType<Image>(), i => i.Name == "wordmark");
-            Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "WATCHLIST");
+            Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Box sets");
         }
 
         private sealed class FakeScreen : IScreen

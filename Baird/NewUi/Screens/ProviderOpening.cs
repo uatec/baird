@@ -17,9 +17,10 @@ namespace Baird.NewUi.Screens
 {
     /// <summary>
     /// A space's branded opening, full screen in its ground colour over the page on entry from Home: Netflix's red N scaling
-    /// in then zooming out past the viewer with the "ta-dum" (~1.5 s), Disney+'s logo fading in under a sweep of light (~1.2 s),
-    /// the others' logo fading and scaling in and out (~0.9 s). One short run of opacity and transform transitions (cheap on the
-    /// Pi); nothing runs once it's gone. It removes itself at the end, or sooner when <see cref="Skip"/>ped.
+    /// in on the "ta-dum"'s first beat and zooming out past the viewer as it dies away (~2.75 s, the clip's audible length),
+    /// Disney+'s wordmark fading in under a sweep of light seen only within the wordmark's letters (~1.2 s), the others' logo
+    /// fading and scaling in and out (~0.9 s). One short run of opacity and transform transitions (cheap on the Pi); nothing
+    /// runs once it's gone, its sound included. It removes itself at the end, or sooner when <see cref="Skip"/>ped.
     /// </summary>
     public sealed class ProviderOpening : Panel
     {
@@ -29,15 +30,15 @@ namespace Baird.NewUi.Screens
         private readonly List<IDisposable> _timers = new();
         private Action? _ended;
         private bool _over;
-        /// <summary>Its sound while it may still be playing (it rings on past the picture unless skipped or stopped).</summary>
+        /// <summary>Its sound while it may still be playing (it ends with the picture, however that ends).</summary>
         private IDisposable? _sound;
 
         public OpeningStyle Style => _skin.Opening;
 
-        /// <summary>How long each style runs, start to gone.</summary>
+        /// <summary>How long each style runs, start to gone. Netflix's is its sound's audible length (netflix-tadum.wav, trimmed to it).</summary>
         public static TimeSpan DurationOf(OpeningStyle style) => style switch
         {
-            OpeningStyle.NetflixN => TimeSpan.FromMilliseconds(1500),
+            OpeningStyle.NetflixN => TimeSpan.FromMilliseconds(2750),
             OpeningStyle.Sparkle => TimeSpan.FromMilliseconds(1200),
             _ => TimeSpan.FromMilliseconds(900),
         };
@@ -74,12 +75,8 @@ namespace Baird.NewUi.Screens
             After(SkipFade, End);
         }
 
-        /// <summary>The page is going: the sound stops (if it's still ringing on) and the opening ends, if it hadn't.</summary>
-        public void Stop()
-        {
-            StopSound();
-            End();
-        }
+        /// <summary>The page is going: the opening ends (its sound with it), if it hadn't.</summary>
+        public void Stop() => End();
 
         private void StopSound()
         {
@@ -89,7 +86,11 @@ namespace Baird.NewUi.Screens
 
         // ------------------------------------------------------------------ the styles
 
-        /// <summary>The red N: 0.2 → 1 and in (~1 s), then on to 9× as it and the ground fade, revealing the page.</summary>
+        /// <summary>
+        /// The red N, timed to netflix-tadum.wav: the "ta" lands at ~0.39 s (and the "dum" ~0.54 s), so the N comes in (0.2 → 1)
+        /// on it; it holds through the swell (peaking ~2.2–2.5 s), then zooms on to 9× as it and the ground fade with the sound,
+        /// which has died away (below -50 dBFS) by 2.75 s.
+        /// </summary>
         private void NetflixN()
         {
             var n = new TextBlock
@@ -104,8 +105,8 @@ namespace Baird.NewUi.Screens
             };
             Children.Add(n);
             From(n, 0, 0.2);
-            After(TimeSpan.FromMilliseconds(16), () => To(n, 1, 1, TimeSpan.FromMilliseconds(1000), T.Ease));
-            After(TimeSpan.FromMilliseconds(1050), () =>
+            After(TimeSpan.FromMilliseconds(380), () => To(n, 1, 1, TimeSpan.FromMilliseconds(450), new CubicEaseOut()));
+            After(TimeSpan.FromMilliseconds(2300), () =>
             {
                 To(n, 0, 9, TimeSpan.FromMilliseconds(450), new CubicEaseIn());
                 Fade(this, 0, TimeSpan.FromMilliseconds(450));
@@ -113,11 +114,24 @@ namespace Baird.NewUi.Screens
             After(DurationOf(OpeningStyle.NetflixN), End);
         }
 
-        /// <summary>The logo fades and grows in while a band of light sweeps across it, then the whole fades.</summary>
+        /// <summary>
+        /// The wordmark (else the logo) fades and grows in while a band of light sweeps across it, then the whole fades. The
+        /// light is drawn in a box the logo's size, masked by the logo itself, so it only shows on its letters.
+        /// </summary>
         private void Sparkle()
         {
-            var stage = new Panel { Width = 600, Height = 340, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-            if (Logo() is { } logo) stage.Children.Add(logo);
+            var logo = Wordmark(SparkleHeight) ?? Picture(ProviderAssets.Logo(_skin.Key), "openingLogo", SparkleHeight);
+            var stage = new Panel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var glint = new Panel { Name = "openingGlint", ClipToBounds = true };
+            if (logo is { Source: Bitmap shape })
+            {
+                stage.Width = glint.Width = logo.Width;
+                stage.Height = glint.Height = logo.Height;
+                glint.OpacityMask = new ImageBrush(shape) { Stretch = Stretch.Fill };
+                logo.Opacity = 0.72; // a little dim, so the (white) light passing over it shows
+                stage.Children.Add(logo);
+            }
+            else stage.Width = stage.Height = glint.Width = glint.Height = 0; // nothing to shine on
             var sweep = new Border
             {
                 Width = 160,
@@ -129,14 +143,15 @@ namespace Baird.NewUi.Screens
                     GradientStops =
                     {
                         new GradientStop(Color.FromArgb(0, 255, 255, 255), 0),
-                        new GradientStop(Color.FromArgb(170, 255, 255, 255), 0.5),
+                        new GradientStop(Color.FromArgb(220, 255, 255, 255), 0.5),
                         new GradientStop(Color.FromArgb(0, 255, 255, 255), 1),
                     },
                 },
                 RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translate(-200px, 0px) skewX(-20deg)"),
                 Opacity = 0,
             };
-            stage.Children.Add(sweep);
+            glint.Children.Add(sweep);
+            stage.Children.Add(glint);
             Children.Add(stage);
             From(stage, 0, 0.9);
             After(TimeSpan.FromMilliseconds(16), () => To(stage, 1, 1, TimeSpan.FromMilliseconds(600), T.Ease));
@@ -144,7 +159,7 @@ namespace Baird.NewUi.Screens
             {
                 sweep.Opacity = 1;
                 sweep.Transitions = new Transitions { new TransformOperationsTransition { Property = RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(600), Easing = new SineEaseInOut() } };
-                sweep.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translate(660px, 0px) skewX(-20deg)");
+                sweep.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse($"translate({glint.Width + 60}px, 0px) skewX(-20deg)");
             });
             After(TimeSpan.FromMilliseconds(900), () => Fade(this, 0, TimeSpan.FromMilliseconds(300)));
             After(DurationOf(OpeningStyle.Sparkle), End);
@@ -169,17 +184,24 @@ namespace Baird.NewUi.Screens
 
         // ------------------------------------------------------------------ helpers
 
+        /// <summary>The Disney+ wordmark's height in the sparkle (its width follows its shape).</summary>
+        private const double SparkleHeight = 240;
+
         private Image? Logo() => Picture(ProviderAssets.Logo(_skin.Key), "openingLogo");
 
-        /// <summary>The service's wordmark (ITVX's, Prime Video's), not its square app icon; null where none is bundled.</summary>
-        private Image? Wordmark() => ProviderAssets.Wordmark(_skin.Key) is { } uri ? Picture(uri, "openingWordmark") : null;
+        /// <summary>The service's wordmark (ITVX's, Prime Video's, Disney+'s), not its square app icon; null where none is bundled.</summary>
+        /// <param name="height">Sized to exactly this height and its own shape; null: fitted within 600×340.</param>
+        private Image? Wordmark(double? height = null) => ProviderAssets.Wordmark(_skin.Key) is { } uri ? Picture(uri, "openingWordmark", height) : null;
 
-        private Image? Picture(Uri uri, string name)
+        private Image? Picture(Uri uri, string name, double? height = null)
         {
             try
             {
                 using var stream = AssetLoader.Open(uri);
-                return new Image { Name = name, Source = new Bitmap(stream), Stretch = Stretch.Uniform, Width = 600, Height = 340 };
+                var bitmap = new Bitmap(stream);
+                return height is { } h
+                    ? new Image { Name = name, Source = bitmap, Stretch = Stretch.Fill, Height = h, Width = h * bitmap.Size.Width / bitmap.Size.Height }
+                    : new Image { Name = name, Source = bitmap, Stretch = Stretch.Uniform, Width = 600, Height = 340 };
             }
             catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} {name}: {ex.Message}"); return null; }
         }
@@ -218,6 +240,7 @@ namespace Baird.NewUi.Screens
 
         private void End()
         {
+            StopSound();
             if (_over) return;
             _over = true;
             Cancel();
