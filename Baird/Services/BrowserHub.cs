@@ -24,8 +24,8 @@ namespace Baird.Services
 
         public ICdpBrowserService Browser { get; }
 
-        /// <summary>Held while a service uses the tab for a short job. Playback does not hold it; it sets <see cref="ActivePlayback"/>.</summary>
-        public SemaphoreSlim Gate { get; } = new(1, 1);
+        /// <summary>Held while a service uses the tab for a short job (what the viewer waits on goes ahead of the warming). Playback does not hold it; it sets <see cref="ActivePlayback"/>.</summary>
+        public PriorityGate Gate { get; } = new();
 
         public int Port { get; set; } = DefaultPort;
 

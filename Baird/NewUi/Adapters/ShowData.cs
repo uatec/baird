@@ -239,10 +239,10 @@ namespace Baird.NewUi.Adapters
             }
             if (latest != null) deliver?.Invoke(latest, latestSeq);
             // What to settle for: the record as it is (availability unknown, still "–") while nothing live has been reported, else
-            // the latest live report, taken as final.
+            // the latest live report, still checking unless it has something to play (a source not heard from may yet have it).
             ShowDetails? Known()
             {
-                lock (_cache) return e.Seq == 0 ? e.Latest ?? fromStore : e.Latest! with { CheckingLibrary = false };
+                lock (_cache) return e.Seq == 0 ? e.Latest ?? fromStore : Unsure(e.Latest!);
             }
             try
             {
@@ -454,8 +454,9 @@ namespace Baird.NewUi.Adapters
             if (stored != null && outcome.Failed)
             {
                 Console.WriteLine($"[ShowData] {title.Name}: something didn't answer - keeping what was kept");
-                lock (_cache) return entry.Seq > 0 ? entry.Latest! : FromStore(title, stored);
+                lock (_cache) return entry.Seq > 0 ? Unsure(entry.Latest!) : FromStore(title, stored);
             }
+            if (outcome.Failed) d = Unsure(d);
             if (stored != null && d.Seasons.Count < stored.Seasons.Count)
             {
                 Console.WriteLine($"[ShowData] {title.Name}: {d.Seasons.Count} seasons where {stored.Seasons.Count} were kept - keeping the record");
@@ -469,6 +470,17 @@ namespace Baird.NewUi.Adapters
             }
             return d;
         }
+
+        /// <summary>
+        /// Details learnt while some source didn't answer (timed out, failed, or is still being asked): what they say is there is there,
+        /// but "not there" isn't known. With something to play they stand; with nothing, availability is still being checked ("–"),
+        /// never "not available".
+        /// </summary>
+        internal static ShowDetails Unsure(ShowDetails d) => d with { CheckingLibrary = !Playable(d) };
+
+        private static bool Playable(ShowDetails d) => d.Title.Kind == TitleKind.Series && d.Seasons.Count > 0
+            ? d.Seasons.Any(s => s.State is SeasonState.Available or SeasonState.Partial && !s.Pending)
+            : d.Title.Sources.Count > 0 || d.FilmState == SeasonState.Available;
 
         /// <summary>Whether some piece of a compute timed out or failed (its result is then not worth keeping).</summary>
         private sealed class Outcome

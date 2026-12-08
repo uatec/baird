@@ -70,7 +70,7 @@ namespace Baird.Tests.NewUi
             var severance = ShowData.FromCard(new HomeCard(CardKind.Series, "tmdb:tv:95396", "Severance", "2022", null, null, "get", "Seerr", PlayVia.None));
 
             var d = await shows.DetailsAsync(severance, fresh: true);
-            Assert.False(d.CheckingLibrary);
+            Assert.True(d.CheckingLibrary); // the providers never answered: still checking, never "not available"
             Assert.Equal(new[] { 1, 2 }, d.Seasons.Select(s => s.Number));
         }
     }

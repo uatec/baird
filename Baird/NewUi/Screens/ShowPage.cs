@@ -30,9 +30,12 @@ namespace Baird.NewUi.Screens
         /// <summary>When the lit episode is this close to the end of a season that has more pages, the next page is fetched.</summary>
         private const int LoadAhead = 8;
         private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
-        /// <summary>A page still on "–" when its load settled (something didn't answer in time) asks again this often, this many times.</summary>
+        /// <summary>
+        /// A page still on "–" when its load settled (something didn't answer in time) asks again after this, then twice as long each
+        /// time up to <see cref="RejoinMax"/>, for as long as it is open: an answer that comes late still reaches it.
+        /// </summary>
         public static readonly TimeSpan RejoinAfter = TimeSpan.FromSeconds(5);
-        public const int Rejoins = 3;
+        public static readonly TimeSpan RejoinMax = TimeSpan.FromSeconds(60);
 
         private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run);
         private enum RowKind { Buttons, Seasons, Episodes }
@@ -184,8 +187,11 @@ namespace Baird.NewUi.Screens
                     // on past the budget, so a later ask joins it (or starts again when it failed) and the page catches up.
                     _rejoin?.Dispose();
                     _rejoin = null;
-                    if (Checking && _rejoined < Rejoins && !_life.IsCancellationRequested)
-                        _rejoin = _ctx.Timers.After(RejoinAfter, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(again: true); });
+                    if (Checking && !_life.IsCancellationRequested)
+                    {
+                        var gap = TimeSpan.FromTicks(Math.Min(RejoinMax.Ticks, RejoinAfter.Ticks << Math.Min(_rejoined, 8)));
+                        _rejoin = _ctx.Timers.After(gap, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(again: true); });
+                    }
                     // Loaded: warm its seasons (the opening one first) and the pages beside it, once.
                     if (_warmed || _life.IsCancellationRequested) return;
                     _warmed = true;

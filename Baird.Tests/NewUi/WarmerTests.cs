@@ -654,6 +654,36 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_page_still_checking_keeps_asking_further_apart_until_it_has_an_answer()
+        {
+            var (screen, rig) = Screens();
+            using var cleanup = rig;
+            var shows = new ShowData(rig.W.Data, rig.W.Seerr, rig.W.Search, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(200), () => rig.Clock.Now, rig.Store) { RefreshSink = (_, _) => { } };
+            screen.Ctx.Shows = shows;
+            var severance = ShowData.FromCard(FromSeerr("tmdb:tv:95396"));
+            rig.Store.Put(severance.Key, ShowDataStoreTests.Record(severance, rig.Clock.Now, 9, 10));
+            rig.W.Seerr.StatusGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var page = new ShowPage(screen.Ctx, severance);
+            await page.Loaded;
+            await Settle(page);
+            var asked = rig.W.Seerr.StatusCalls;
+            for (var gap = ShowPage.RejoinAfter; gap <= ShowPage.RejoinMax; gap *= 2) // well past the old three tries
+            {
+                screen.Timers.Advance(gap);
+                await Settle(page);
+            }
+            Assert.True(page.Details!.CheckingLibrary);
+
+            rig.W.Seerr.StatusGate.SetResult();
+            for (var i = 0; i < 100 && rig.Store.PutCount == 0; i++) await Task.Delay(20);
+            screen.Timers.Advance(ShowPage.RejoinMax);
+            await Settle(page);
+            Assert.False(page.Details!.CheckingLibrary);
+            Destroy(page);
+        }
+
+        [AvaloniaFact]
         public async Task A_refreshed_answer_reaches_the_page_on_screen_once_without_looping()
         {
             var (screen, rig) = Screens();
