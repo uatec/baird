@@ -44,33 +44,22 @@ namespace Baird.NewUi.Adapters
 
     /// <summary>
     /// Netflix's "Top 10 TV Shows" (its trending series, first ten) and Prime's "Top 10" (its trending films and series, first ten),
-    /// in rank order. Other providers have none, and nobody has one without Seerr.
+    /// in rank order. Other providers have none, and nobody has one without Seerr. Both are taken from HomeData's trending answer
+    /// (cached, and asked once however many ask at once), so the Top 10 costs no call of its own.
     /// </summary>
-    public sealed class Top10Source(HomeData home, IJellyseerrService? seerr) : IProviderRowSource
+    public sealed class Top10Source(HomeData home) : IProviderRowSource
     {
-        private const int Count = 10;
-        private readonly ConcurrentDictionary<string, (DateTime At, IReadOnlyList<HomeCard> Cards)> _cache = new();
+        public const int Count = 10;
 
         public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
         {
-            if (seerr == null) return Array.Empty<ProviderRow>();
             IReadOnlyList<HomeCard> cards = p.Key switch
             {
-                "netflix" => await SeriesAsync(p, seerr, ct).ConfigureAwait(false),
+                "netflix" => (await home.ServiceTrendingSeriesAsync(p.TmdbId).ConfigureAwait(false)).Take(Count).ToList(),
                 "prime" => (await home.ServiceTrendingAsync(p.TmdbId).ConfigureAwait(false)).Take(Count).ToList(),
                 _ => Array.Empty<HomeCard>(),
             };
             return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Top 10", cards, ProviderRowKind.Top10) };
-        }
-
-        /// <summary>The provider's trending series, first ten; kept as long as the other Seerr rows when Seerr answered.</summary>
-        private async Task<IReadOnlyList<HomeCard>> SeriesAsync(Provider p, IJellyseerrService seerr, CancellationToken ct)
-        {
-            if (_cache.TryGetValue(p.Key, out var hit) && DateTime.UtcNow - hit.At < home.ServiceCacheLifetime) return hit.Cards;
-            IReadOnlyList<HomeCard> cards = (await seerr.GetProviderTrendingAsync(p.TmdbId, "tv", ct).ConfigureAwait(false))
-                .Take(Count).Select(HomeData.SeerrCard).ToList();
-            if (cards.Count > 0) _cache[p.Key] = (DateTime.UtcNow, cards);
-            return cards;
         }
     }
 
@@ -312,7 +301,25 @@ namespace Baird.NewUi.Adapters
         private static IReadOnlyList<ProviderRow> Merge(IEnumerable<IReadOnlyList<ProviderRow>?> results)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            return results.Where(r => r != null).SelectMany(r => r!).Where(r => r.Cards.Count > 0 && seen.Add(r.Title)).ToList();
+            var rows = results.Where(r => r != null).SelectMany(r => r!).Where(r => r.Cards.Count > 0 && seen.Add(r.Title)).ToList();
+            return WithoutTop10InTrending(rows);
+        }
+
+        /// <summary>
+        /// A Top 10 that is the start of the trending row (Prime's: both are its trending list) isn't shown twice: the trending row
+        /// goes on from the eleventh (and goes, if that's all it had). Netflix's (its series alone) isn't the start of its trending row.
+        /// </summary>
+        private static List<ProviderRow> WithoutTop10InTrending(List<ProviderRow> rows)
+        {
+            if (rows.FirstOrDefault(r => r.Kind == ProviderRowKind.Top10) is not { } top) return rows;
+            var i = rows.FindIndex(r => r.Kind == ProviderRowKind.Trending);
+            if (i < 0) return rows;
+            var trending = rows[i];
+            if (trending.Cards.Count < top.Cards.Count || !trending.Cards.Take(top.Cards.Count).Select(c => c.Id).SequenceEqual(top.Cards.Select(c => c.Id))) return rows;
+            var rest = trending.Cards.Skip(top.Cards.Count).ToList();
+            if (rest.Count == 0) rows.RemoveAt(i);
+            else rows[i] = trending with { Cards = rest };
+            return rows;
         }
 
         private async Task<IReadOnlyList<ProviderRow>> One(IProviderRowSource source, Provider p, ProviderScope? scope, CancellationToken ct)

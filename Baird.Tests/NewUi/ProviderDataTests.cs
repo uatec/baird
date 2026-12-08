@@ -26,7 +26,7 @@ namespace Baird.Tests.NewUi
             public ConcurrentBag<(int Provider, string Type, string Sort, int? Genre, string? Cutoff, int? Company)> Asked = new();
             /// <summary>How many series each call finds (one, "Andor", unless set).</summary>
             public int Series = 1;
-            public int Calls, DiscoverCalls, InFlight, MaxInFlight;
+            public int Calls, DiscoverCalls, TrendingCalls, InFlight, MaxInFlight;
             public bool Throw;
             /// <summary>A genre with neither films nor series (how Seerr's refused or timed-out discover call looks).</summary>
             public int? EmptyGenre;
@@ -36,8 +36,11 @@ namespace Baird.Tests.NewUi
             public Task<IEnumerable<JellyseerrSearchResult>> GetTrendingAsync(int p, CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
             public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
             public Task<IEnumerable<JellyseerrRequest>> GetRequestsAsync(CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrRequest>());
-            public Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken ct = default) =>
-                Ask(providerId, mediaType, "popularity.desc", null, null, null, false, ct);
+            public Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken ct = default)
+            {
+                Interlocked.Increment(ref TrendingCalls);
+                return Ask(providerId, mediaType, "popularity.desc", null, null, null, false, ct);
+            }
             public Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, int? companyId = null, CancellationToken ct = default) =>
                 Ask(providerId, mediaType, sortBy, genreId, releasedOnOrBefore, companyId, true, ct);
             private async Task<IEnumerable<JellyseerrSearchResult>> Ask(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, int? companyId, bool counted, CancellationToken ct)
@@ -285,15 +288,55 @@ namespace Baird.Tests.NewUi
         {
             var fake = new Fake { Series = 12 };
             var home = new HomeData(null!, null!, fake);
-            var row = Assert.Single(await new Top10Source(home, fake).RowsAsync(Netflix, default));
+            var row = Assert.Single(await new Top10Source(home).RowsAsync(Netflix, default));
             Assert.Equal(ProviderRowKind.Top10, row.Kind);
             Assert.Equal(Enumerable.Range(1, 10).Select(i => $"tmdb:tv:{100 + i}"), row.Cards.Select(c => c.Id)); // rank order
             Assert.Contains(fake.Asked, a => a.Provider == Netflix.TmdbId && a.Type == "tv");
-            Assert.DoesNotContain(fake.Asked, a => a.Type == "movie");
-            Assert.Empty(await new Top10Source(home, fake).RowsAsync(Disney, default)); // only Netflix and Prime have one
-            var prime = Assert.Single(await new Top10Source(home, fake).RowsAsync(Prime, default));
+            Assert.Equal(2, fake.TrendingCalls); // HomeData's trending pair (its films go to the trending row), asked once
+            Assert.Empty(await new Top10Source(home).RowsAsync(Disney, default)); // only Netflix and Prime have one
+            var prime = Assert.Single(await new Top10Source(home).RowsAsync(Prime, default));
             Assert.Equal(10, prime.Cards.Count);
             Assert.Contains(prime.Cards, c => c.Kind == CardKind.Film); // Prime's is films and series
+        }
+
+        [Fact]
+        public async Task Netflix_top10_shares_the_trending_call_with_the_trending_row()
+        {
+            var fake = new Fake { Series = 12 };
+            var home = new HomeData(null!, null!, fake);
+            var data = new ProviderData(new IProviderRowSource[] { new SeerrProviderSource(home, fake, () => Now), new Top10Source(home) });
+            var rows = await data.RowsAsync(Netflix);
+            Assert.Contains(rows, r => r.Kind == ProviderRowKind.Top10 && r.Cards.Count == 10);
+            Assert.Equal(2, fake.TrendingCalls); // a film call and a series call, shared by the Top 10 and the trending row
+            await new Top10Source(home).RowsAsync(Netflix, default); // and again from the cache
+            Assert.Equal(2, fake.TrendingCalls); // one film call, one series call, for both rows and both asks
+        }
+
+        [Fact]
+        public async Task Prime_trending_goes_on_after_its_top10()
+        {
+            var fake = new Fake { Series = 12 };
+            var home = new HomeData(null!, null!, fake);
+            var data = new ProviderData(new IProviderRowSource[] { new SeerrProviderSource(home, fake, () => Now), new Top10Source(home) });
+            var rows = await data.RowsAsync(Prime);
+            var top = rows.Single(r => r.Kind == ProviderRowKind.Top10);
+            var trending = rows.Single(r => r.Kind == ProviderRowKind.Trending);
+            var all = await home.ServiceTrendingAsync(Prime.TmdbId);
+            Assert.Equal(all.Take(10).Select(c => c.Id), top.Cards.Select(c => c.Id));
+            Assert.Equal(all.Skip(10).Select(c => c.Id), trending.Cards.Select(c => c.Id)); // from the eleventh
+
+            // Netflix's Top 10 (its series) isn't the start of its trending row: that row is whole
+            var netflix = await data.RowsAsync(Netflix);
+            Assert.Equal((await home.ServiceTrendingAsync(Netflix.TmdbId)).Select(c => c.Id), netflix.Single(r => r.Kind == ProviderRowKind.Trending).Cards.Select(c => c.Id));
+        }
+
+        [Fact]
+        public async Task Without_a_top10_prime_trending_is_whole()
+        {
+            var fake = new Fake { Series = 12 };
+            var home = new HomeData(null!, null!, fake);
+            var rows = await new ProviderData(new IProviderRowSource[] { new SeerrProviderSource(home, fake, () => Now) }).RowsAsync(Prime);
+            Assert.Equal((await home.ServiceTrendingAsync(Prime.TmdbId)).Count, rows.Single(r => r.Kind == ProviderRowKind.Trending).Cards.Count);
         }
 
         /// <summary>The mock guide, recording which channels it was asked about.</summary>
@@ -433,9 +476,9 @@ namespace Baird.Tests.NewUi
         public async Task Without_seerr_signature_rows_that_need_it_are_left_out()
         {
             var home = new HomeData(null!, null!, null);
-            Assert.Empty(await new Top10Source(home, null).RowsAsync(Netflix, default));
-            Assert.Empty(await new Top10Source(home, null).RowsAsync(Prime, default));
-            var data = new ProviderData(new IProviderRowSource[] { new SeerrProviderSource(home, null, () => Now), new Top10Source(home, null), new BrandTilesSource() });
+            Assert.Empty(await new Top10Source(home).RowsAsync(Netflix, default));
+            Assert.Empty(await new Top10Source(home).RowsAsync(Prime, default));
+            var data = new ProviderData(new IProviderRowSource[] { new SeerrProviderSource(home, null, () => Now), new Top10Source(home), new BrandTilesSource() });
             Assert.Equal(new[] { ProviderRowKind.BrandTiles }, (await data.RowsAsync(Disney)).Select(r => r.Kind)); // the local tiles still show
             Assert.Empty(await data.RowsAsync(Disney, new ProviderScope("brand:pixar", null, 3, null))); // the brand page shows its empty message
         }

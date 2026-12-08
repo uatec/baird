@@ -117,7 +117,7 @@ namespace Baird.NewUi
             _ctx.WorkCostly = new WorkQueue(timers, warmGate);   // the browser's and yt-dlp's work: one job at a time, apart from the rest
             _ctx.Sounds = new PwPlaySoundPlayer();   // a space's opening sound (pw-play is on the Pi)
             _ctx.Providers = new ProviderData(new IProviderRowSource[] { new ContinueWatchingSource(home), new SeerrProviderSource(home, services.Seerr, () => DateTimeOffset.Now),
-                new Top10Source(home, services.Seerr), new LiveChannelsSource(home), new BrandTilesSource(), new CategoryPillsSource() });
+                new Top10Source(home), new LiveChannelsSource(home), new BrandTilesSource(), new CategoryPillsSource() });
             _ctx.Shows = new ShowData(services.Data, services.Seerr, _ctx.Search, store: _ctx.ShowStore)
             {
                 // a stale answer the viewer is looking at; what asks the browser or yt-dlp goes to its own lane

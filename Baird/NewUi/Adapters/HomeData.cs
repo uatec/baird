@@ -298,7 +298,15 @@ namespace Baird.NewUi.Adapters
         public TimeSpan ServiceCacheLifetime { get; init; } = TimeSpan.FromMinutes(30);
         /// <summary>How long an empty or half answer (movies or series missing) is reused before Seerr is asked again.</summary>
         public TimeSpan ServiceRetryLifetime { get; init; } = TimeSpan.FromMinutes(2);
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime At, TimeSpan Keep, IReadOnlyList<HomeCard> Cards)> _service = new();
+        /// <summary>Each service's trending answer: films and series interleaved, and its series alone (in Seerr's order).</summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime At, TimeSpan Keep, ServiceTrending Trending)> _service = new();
+        /// <summary>A service's trending pair while it's being asked for: a second caller waits for it rather than asking again.</summary>
+        private readonly Dictionary<int, Task<ServiceTrending>> _serviceLoading = new();
+
+        private sealed record ServiceTrending(IReadOnlyList<HomeCard> Cards, IReadOnlyList<HomeCard> Series)
+        {
+            public static readonly ServiceTrending None = new(Array.Empty<HomeCard>(), Array.Empty<HomeCard>());
+        }
 
         /// <summary>Movies and series alternated (movie first), at most <paramref name="max"/> in all.</summary>
         internal static List<JellyseerrSearchResult> Interleave(IReadOnlyList<JellyseerrSearchResult> movies, IReadOnlyList<JellyseerrSearchResult> tv, int max)
@@ -321,25 +329,44 @@ namespace Baird.NewUi.Adapters
             Rating: r.VoteAverage > 0 ? r.VoteAverage : null);
 
         /// <summary>What's popular on one streaming service in the UK (Seerr/TMDB): movies and series interleaved.</summary>
-        public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId)
+        public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId) => (await ServiceTrendingPairAsync(providerId).ConfigureAwait(false)).Cards;
+
+        /// <summary>The series half of <see cref="ServiceTrendingAsync"/>'s answer, in Seerr's order (Netflix's Top 10): the same cached call.</summary>
+        public async Task<IReadOnlyList<HomeCard>> ServiceTrendingSeriesAsync(int providerId) => (await ServiceTrendingPairAsync(providerId).ConfigureAwait(false)).Series;
+
+        /// <summary>The cached pair while fresh; else one ask of Seerr (films and series), shared by everyone asking meanwhile.</summary>
+        private Task<ServiceTrending> ServiceTrendingPairAsync(int providerId)
         {
-            if (_seerr == null) return Array.Empty<HomeCard>();
-            if (_service.TryGetValue(providerId, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return hit.Cards;
+            if (_seerr == null) return Task.FromResult(ServiceTrending.None);
+            if (_service.TryGetValue(providerId, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Trending);
+            lock (_serviceLoading)
+            {
+                if (_serviceLoading.TryGetValue(providerId, out var loading)) return loading;
+                var load = LoadServiceTrendingAsync(_seerr, providerId);
+                if (load.IsCompleted) return load;
+                _serviceLoading[providerId] = load;
+                _ = load.ContinueWith(_ => { lock (_serviceLoading) _serviceLoading.Remove(providerId); }, TaskScheduler.Default);
+                return load;
+            }
+        }
+
+        private async Task<ServiceTrending> LoadServiceTrendingAsync(IJellyseerrService seerr, int providerId)
+        {
             var failed = false;
             async Task<List<JellyseerrSearchResult>> Ask(string type)
             {
-                try { return (await _seerr.GetProviderTrendingAsync(providerId, type).ConfigureAwait(false)).ToList(); }
+                try { return (await seerr.GetProviderTrendingAsync(providerId, type).ConfigureAwait(false)).ToList(); }
                 catch (Exception ex) { failed = true; Console.WriteLine($"[HomeData] Trending {type} for provider {providerId} failed: {ex.Message}"); return new(); }
             }
             var movies = Ask("movie");
             var tv = Ask("tv");
             await Task.WhenAll(movies, tv).ConfigureAwait(false);
             var m = movies.Result; var t = tv.Result;
-            IReadOnlyList<HomeCard> cards = Interleave(m, t, ServiceRowCards).Select(SeerrCard).ToList();
+            var trending = new ServiceTrending(Interleave(m, t, ServiceRowCards).Select(SeerrCard).ToList(), t.Select(SeerrCard).ToList());
             // Only a full answer (movies and series, no errors) is kept for long; an empty or half answer is retried soon.
             var complete = !failed && m.Count > 0 && t.Count > 0;
-            _service[providerId] = (DateTime.UtcNow, complete ? ServiceCacheLifetime : ServiceRetryLifetime, cards);
-            return cards;
+            _service[providerId] = (DateTime.UtcNow, complete ? ServiceCacheLifetime : ServiceRetryLifetime, trending);
+            return trending;
         }
         /// <summary>A Downloads tile's two messages: <see cref="Badge"/> is the state (the pill), <see cref="Scope"/> says which part.</summary>
         public sealed record DownloadView(string Badge, double? Progress, string Scope);
