@@ -203,9 +203,12 @@ namespace Baird.NewUi.Adapters
         }
 
         /// <summary>Live channels in channel-number order, each with what's on now (when the guide answers in time).</summary>
-        public async Task<IReadOnlyList<HomeCard>> OnNowAsync(DateTimeOffset now)
+        public Task<IReadOnlyList<HomeCard>> OnNowAsync(DateTimeOffset now) => OnNowAsync(now, null);
+
+        /// <summary>As <see cref="OnNowAsync(DateTimeOffset)"/> for only the channels <paramref name="which"/> keeps: the guide and pictures are asked for those alone.</summary>
+        public async Task<IReadOnlyList<HomeCard>> OnNowAsync(DateTimeOffset now, Func<Channel, bool>? which)
         {
-            var channels = await ChannelsAsync().ConfigureAwait(false);
+            var channels = (await ChannelsAsync().ConfigureAwait(false)).Where(c => which == null || which(c)).ToList();
             var programmes = await WithArtAsync(await Task.WhenAll(channels.Select(c => CurrentProgrammeAsync(c.Id))).ConfigureAwait(false)).ConfigureAwait(false);
             return channels.Select((c, k) =>
             {

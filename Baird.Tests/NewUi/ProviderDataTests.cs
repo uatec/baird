@@ -296,7 +296,24 @@ namespace Baird.Tests.NewUi
             Assert.Contains(prime.Cards, c => c.Kind == CardKind.Film); // Prime's is films and series
         }
 
-        private static HomeData WithChannels(params string[] names)
+        /// <summary>The mock guide, recording which channels it was asked about.</summary>
+        private sealed class AskedEpg : IEpgService
+        {
+            private readonly Baird.Tests.Mocks.MockEpgService _inner = new();
+            public readonly ConcurrentBag<string> Asked = new();
+            public Task<string?> GetCurrentProgrammeNameAsync(string id) { Asked.Add(id); return _inner.GetCurrentProgrammeNameAsync(id); }
+            public Task<EpgProgram?> GetCurrentProgrammeAsync(string id) { Asked.Add(id); return _inner.GetCurrentProgrammeAsync(id); }
+            public Task<IReadOnlyList<EpgProgram>> GetChannelScheduleAsync(string id, int limit = 20) { Asked.Add(id); return _inner.GetChannelScheduleAsync(id, limit); }
+            public Task<IReadOnlyDictionary<string, IReadOnlyList<EpgProgram>>> GetBulkScheduleAsync(IEnumerable<string> ids, int limit = 10, CancellationToken ct = default)
+            {
+                foreach (var id in ids) Asked.Add(id);
+                return _inner.GetBulkScheduleAsync(ids, limit, ct);
+            }
+        }
+
+        private static HomeData WithChannels(params string[] names) => WithChannels(new Baird.Tests.Mocks.MockEpgService(), names);
+
+        private static HomeData WithChannels(IEpgService epg, params string[] names)
         {
             var items = names.Select((n, i) => new MediaItemData
             {
@@ -314,7 +331,7 @@ namespace Baird.Tests.NewUi
             }).ToList();
             var data = new DataService(new List<IMediaProvider> { new Baird.Tests.Mocks.MockMediaProvider("TV", items) }, new HomeDataTests.History(),
                 new HomeDataTests.Watchlist(), new MediaItemCache(), new Baird.Tests.Mocks.MockMediaDataCache());
-            return new HomeData(data, new Baird.Tests.Mocks.MockEpgService(), null);
+            return new HomeData(data, epg, null);
         }
 
         [Fact]
@@ -329,6 +346,15 @@ namespace Baird.Tests.NewUi
             var row = Assert.Single(await source.RowsAsync(IPlayer, default));
             Assert.Equal(ProviderRowKind.LiveChannels, row.Kind);
             Assert.All(row.Cards, c => Assert.Equal(CardKind.Channel, c.Kind));
+        }
+
+        [Fact]
+        public async Task Only_the_provider_s_channels_are_looked_up_in_the_guide()
+        {
+            var epg = new AskedEpg();
+            var source = new LiveChannelsSource(WithChannels(epg, "BBC One", "ITV1", "Channel 4", "Dave")); // ids ch0..ch3
+            Assert.Single(await source.RowsAsync(IPlayer, default));
+            Assert.Equal(new[] { "ch0" }, epg.Asked.Distinct());
         }
 
         [Fact]
@@ -350,7 +376,7 @@ namespace Baird.Tests.NewUi
 
             var pills = Assert.Single(await new CategoryPillsSource().RowsAsync(IPlayer, default));
             Assert.Equal(ProviderRowKind.CategoryPills, pills.Kind);
-            Assert.Equal(new[] { "Featured", "Drama", "Comedy", "Documentaries", "Films", "Sport", "CBBC", "CBeebies" }, pills.Cards.Select(c => c.Label));
+            Assert.Equal(new[] { "Featured", "Drama", "Comedy", "Documentaries", "Films", "CBBC", "CBeebies" }, pills.Cards.Select(c => c.Label));
             Assert.All(pills.Cards, c => { Assert.Equal(CardKind.Category, c.Kind); Assert.StartsWith("category:", c.Id); });
             Assert.Null(ProviderScope.Of(pills.Cards[0])); // Featured is the unscoped page
             Assert.Equal(10751, ProviderScope.Of(pills.Cards.Single(c => c.Label == "CBeebies"))!.Genre);

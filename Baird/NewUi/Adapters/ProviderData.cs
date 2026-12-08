@@ -90,7 +90,7 @@ namespace Baird.NewUi.Adapters
         public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
         {
             if (!Names.TryGetValue(p.Key, out var name)) return Array.Empty<ProviderRow>();
-            var cards = (await home.OnNowAsync(DateTimeOffset.Now).ConfigureAwait(false)).Where(c => c.Channel is { } ch && name.IsMatch(ch.Name)).ToList();
+            var cards = await home.OnNowAsync(DateTimeOffset.Now, c => name.IsMatch(c.Name)).ConfigureAwait(false); // the guide is asked about these alone
             return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Live channels", cards, ProviderRowKind.LiveChannels) };
         }
     }
@@ -121,7 +121,7 @@ namespace Baird.NewUi.Adapters
 
     /// <summary>
     /// iPlayer's category pills (no network needed). Featured is the whole page; the others are a TMDB genre (CBBC and CBeebies the
-    /// Kids & family one), Films is films only. TMDB has no sport genre, so Sport's page is empty.
+    /// Kids & family one), Films is films only. (No Sport: TMDB has no sport genre to choose it by.)
     /// </summary>
     public sealed class CategoryPillsSource : IProviderRowSource
     {
@@ -133,7 +133,6 @@ namespace Baird.NewUi.Adapters
             ("category:comedy", "Comedy", new("category:comedy", 35, null, null)),
             ("category:documentaries", "Documentaries", new("category:documentaries", 99, null, null)),
             ("category:films", "Films", new("category:films", null, null, null) { MediaType = "movie" }),
-            ("category:sport", "Sport", new("category:sport", null, null, null)),
             ("category:cbbc", "CBBC", new("category:cbbc", KidsGenre, null, null)),
             ("category:cbeebies", "CBeebies", new("category:cbeebies", KidsGenre, null, null)),
         };
@@ -248,7 +247,7 @@ namespace Baird.NewUi.Adapters
             }
             if (scope != null)
             {
-                // A category: what's popular and what's new in it. One with nothing to choose by (Sport: TMDB has no such genre) has no rows.
+                // A category: what's popular and what's new in it. One with nothing to choose by has no rows.
                 if (scope.Genre == null && scope.MediaType == null) return Array.Empty<ProviderRow>();
                 async Task<ProviderRow> Category(ProviderRowKind kind, string title, string movieSort, string tvSort, string? before)
                 {
