@@ -81,10 +81,10 @@ namespace Baird.NewUi.Adapters
             return list;
         }
 
-        /// <summary>An episode as a card to play (or act on): its progress, badge and "Up next" from the show around it.</summary>
         /// <summary>The id an episode's card has (what plays it, or its show and code when nothing does): how a playing card is matched to its episode.</summary>
         public static string EpisodeId(ShowDetails d, Episode e) => e.Source?.ItemId ?? $"{d.Title.Key}:{e.Code}";
 
+        /// <summary>An episode as a card to play (or act on): its progress, badge and "Up next" from the show around it.</summary>
         public static HomeCard EpisodeCard(ShowDetails d, Episode e)
         {
             var title = d.Title;

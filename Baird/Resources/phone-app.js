@@ -141,6 +141,7 @@
       page.done = true;
       if (!page.show) page.error = m.message || "";
       else toast(m.message);
+      if (askQueuedSeason()) return;
       renderPage();
       return;
     }
@@ -352,7 +353,7 @@
     if ($("search-view").hidden) openTab("search");
     const had = !!page;
     if (!had) resultsScroll = resultsPane.scrollTop;
-    page = { tapped: item.ref, title: item.title, id: 0, show: null, done: false, error: "", season: null, focused: false };
+    page = { tapped: item.ref, title: item.title, id: 0, show: null, done: false, error: "", season: null, focused: false, queuedSeason: null };
     resultsPane.hidden = true;
     showPane.hidden = false;
     showPane.scrollTop = 0;
@@ -493,7 +494,19 @@
     page.show = m;
     page.done = !!m.done;
     page.error = "";
+    if (page.done && askQueuedSeason()) return;
     renderPage();
+  }
+
+  /** A pending season chip tapped while the page was still arriving: asked for now the page is done. */
+  function askQueuedSeason() {
+    const number = page.queuedSeason;
+    page.queuedSeason = null;
+    const s = page.show;
+    if (number == null || !s || page.season !== number || !(s.seasons || []).some(x => x.number === number && x.pending)) return false;
+    loadSeason(s.ref, number);
+    renderPage();
+    return true;
   }
 
   /** Hero, actions (primary first), synopsis, season chooser and the season's episodes. */
@@ -579,7 +592,8 @@
         chip.type = "button";
         chip.addEventListener("click", () => {
           page.season = x.number;
-          if (x.pending && page.done) loadSeason(s.ref, x.number);
+          // While the page is still arriving the ask waits for it (a season ask would stop the page's stream).
+          if (x.pending) { if (page.done) loadSeason(s.ref, x.number); else page.queuedSeason = x.number; }
           renderPage();
         });
         chips.appendChild(chip);
@@ -607,13 +621,17 @@
     if (e.ref === s.focus) row.classList.add("focus");
     const canPlay = (e.actions || []).some(a => a.id === "play" || a.id === "resume");
     if (e.state !== "available") row.classList.add("unavailable");
-    const pic = art("wide", e.ref, true, String(e.number));
+    // Numbered only when the label is ("5. Title"): a YouTube video's label is just its title.
+    const label = String(e.label || ""), prefix = e.number + ". ";
+    const numbered = e.number != null && label.startsWith(prefix);
+    const heading = numbered ? e.number + " · " + label.slice(prefix.length) : label;
+    const pic = art("wide", e.ref, true, numbered ? String(e.number) : "");
     const bar = progressBar(e.watched ? 1 : e.progress);
     if (bar) pic.appendChild(bar);
     if (e.watched) pic.appendChild(el("span", "watched", "✓"));
     row.appendChild(pic);
     const meta = el("div", "meta");
-    meta.appendChild(el("b", null, e.number + " · " + String(e.label || "").replace(/^\d+\.\s*/, "")));
+    meta.appendChild(el("b", null, heading));
     const sub = [e.sub, e.watched ? "Watched" : null, STATE_WORDS[e.state]].filter(Boolean).join(" · ");
     if (sub) meta.appendChild(el("span", null, sub));
     row.appendChild(meta);
@@ -621,10 +639,10 @@
     if (e.actions && e.actions.length) {
       const more = el("button", "more", "⋯");
       more.type = "button";
-      more.setAttribute("aria-label", "More for episode " + e.number);
+      more.setAttribute("aria-label", "More for " + (numbered ? "episode " + e.number : label));
       more.addEventListener("click", ev => {
         ev.stopPropagation();
-        openSheet(el("h2", null, e.number + " · " + (e.label || "")), ...e.actions.map(a => actionButton(a, e.ref, s, false)),
+        openSheet(el("h2", null, heading), ...e.actions.map(a => actionButton(a, e.ref, s, false)),
           button("Cancel", null, closeSheet));
       });
       row.appendChild(more);
