@@ -121,6 +121,26 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Netflix", (await shows.DetailsAsync(BothAliens with { PreferService = "Netflix" })).Title.Best!.Service);
         }
 
+        [Fact]
+        public async Task Dropping_a_title_s_details_drops_its_inside_a_provider_copy_too()
+        {
+            var rig = Build();
+            var shows = rig.World.Shows;
+            var other = BothAliens with { Key = "Film:alien2" }; // a key that starts with Alien's: not dropped with it
+            await shows.DetailsAsync(BothAliens);
+            await shows.DetailsAsync(BothAliens with { PreferService = "Netflix" });
+            await shows.DetailsAsync(other with { PreferService = "Netflix" });
+            Assert.True(shows.IsKnown(BothAliens with { PreferService = "Netflix" }));
+
+            shows.RaiseChanged(BothAliens.Key, ShowData.ShowChange.Names); // names only: nothing dropped
+            Assert.True(shows.IsKnown(BothAliens with { PreferService = "Netflix" }));
+
+            shows.RaiseChanged(BothAliens.Key, ShowData.ShowChange.Availability);
+            Assert.False(shows.IsKnown(BothAliens));
+            Assert.False(shows.IsKnown(BothAliens with { PreferService = "Netflix" }));
+            Assert.True(shows.IsKnown(other with { PreferService = "Netflix" }));
+        }
+
         [Theory]
         [InlineData("Netflix", "netflix", null)]
         [InlineData("Jellyfin", "netflix", "From your library")]

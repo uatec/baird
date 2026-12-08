@@ -112,7 +112,7 @@ namespace Baird.NewUi.Adapters
         /// </summary>
         public event Action<string, ShowChange>? Changed;
 
-        private void RaiseChanged(string key, ShowChange change)
+        internal void RaiseChanged(string key, ShowChange change)
         {
             // Availability: the shared answer was worked out from what is now out of date, so the next ask starts again (a page joined
             // to a compute in flight keeps it; only the next ask is affected).
