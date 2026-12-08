@@ -48,6 +48,12 @@ namespace Baird.NewUi.Adapters
         public static int? YearOf(string? text) =>
             text is { Length: >= 4 } && int.TryParse(text[..4], out var y) && y > 1900 && y < 2200 ? y : null;
 
+        /// <summary>
+        /// A title found only on YouTube. Anyone can upload there under any name, so a name that matches is no evidence that a programme is
+        /// on it: such a title is never the same as one from another service or from Seerr (each stays its own result).
+        /// </summary>
+        public static bool OnYouTube(CatalogueTitle t) => t.Sources.Count > 0 && t.Sources.All(s => s.Service == YouTubeService.SourceName);
+
         private static bool SameTitle(CatalogueTitle t, TitleKind kind, string name, int? year, string? subtitle = null) =>
             t.Kind == kind && SearchRelevance.Normalize(t.Name) == SearchRelevance.Normalize(name)
             && (t.Year == null || year == null || Math.Abs(t.Year.Value - year.Value) <= 1)
@@ -85,7 +91,8 @@ namespace Baird.NewUi.Adapters
                 var kind = KindOf(m);
                 var year = YearOf(m.Details);
                 var src = SourceOf(m);
-                var i = titles.FindIndex(t => SameTitle(t, kind, m.Name, year, m.Subtitle));
+                var youTube = src.Service == YouTubeService.SourceName;
+                var i = titles.FindIndex(t => OnYouTube(t) == youTube && SameTitle(t, kind, m.Name, year, m.Subtitle));
                 if (i < 0)
                 {
                     titles.Add(new CatalogueTitle($"{kind}:{SearchRelevance.Normalize(m.Name)}:{year}:{m.Id}", kind, m.Name, year,
@@ -112,7 +119,7 @@ namespace Baird.NewUi.Adapters
                 var year = YearOf(r.ReleaseDate);
                 var poster = r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null;
                 var seerrRef = new SeerrRef(r.Id, r.MediaType, r.MediaInfoStatus == 0 ? 1 : r.MediaInfoStatus);
-                var i = titles.FindIndex(t => t.Seerr == null && SameTitle(t, kind.Value, r.Title, year));
+                var i = titles.FindIndex(t => t.Seerr == null && !OnYouTube(t) && SameTitle(t, kind.Value, r.Title, year));
                 if (i >= 0)
                 {
                     var t = titles[i];
@@ -526,17 +533,17 @@ namespace Baird.NewUi.Adapters
             });
         }
 
-        /// <summary>Seerr's entry for a title (same kind, same name, year within one), if any.</summary>
+        /// <summary>Seerr's entry for a title (same kind, same name, year within one), if any. Never for a YouTube title (<see cref="OnYouTube"/>).</summary>
         public async Task<SeerrRef?> FindInSeerrAsync(CatalogueTitle t, CancellationToken ct = default)
         {
-            if (_seerr == null || t.Kind == TitleKind.Episode) return null;
+            if (_seerr == null || t.Kind == TitleKind.Episode || OnYouTube(t)) return null;
             var results = await Within(c => _seerr.SearchAsync(t.Name, 1, c), Enumerable.Empty<JellyseerrSearchResult>(), "Seerr lookup", ct).ConfigureAwait(false);
             var type = t.Kind == TitleKind.Series ? "tv" : "movie";
             var match = results.FirstOrDefault(r => r.MediaType == type && SameTitle(t, t.Kind, r.Title, YearOf(r.ReleaseDate)));
             return match == null ? null : new SeerrRef(match.Id, match.MediaType, match.MediaInfoStatus == 0 ? 1 : match.MediaInfoStatus);
         }
 
-        public static bool Matches(CatalogueTitle a, CatalogueTitle b) => SameTitle(a, b.Kind, b.Name, b.Year, b.Subtitle);
+        public static bool Matches(CatalogueTitle a, CatalogueTitle b) => OnYouTube(a) == OnYouTube(b) && SameTitle(a, b.Kind, b.Name, b.Year, b.Subtitle);
 
         /// <summary>A title's identity across search updates (kind and name; more sources or a year may arrive later).</summary>
         public static string IdentityOf(CatalogueTitle t) => $"title:{t.Kind}:{SearchRelevance.Normalize(t.Name)}:{SearchRelevance.Normalize(t.Subtitle)}";

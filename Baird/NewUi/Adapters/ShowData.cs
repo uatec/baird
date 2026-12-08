@@ -787,7 +787,8 @@ namespace Baird.NewUi.Adapters
             if (searching)
             {
                 var kept = new List<TitleSource>();
-                foreach (var name in _data.Providers.Select(p => p.Name))
+                // Never YouTube: an upload under the same name is no evidence the title is there (CatalogueSearch.OnYouTube).
+                foreach (var name in _data.Providers.Select(p => p.Name).Where(n => n != YouTubeService.SourceName))
                 {
                     var key = FoundKey(t, name);
                     if (!fresh && _foundCache.TryGet(key, out var f, out var stale))
