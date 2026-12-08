@@ -27,6 +27,14 @@ namespace Baird.Services
         Task<JellyseerrMediaStatus?> GetMediaStatusAsync(int tmdbId, string mediaType, CancellationToken cancellationToken = default) =>
             Task.FromResult<JellyseerrMediaStatus?>(null);
 
+        /// <summary>A title's genres, runtime, score, UK rating, directors, cast and trailer (GET /api/v1/movie|tv/{tmdbId}). Null when Seerr can't say.</summary>
+        Task<JellyseerrAbout?> GetAboutAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
+            Task.FromResult<JellyseerrAbout?>(null);
+
+        /// <summary>Titles like this one (Seerr's recommendations, else its similar titles). Empty when Seerr can't say.</summary>
+        Task<IReadOnlyList<JellyseerrSearchResult>> GetRecommendationsAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<JellyseerrSearchResult>>(System.Array.Empty<JellyseerrSearchResult>());
+
         /// <summary>One season's episodes as TMDB lists them (GET /api/v1/tv/{tmdbId}/season/{n}): names, stills, synopses. Null when Seerr can't say.</summary>
         Task<JellyseerrSeasonDetails?> GetSeasonAsync(int tmdbId, int season, CancellationToken cancellationToken = default) =>
             Task.FromResult<JellyseerrSeasonDetails?>(null);
@@ -65,6 +73,10 @@ namespace Baird.Services
             return items.Count == 0 || size <= 0 ? null : (double)(size - items.Sum(d => d.SizeLeft)) / size;
         }
     }
+
+    /// <summary>What a film page says about a title. Rating is the UK certification; Cast is the top three billed; TrailerKey is a YouTube video key.</summary>
+    public sealed record JellyseerrAbout(IReadOnlyList<string> Genres, int? RuntimeMinutes, double? VoteAverage, int VoteCount,
+        string? Certification, IReadOnlyList<string> Directors, IReadOnlyList<string> Cast, string? TrailerKey);
 
     /// <summary>A season as TMDB lists it, with Seerr's status for it (1 when nothing is known).</summary>
     public sealed record JellyseerrSeason(int Number, int EpisodeCount, int Status);

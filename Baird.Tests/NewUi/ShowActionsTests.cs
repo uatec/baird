@@ -46,6 +46,47 @@ namespace Baird.Tests.NewUi
             ShowActions.For(d, checking, canRequest, inWatchlist, deleter, null, Now).Select(a => (a.Kind, a.Label, a.Primary)).ToArray();
 
         [Fact]
+        public void Play_from_lists_every_source_best_first_with_resume_hints()
+        {
+            var jf = new TitleSource("Jellyfin", "heat-jf", PlayVia.Mpv, Resume: TimeSpan.FromMinutes(42));
+            var nf = new TitleSource("Netflix", "heat-nf", PlayVia.Browser);
+            var entries = ShowActions.PlayFrom(Film(null, jf, nf), null);
+            Assert.Equal(new (string, string?)[] { ("Your library", "Resume from 42 min"), ("Netflix", null) }, entries.Select(e => (e.Label, e.Hint)));
+            Assert.Equal(new[] { jf, nf }, entries.Select(e => e.Source));
+            var long_ = new TitleSource("Jellyfin", "x", PlayVia.Mpv, Resume: TimeSpan.FromMinutes(75));
+            Assert.Equal("Resume from 1 h 15 min", ShowActions.PlayFrom(Film(null, long_), null)[0].Hint);
+        }
+
+        [Fact]
+        public void Play_from_gives_no_hint_for_a_resume_point_under_a_minute()
+        {
+            var jf = new TitleSource("Jellyfin", "heat-jf", PlayVia.Mpv, Resume: TimeSpan.FromSeconds(40));
+            Assert.Null(ShowActions.PlayFrom(Film(null, jf), null)[0].Hint);
+            var minute = jf with { Resume = TimeSpan.FromSeconds(60) };
+            Assert.Equal("Resume from 1 min", ShowActions.PlayFrom(Film(null, minute), null)[0].Hint);
+        }
+
+        [Fact]
+        public void Where_something_plays_inside_a_provider_is_an_adapter_rule()
+        {
+            var netflix = Providers.All.First(p => p.Key == "netflix");
+            Assert.Equal("From your library", ShowActions.SourceNote("Jellyfin", netflix));
+            Assert.Equal("On BBC iPlayer", ShowActions.SourceNote("BBC iPlayer", netflix));
+            Assert.Null(ShowActions.SourceNote("Netflix", netflix));
+            Assert.Null(ShowActions.SourceNote("Jellyfin", null));
+        }
+
+        [Fact]
+        public void Inside_a_provider_its_own_copy_comes_first_and_others_say_where()
+        {
+            var netflix = Providers.All.First(p => p.Key == "netflix");
+            var jf = new TitleSource("Jellyfin", "heat-jf", PlayVia.Mpv);
+            var nf = new TitleSource("Netflix", "heat-nf", PlayVia.Browser);
+            var entries = ShowActions.PlayFrom(Film(null, nf, jf), netflix);
+            Assert.Equal(new[] { netflix.Name, "From your library" }, entries.Select(e => e.Label));
+        }
+
+        [Fact]
         public void Series_with_next_episode_plays_it_first()
         {
             var watched = Ep(1, 1, watched: true, last: new DateTime(2026, 12, 1));
@@ -146,6 +187,43 @@ namespace Baird.Tests.NewUi
         {
             var d = new ShowDetails(Film(null), Array.Empty<Season>());
             Assert.Equal(new[] { (TitleActionKind.NotAvailable, "Not available", false) }, Shape(d, canRequest: false));
+        }
+
+        [Fact]
+        public void Trailers_and_phone_links_are_not_tracked()
+        {
+            Assert.False(HistoryWriter.Tracks("trailer:abc"));
+            Assert.False(HistoryWriter.Tracks("phone:http://example.com/x"));
+            Assert.True(HistoryWriter.Tracks("alien"));
+        }
+
+        [Fact]
+        public void A_trailer_card_plays_the_youtube_video_in_mpv()
+        {
+            var card = ShowActions.TrailerCard(Film(null), "abc123");
+            Assert.Equal(CardKind.Film, card.Kind);
+            Assert.Equal("trailer:abc123", card.Id);
+            Assert.Equal("Heat \u00B7 Trailer", card.Label);
+            Assert.Equal("YouTube", card.Source);
+            Assert.Equal(PlayVia.Mpv, card.Via);
+            Assert.Equal("https://www.youtube.com/watch?v=abc123", card.StreamUrl);
+        }
+
+        [Fact]
+        public void A_films_trailer_follows_the_primary_button()
+        {
+            var film = new ShowDetails(Film(new SeerrRef(949, "movie", 5), new TitleSource("Jellyfin", "heat", PlayVia.Mpv)), Array.Empty<Season>());
+            var actions = ShowActions.For(film, false, false, false, null, null, Now, trailerKey: "abc123");
+            Assert.Equal(new[] { (TitleActionKind.Play, "Play", true), (TitleActionKind.Trailer, "Trailer", false), (TitleActionKind.Watchlist, "Watchlist", false) },
+                actions.Select(a => (a.Kind, a.Label, a.Primary)));
+            Assert.Equal("trailer:abc123", actions[1].Card!.Id);
+
+            var nothing = new ShowDetails(Film(new SeerrRef(949, "movie", 1)), Array.Empty<Season>());
+            Assert.Equal(new[] { TitleActionKind.NotAvailable, TitleActionKind.Trailer },
+                ShowActions.For(nothing, false, false, null, null, null, Now, trailerKey: "abc123").Select(a => a.Kind));
+
+            var series = new ShowDetails(Series(new TitleSource("Jellyfin", "andor", PlayVia.Mpv)), new[] { Season(1, SeasonState.Available, null, Ep(1, 1)) });
+            Assert.DoesNotContain(TitleActionKind.Trailer, ShowActions.For(series, false, false, false, null, null, Now, trailerKey: "abc123").Select(a => a.Kind));
         }
 
         [Fact]

@@ -418,6 +418,78 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { "Request…" }, sev.ButtonLabels);
         }
 
+        // ---- More like this on a series ----
+        private static async Task<(ShowPage Page, Rig Rig)> SeveranceWithMore(TaskCompletionSource? gate = null, bool show = false)
+        {
+            var rig = Build();
+            rig.Ctx.About = new AboutData(rig.World.Seerr);
+            rig.World.Seerr.Recommendations[95396] = new[]
+            {
+                new JellyseerrSearchResult { Id = 1399, MediaType = "tv", Title = "Dark", ReleaseDate = "2017-12-01", MediaInfoStatus = 1 },
+                new JellyseerrSearchResult { Id = 1408, MediaType = "tv", Title = "Station Eleven", ReleaseDate = "2021-12-16", MediaInfoStatus = 1 },
+            };
+            rig.World.Seerr.RecommendationsGate = gate;
+            var page = new ShowPage(rig.Ctx, ShowDataFor("tmdb:tv:95396", "Severance", "get", CardKind.Series));
+            if (show) Show(page.View);
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            return (page, rig);
+        }
+
+        [AvaloniaFact]
+        public async Task A_series_has_more_like_this_below_the_episodes()
+        {
+            var (page, rig) = await SeveranceWithMore();
+            await page.MoreLoaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Dark", "Station Eleven" }, page.MoreLikeThis);
+            Assert.Equal(0, rig.World.Seerr.AboutCalls); // a series shows none of Seerr's details: not asked
+            page.OnAction(UiAction.Down, false); // seasons
+            page.OnAction(UiAction.Down, false); // episodes
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("2. Half Loop", ((Card)page.LitElement!).Data.Label);
+            page.OnAction(UiAction.Down, false); // more like this, from its first card
+            Assert.Equal("Dark", ((Card)page.LitElement!).Data.Label);
+            page.OnAction(UiAction.Up, false);
+            Assert.Equal("2. Half Loop", ((Card)page.LitElement!).Data.Label);
+        }
+
+        [AvaloniaFact]
+        public async Task The_lit_episode_stays_lit_when_more_like_this_arrives()
+        {
+            var gate = new TaskCompletionSource();
+            var (page, _) = await SeveranceWithMore(gate);
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("2. Half Loop", ((Card)page.LitElement!).Data.Label);
+            gate.SetResult();
+            await page.MoreLoaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.MoreLikeThis);
+            Assert.Equal("2. Half Loop", ((Card)page.LitElement!).Data.Label);
+        }
+
+        [AvaloniaFact]
+        public async Task A_lit_recommendation_on_a_series_is_wholly_on_screen()
+        {
+            var (page, _) = await SeveranceWithMore(show: true);
+            await page.MoreLoaded;
+            Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false);
+            await Wait(700);
+            var lit = page.LitElement!;
+            Assert.Equal("Dark", ((Card)lit).Data.Label);
+            Assert.InRange(FilmPageTests.Top(lit, page.View), 0, 1080);
+            Assert.InRange(FilmPageTests.Bottom(lit, page.View), 0, 1080);
+            page.OnAction(UiAction.Up, false); // back on the episodes, they are on screen again
+            await Wait(700);
+            Assert.InRange(FilmPageTests.Top(page.LitElement!, page.View), 64, 1030);
+            Assert.InRange(FilmPageTests.Bottom(page.LitElement!, page.View), 64, 1030);
+        }
+
         private static CatalogueTitle ShowDataFor(string id, string name, string badge, CardKind kind = CardKind.Film) =>
             Baird.NewUi.Adapters.ShowData.FromCard(new HomeCard(kind, id, name, null, null, null, badge, "Seerr", PlayVia.None));
 

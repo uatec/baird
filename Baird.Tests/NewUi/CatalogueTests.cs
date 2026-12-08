@@ -119,6 +119,26 @@ namespace Baird.Tests.NewUi
                 Interlocked.Increment(ref StatusCalls) > 0 && HangStatus ? new TaskCompletionSource<JellyseerrMediaStatus?>().Task
                 : StatusGate is { } gate ? gate.Task.ContinueWith(_ => Status.TryGetValue(tmdbId, out var g) ? g : null, TaskScheduler.Default)
                 : Task.FromResult(Status.TryGetValue(tmdbId, out var s) ? s : null);
+            public readonly Dictionary<int, JellyseerrAbout> About = new();
+            public readonly Dictionary<int, IReadOnlyList<JellyseerrSearchResult>> Recommendations = new();
+            /// <summary>Make <see cref="GetAboutAsync"/> never answer.</summary>
+            public bool HangAbout;
+            /// <summary>How many times <see cref="GetAboutAsync"/> was called.</summary>
+            public int AboutCalls;
+            /// <summary>When set, <see cref="GetAboutAsync"/> answers only once it completes (a slow Seerr that does answer).</summary>
+            public TaskCompletionSource? AboutGate;
+            public Task<JellyseerrAbout?> GetAboutAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
+                Interlocked.Increment(ref AboutCalls) > 0 && HangAbout ? new TaskCompletionSource<JellyseerrAbout?>().Task
+                : AboutGate is { } gate ? gate.Task.ContinueWith(_ => About.TryGetValue(tmdbId, out var g) ? g : null, TaskScheduler.Default)
+                : Task.FromResult(About.TryGetValue(tmdbId, out var a) ? a : null);
+            /// <summary>How many times <see cref="GetRecommendationsAsync"/> was called.</summary>
+            public int RecommendationsCalls;
+            /// <summary>When set, <see cref="GetRecommendationsAsync"/> answers only once it completes (a slow Seerr that does answer).</summary>
+            public TaskCompletionSource? RecommendationsGate;
+            public Task<IReadOnlyList<JellyseerrSearchResult>> GetRecommendationsAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
+                Interlocked.Increment(ref RecommendationsCalls) > 0 && RecommendationsGate is { } gate
+                    ? gate.Task.ContinueWith(_ => Recommendations.TryGetValue(tmdbId, out var g) ? g : Array.Empty<JellyseerrSearchResult>(), TaskScheduler.Default)
+                    : Task.FromResult(Recommendations.TryGetValue(tmdbId, out var r) ? r : Array.Empty<JellyseerrSearchResult>());
             public readonly Dictionary<(int TmdbId, int Season), JellyseerrSeasonDetails> Seasons = new();
             /// <summary>Make <see cref="GetSeasonAsync"/> never answer.</summary>
             public bool HangSeason;
@@ -649,6 +669,64 @@ namespace Baird.Tests.NewUi
             jf.Gate.SetResult();
             await running; await details;
             Assert.Equal(1, jf.Searches);
+        }
+
+        // ---- where a film plays from: your library first, whatever answers first; inside a provider, its copy first ----
+        /// <summary>Heat on a slow Jellyfin, on iPlayer and on Netflix (listed first, so found in the worst order), and in Seerr.</summary>
+        private static (ShowData Shows, Gated Jellyfin) HeatEverywhere()
+        {
+            var jf = new Library("Jellyfin");
+            jf.Items.Add(Item("jf-heat", "Heat", details: "1995"));
+            var ip = new Library("BBC iPlayer");
+            ip.Items.Add(Item("ip-heat", "Heat", source: "BBC iPlayer", details: "1995"));
+            var nf = new Library("Netflix");
+            nf.Items.Add(Item("nf-heat", "Heat", source: "Netflix", details: "1995", stream: "https://www.netflix.com/watch/949"));
+            var gated = new Gated("Jellyfin", jf);
+            var seerr = new FakeSeerr();
+            seerr.Results.Add(new JellyseerrSearchResult { Id = 949, MediaType = "movie", Title = "Heat", ReleaseDate = "1995-12-15", MediaInfoStatus = 5 });
+            var data = new DataService(new List<IMediaProvider> { nf, ip, gated }, new NoHistory(), new NoWatchlist(), new MediaItemCache(), new MockMediaDataCache());
+            var search = new CatalogueSearch(data, new MockEpgService(), seerr);
+            return (new ShowData(data, seerr, search), gated);
+        }
+
+        private static CatalogueTitle Heat(string? inside = null) =>
+            ShowData.FromCard(new HomeCard(CardKind.Film, "tmdb:movie:949", "Heat", "1995", null, null, null, "Seerr", PlayVia.None)) with { PreferService = inside };
+
+        [Fact]
+        public async Task Your_library_plays_first_even_when_iplayer_answers_before_it()
+        {
+            var (shows, jf) = HeatEverywhere();
+            var seen = new List<ShowDetails>();
+            var run = shows.DetailsAsync(Heat(), d => { lock (seen) seen.Add(d); });
+            await Task.Delay(150);
+            lock (seen) Assert.Contains(seen, d => d.Title.Best?.Service == "BBC iPlayer"); // the library hasn't answered: iPlayer meanwhile
+            jf.Gate.SetResult();
+            var final = await run;
+            Assert.Equal(new[] { "Jellyfin", "BBC iPlayer", "Netflix" }, final.Title.Sources.Select(s => s.Service));
+        }
+
+        [Fact]
+        public async Task Inside_netflix_its_copy_plays_first_then_the_rest_in_rank_order()
+        {
+            var (shows, jf) = HeatEverywhere();
+            jf.Gate.SetResult();
+            var d = await shows.DetailsAsync(Heat(inside: "Netflix"));
+            Assert.Equal(new[] { "Netflix", "Jellyfin", "BBC iPlayer" }, d.Title.Sources.Select(s => s.Service));
+        }
+
+        [Fact]
+        public async Task Sources_the_warming_found_are_put_in_rank_order()
+        {
+            // The warming keeps each provider's answer; the page reads them back in the providers' order (Netflix, iPlayer, Jellyfin).
+            var (shows, jf) = HeatEverywhere();
+            jf.Gate.SetResult();
+            foreach (var lane in Enum.GetValues<ShowData.WarmLane>()) await shows.WarmAvailabilityAsync(Heat(), lane);
+            var d = await shows.DetailsAsync(Heat());
+            Assert.Equal(new[] { "Jellyfin", "BBC iPlayer", "Netflix" }, d.Title.Sources.Select(s => s.Service));
+            var (inside, jf2) = HeatEverywhere();
+            jf2.Gate.SetResult();
+            foreach (var lane in Enum.GetValues<ShowData.WarmLane>()) await inside.WarmAvailabilityAsync(Heat(inside: "Netflix"), lane);
+            Assert.Equal(new[] { "Netflix", "Jellyfin", "BBC iPlayer" }, (await inside.DetailsAsync(Heat(inside: "Netflix"))).Title.Sources.Select(s => s.Service));
         }
 
         [Fact]

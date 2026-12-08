@@ -290,11 +290,7 @@ namespace Baird.NewUi.Adapters
             try
             {
                 var results = await _seerr.GetTrendingAsync(1).ConfigureAwait(false);
-                return results.Select(r => new HomeCard(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
-                        r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
-                        r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
-                        null, r.IsAvailable ? null : "get", "Seerr", PlayVia.None, Synopsis: r.Overview))
-                    .ToList();
+                return results.Select(RequestableCard).ToList();
             }
             catch (Exception ex) { Console.WriteLine($"[HomeData] Discover failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
         }
@@ -322,6 +318,12 @@ namespace Baird.NewUi.Adapters
             }
             return merged;
         }
+
+        /// <summary>
+        /// A Seerr result as a card that says whether it can be requested: "get" unless it's in the library. Without the badge a
+        /// card from Seerr reads as already requested (<see cref="Deletion.SeerrOf"/>), so its actions would offer to discard it.
+        /// </summary>
+        internal static HomeCard RequestableCard(JellyseerrSearchResult r) => SeerrCard(r) with { Badge = r.IsAvailable ? null : "get" };
 
         /// <summary>A Seerr result as a card: no badge, nothing to play.</summary>
         internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
@@ -493,6 +495,13 @@ namespace Baird.NewUi.Adapters
     {
         private readonly IDataService _data;
         public HistoryWriter(IDataService data) => _data = data;
+
+        /// <summary>A trailer plays from YouTube: nothing in the catalogue to resume, so it stays out of watch history.</summary>
+        public const string TrailerItemPrefix = "trailer:";
+
+        /// <summary>Whether playing this item leaves progress behind. Phone links and trailers aren't in any catalogue.</summary>
+        public static bool Tracks(string itemId) =>
+            !itemId.StartsWith(NewShellView.PhoneItemPrefix, StringComparison.Ordinal) && !itemId.StartsWith(TrailerItemPrefix, StringComparison.Ordinal);
 
         public async Task SaveAsync(string itemId, TimeSpan position, TimeSpan duration)
         {

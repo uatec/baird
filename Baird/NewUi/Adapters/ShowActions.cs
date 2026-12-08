@@ -5,7 +5,7 @@ using Baird.NewUi.Model;
 
 namespace Baird.NewUi.Adapters
 {
-    public enum TitleActionKind { Checking, Play, Requested, RequestSeasons, InLibrary, OnTv, Watchlist, Delete, Discard, NotAvailable }
+    public enum TitleActionKind { Checking, Play, Requested, RequestSeasons, InLibrary, Trailer, OnTv, Watchlist, Delete, Discard, NotAvailable }
 
     /// <summary>
     /// One of a show page's buttons: what it is and says, and what it acts on (the card to play, delete or discard, the
@@ -13,6 +13,9 @@ namespace Baird.NewUi.Adapters
     /// </summary>
     public sealed record TitleAction(TitleActionKind Kind, string Label, bool Primary, HomeCard? Card = null, Episode? Episode = null,
         (Channel Channel, Programme Programme)? Air = null);
+
+    /// <summary>One place a film can play from, for the "Play from…" sheet: its label, a resume hint, and the source.</summary>
+    public sealed record PlayFromEntry(string Label, string? Hint, TitleSource Source);
 
     /// <summary>
     /// The show page's rules, without a screen: which buttons a show or film has, and the cards it plays. The TV's show
@@ -29,10 +32,11 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>
         /// The buttons, in order. <paramref name="inWatchlist"/> is null when the watchlist can't be read (no button for it);
-        /// <paramref name="canRequest"/> is whether Seerr can take a request for this title.
+        /// <paramref name="canRequest"/> is whether Seerr can take a request for this title; <paramref name="trailerKey"/> is a film's
+        /// YouTube trailer, when Seerr lists one.
         /// </summary>
         public static IReadOnlyList<TitleAction> For(ShowDetails d, bool checking, bool canRequest, bool? inWatchlist, Deletion? deleter,
-            (Channel Channel, Programme Programme)? onTv, DateTimeOffset now)
+            (Channel Channel, Programme Programme)? onTv, DateTimeOffset now, string? trailerKey = null)
         {
             var list = new List<TitleAction>();
             var t = d.Title;
@@ -61,6 +65,11 @@ namespace Baird.NewUi.Adapters
                 list.Add(new(TitleActionKind.InLibrary, "In your library", true));
             else if (canRequest)
                 list.Add(new(TitleActionKind.RequestSeasons, "Request…", true));
+            if (t.Kind == TitleKind.Film && trailerKey is { Length: > 0 } key)
+            {
+                if (list.Count == 0) list.Add(new(TitleActionKind.NotAvailable, "Not available", false));
+                list.Add(new(TitleActionKind.Trailer, "Trailer", false, TrailerCard(t, key)));
+            }
 
             if (onTv is { } air)
                 list.Add(new(TitleActionKind.OnTv, $"On TV {CatalogueSearch.When(air.Programme, now)} · {air.Channel.Name}", false, Air: air));
@@ -100,6 +109,36 @@ namespace Baird.NewUi.Adapters
             return new HomeCard(CardKind.Episode, EpisodeId(d, e), e.Label, sub.Length > 0 ? sub : null, e.ImageUrl,
                 e.Watched ? 1 : src?.Progress, badge, src?.Service ?? "", src?.Via ?? PlayVia.None, src?.StreamUrl, src?.Resume ?? TimeSpan.Zero, Synopsis: e.Synopsis, Show: title.Name, Code: e.Code);
         }
+
+        /// <summary>A film's YouTube trailer as a card to play in mpv. Its id is not a catalogue item, so it isn't kept in history.</summary>
+        public static HomeCard TrailerCard(CatalogueTitle t, string youTubeKey) =>
+            new(CardKind.Film, HistoryWriter.TrailerItemPrefix + youTubeKey, $"{t.Name} \u00B7 Trailer", null, t.ImageUrl, null, null,
+                "YouTube", PlayVia.Mpv, $"https://www.youtube.com/watch?v={youTubeKey}");
+
+        /// <summary>
+        /// Every place a title plays from, in <c>t.Sources</c> order (best first; the provider's own copy first inside a provider).
+        /// Outside a provider Jellyfin reads "Your library"; inside, the provider's own copy is named for it and the others say where.
+        /// </summary>
+        public static IReadOnlyList<PlayFromEntry> PlayFrom(CatalogueTitle t, Provider? provider) =>
+            t.Sources.Select(s => new PlayFromEntry(
+                provider != null
+                    ? SourceNote(s.Service, provider) ?? provider.Name
+                    : s.Service == "Jellyfin" ? "Your library" : s.Service,
+                ResumeHint(s.Resume), s)).ToList();
+
+        /// <summary>
+        /// Where something plays, inside a provider, when it isn't the provider ("From your library", "On BBC iPlayer"); null when it
+        /// is the provider's own (or there's no provider or source). The same rule as the show page's play labels.
+        /// </summary>
+        public static string? SourceNote(string? service, Provider? provider) =>
+            provider == null || service is null or "" || service == provider.Service ? null
+            : service == "Jellyfin" ? "From your library"
+            : $"On {service}";
+
+        /// <summary>"Resume from 42 min"; none under a minute in (never "Resume from 0 min").</summary>
+        private static string? ResumeHint(TimeSpan r) =>
+            r.TotalMinutes < 1 ? null
+            : r.TotalMinutes >= 60 ? $"Resume from {(int)r.TotalHours} h {r.Minutes} min" : $"Resume from {(int)r.TotalMinutes} min";
 
         /// <summary>A film's source as a card to play.</summary>
         public static HomeCard FilmCard(CatalogueTitle title, TitleSource b) =>

@@ -68,8 +68,8 @@ namespace Baird.NewUi
             var timers = new DispatcherTimers();
             var router = new EngineRouter(mpv, services.BrowserEngines);
             var playback = new PlaybackController(router, a => Dispatcher.UIThread.Post(a), timers, () => DateTimeOffset.Now,
-                // Links sent from a phone aren't in any catalogue: nothing to resume them from.
-                (id, pos, dur) => { if (!id.StartsWith(PhoneItemPrefix, StringComparison.Ordinal)) _ = history.SaveAsync(id, pos, dur); }, mpv.ConfigureForSource);
+                // Phone links and trailers aren't in any catalogue: nothing to resume them from.
+                (id, pos, dur) => { if (HistoryWriter.Tracks(id)) _ = history.SaveAsync(id, pos, dur); }, mpv.ConfigureForSource);
             // A live channel that won't load may be a wedged tuner: restart TvHeadend (rate-limited), then tune it again.
             var tuner = TunerRecovery.ForThisMachine();
             playback.LiveLoadFailed += async failed =>
@@ -116,6 +116,7 @@ namespace Baird.NewUi
             _ctx.Work = new WorkQueue(timers, warmGate);
             _ctx.WorkCostly = new WorkQueue(timers, warmGate);   // the browser's and yt-dlp's work: one job at a time, apart from the rest
             _ctx.Providers = new ProviderData(new IProviderRowSource[] { new ContinueWatchingSource(home), new SeerrProviderSource(home, services.Seerr, () => DateTimeOffset.Now) });
+            _ctx.About = new AboutData(services.Seerr);
             _ctx.Shows = new ShowData(services.Data, services.Seerr, _ctx.Search, store: _ctx.ShowStore)
             {
                 // a stale answer the viewer is looking at; what asks the browser or yt-dlp goes to its own lane
