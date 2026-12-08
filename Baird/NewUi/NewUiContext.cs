@@ -94,6 +94,8 @@ namespace Baird.NewUi
         public ProviderData? Providers { get; set; }
         /// <summary>Show pages' data and requests (null until wired: series cards then toast).</summary>
         public ShowData? Shows { get; set; }
+        /// <summary>A title's details and More like this from Seerr (null until wired: the page shows nothing extra).</summary>
+        public AboutData? About { get; set; }
         /// <summary>The queue for background data work (show refreshes; warming later), paced by the warm gate. Null until wired.</summary>
         public Adapters.WorkQueue? Work { get; set; }
         /// <summary>The second lane for background work that drives the browser or yt-dlp, so it never holds up <see cref="Work"/>.</summary>

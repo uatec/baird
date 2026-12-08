@@ -276,11 +276,7 @@ namespace Baird.NewUi.Adapters
             try
             {
                 var results = await _seerr.GetTrendingAsync(1).ConfigureAwait(false);
-                return results.Select(r => new HomeCard(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
-                        r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
-                        r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
-                        null, r.IsAvailable ? null : "get", "Seerr", PlayVia.None, Synopsis: r.Overview))
-                    .ToList();
+                return results.Select(r => SeerrCard(r) with { Badge = r.IsAvailable ? null : "get" }).ToList();
             }
             catch (Exception ex) { Console.WriteLine($"[HomeData] Discover failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
         }
