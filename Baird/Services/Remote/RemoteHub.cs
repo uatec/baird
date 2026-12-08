@@ -45,9 +45,9 @@ namespace Baird.Services.Remote
         private byte[]? _lastState;
         private int _generation;
 
-        /// <param name="onCommand">Keys, typing and seeking.</param>
+        /// <param name="onCommand">Keys, typing, seeking and Now playing's buttons.</param>
         /// <param name="onRequest">
-        /// The phone app's requests (search, show, play, action), with the phone to answer. Called on the phone's reading thread, in
+        /// The phone app's requests (search, show, play, action, season, nowplaying), with the phone to answer. Called on the phone's reading thread, in
         /// the order they came, so it should start the work and return; without it they are ignored.
         /// </param>
         public RemoteHub(Action<RemoteCommand> onCommand, Action<IPhoneLink, RemoteCommand>? onRequest = null)
@@ -132,7 +132,7 @@ namespace Baird.Services.Remote
             try { command = RemoteProtocol.Parse(message); }
             catch (Exception) { return; } // junk (a lone surrogate, say) is ignored like any other
             if (command == null) return;
-            if (command is SearchRequest or ShowRequest or PlayRequest or ActionRequest or SeasonRequest)
+            if (command is SearchRequest or ShowRequest or PlayRequest or ActionRequest or SeasonRequest or NowPlayingRequest)
             {
                 try { _onRequest?.Invoke(phone, command); }
                 catch (Exception ex) { Console.WriteLine($"[Remote] Handling {command} failed: {ex.Message}"); }
@@ -164,6 +164,15 @@ namespace Baird.Services.Remote
             var message = Encoding.UTF8.GetBytes(RemoteProtocol.Serialize(state));
             Phone[] phones;
             lock (_gate) { _lastState = message; phones = _phones.ToArray(); }
+            foreach (var phone in phones) _ = SendAsync(phone, message);
+        }
+
+        /// <summary>A message for every phone now (a toast), not kept for phones that connect later.</summary>
+        public void SendAll(string json)
+        {
+            var message = Encoding.UTF8.GetBytes(json);
+            Phone[] phones;
+            lock (_gate) phones = _phones.ToArray();
             foreach (var phone in phones) _ = SendAsync(phone, message);
         }
 

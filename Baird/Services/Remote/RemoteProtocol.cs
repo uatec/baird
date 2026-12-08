@@ -28,6 +28,27 @@ namespace Baird.Services.Remote
     /// <summary>Jump to a point on the scrub bar (0 = left end, 1 = right end).</summary>
     public sealed record SeekCommand(double Fraction) : RemoteCommand;
 
+    /// <summary>One of Now playing's buttons for what plays (those the TV hides in its info bar and hold-OK menu).</summary>
+    public abstract record NowPlayingButton : RemoteCommand;
+
+    /// <summary>Now playing's Subtitles button: on or off, as the TV's info bar does.</summary>
+    public sealed record SubtitlesCommand : NowPlayingButton;
+
+    /// <summary>Now playing's Audio button: the next audio track (with one track, the phones are told so).</summary>
+    public sealed record AudioCommand : NowPlayingButton;
+
+    /// <summary>Now playing's Start over (on demand).</summary>
+    public sealed record StartOverCommand : NowPlayingButton;
+
+    /// <summary>Now playing's Stop: what the TV's own Stop does.</summary>
+    public sealed record StopCommand : NowPlayingButton;
+
+    /// <summary>Now playing's Jump to live (live TV watched behind live).</summary>
+    public sealed record JumpToLiveCommand : NowPlayingButton;
+
+    /// <summary>Now playing's lists (Up next, More from, what's next and on elsewhere, Continue watching, Watchlist).</summary>
+    public sealed record NowPlayingRequest(int Id) : RemoteCommand;
+
     /// <summary>The phone app's search: results stream back as <c>results</c> messages with the same id.</summary>
     public sealed record SearchRequest(int Id, string Query) : RemoteCommand;
 
@@ -52,8 +73,20 @@ namespace Baird.Services.Remote
     /// </summary>
     public sealed record InputEcho(string Kind, string Text, string? Hint, bool IsError = false);
 
-    /// <summary>What the phone shows: what is playing, its scrub bar (null when nothing is playing) and the TV's current input, if any.</summary>
-    public sealed record RemoteState(string? Title, string? Subtitle, bool Paused, ScrubBar? Bar, InputEcho? Input = null);
+    /// <summary>
+    /// What Now playing on the phone shows beyond the title and bar, and which of its buttons the TV offers for this playback.
+    /// <paramref name="Kind"/>: "vod", "live" or "youtube". <paramref name="Ref"/>: what is playing, for its page and to tell when a
+    /// play from the phone has started. <paramref name="EndsAt"/>: "HH:mm". <paramref name="SubtitlesOn"/> and <paramref name="Audio"/>
+    /// (the track's label): null when not offered. <paramref name="Channel"/>: the live channel's name.
+    /// </summary>
+    public sealed record NowPlayingInfo(string Kind, string? Ref, string? Subtitle, string? EndsAt, bool? SubtitlesOn, string? Audio, bool CanStartOver,
+        bool CanJumpToLive, string? Channel);
+
+    /// <summary>
+    /// What the phone shows: what is playing, its scrub bar (null when nothing is playing), the TV's current input, if any, and Now
+    /// playing's details (null when nothing is playing).
+    /// </summary>
+    public sealed record RemoteState(string? Title, string? Subtitle, bool Paused, ScrubBar? Bar, InputEcho? Input = null, NowPlayingInfo? NowPlaying = null);
 
     /// <summary>The JSON the phone and Baird exchange over the remote's WebSocket.</summary>
     public static class RemoteProtocol
@@ -133,6 +166,18 @@ namespace Baird.Services.Remote
                             ? new SeasonRequest(seid, seref, senum) : null;
                     case "action":
                         return ParseAction(root);
+                    case "nowplaying":
+                        return TryId(root, out var nid) ? new NowPlayingRequest(nid) : null;
+                    case "subtitles":
+                        return new SubtitlesCommand();
+                    case "audio":
+                        return new AudioCommand();
+                    case "startover":
+                        return new StartOverCommand();
+                    case "stop":
+                        return new StopCommand();
+                    case "live":
+                        return new JumpToLiveCommand();
                     default:
                         return null;
                 }
@@ -221,6 +266,36 @@ namespace Baird.Services.Remote
                     w.WriteEndObject();
                 }
                 else w.WriteNull("input");
+                if (s.NowPlaying is { } n)
+                {
+                    w.WriteStartObject("nowPlaying");
+                    w.WriteString("kind", n.Kind);
+                    w.WriteString("ref", n.Ref);
+                    w.WriteString("subtitle", n.Subtitle);
+                    w.WriteString("endsAt", n.EndsAt);
+                    if (n.SubtitlesOn is { } on) w.WriteBoolean("subtitlesOn", on);
+                    else w.WriteNull("subtitlesOn");
+                    w.WriteString("audio", n.Audio);
+                    w.WriteBoolean("canStartOver", n.CanStartOver);
+                    w.WriteBoolean("canJumpToLive", n.CanJumpToLive);
+                    w.WriteString("channel", n.Channel);
+                    w.WriteEndObject();
+                }
+                else w.WriteNull("nowPlaying");
+                w.WriteEndObject();
+            }
+            return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        }
+
+        /// <summary>Something for the phones to show briefly, as the TV would toast it ("There's only one audio track").</summary>
+        public static string Toast(string message)
+        {
+            using var stream = new MemoryStream();
+            using (var w = new Utf8JsonWriter(stream))
+            {
+                w.WriteStartObject();
+                w.WriteString("t", "toast");
+                w.WriteString("message", message);
                 w.WriteEndObject();
             }
             return System.Text.Encoding.UTF8.GetString(stream.ToArray());

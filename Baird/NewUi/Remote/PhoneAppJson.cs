@@ -24,6 +24,16 @@ namespace Baird.NewUi.Remote
     public sealed record PhoneShow(string Ref, string Title, int? Year, string? Service, string? Synopsis, bool Art, IReadOnlyList<PhoneAction> Actions,
         IReadOnlyList<PhoneSeason> Seasons, string? Focus, IReadOnlyList<int> MissingSeasons);
 
+    /// <summary>Now playing's "More from": the season being watched, or a YouTube channel's newest videos, under its name.</summary>
+    public sealed record PhoneMoreFrom(string Title, IReadOnlyList<PhoneItem> Items);
+
+    /// <summary>A programme later on the channel being watched: its start ("HH:mm") and title (nothing to tap).</summary>
+    public sealed record PhoneListing(string Time, string Title);
+
+    /// <summary>Now playing's lists; a row the TV doesn't hold is empty (the phone leaves it out).</summary>
+    public sealed record PhoneNowPlaying(PhoneItem? UpNext, PhoneMoreFrom? MoreFrom, IReadOnlyList<PhoneListing> NextOnChannel, IReadOnlyList<PhoneItem> OnNowElsewhere,
+        IReadOnlyList<PhoneItem> ContinueWatching, IReadOnlyList<PhoneItem> Watchlist);
+
     /// <summary>The phone app's messages from Baird (numbers always finite, so always valid JSON).</summary>
     public static class PhoneAppJson
     {
@@ -88,14 +98,46 @@ namespace Baird.NewUi.Remote
             w.WriteEndArray();
         });
 
-        /// <summary>The end of a play or an action (or a request that failed). <paramref name="confirm"/>: the question to ask before trying again with confirmed.</summary>
-        public static string Done(int id, bool ok, string message, string? confirm = null) => Write(w =>
+        /// <summary>
+        /// The end of a play or an action (or a request that failed). <paramref name="confirm"/>: the question to ask before trying again
+        /// with confirmed. <paramref name="started"/>: the ref of what began playing (Now playing's ref once the TV is on it), or null.
+        /// </summary>
+        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null) => Write(w =>
         {
             w.WriteString("t", "done");
             w.WriteNumber("id", id);
             w.WriteBoolean("ok", ok);
             w.WriteString("message", message);
             w.WriteString("confirm", confirm);
+            w.WriteString("started", started);
+        });
+
+        public static string NowPlaying(int id, PhoneNowPlaying n) => Write(w =>
+        {
+            w.WriteString("t", "nowplaying");
+            w.WriteNumber("id", id);
+            w.WritePropertyName("upNext");
+            if (n.UpNext != null) Item(w, n.UpNext); else w.WriteNullValue();
+            if (n.MoreFrom is { } more)
+            {
+                w.WriteStartObject("moreFrom");
+                w.WriteString("title", more.Title);
+                Items(w, "items", more.Items);
+                w.WriteEndObject();
+            }
+            else w.WriteNull("moreFrom");
+            w.WriteStartArray("nextOnChannel");
+            foreach (var p in n.NextOnChannel)
+            {
+                w.WriteStartObject();
+                w.WriteString("time", p.Time);
+                w.WriteString("title", p.Title);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            Items(w, "onNowElsewhere", n.OnNowElsewhere);
+            Items(w, "continueWatching", n.ContinueWatching);
+            Items(w, "watchlist", n.Watchlist);
         });
 
         private static void Items(Utf8JsonWriter w, string name, IReadOnlyList<PhoneItem> items)

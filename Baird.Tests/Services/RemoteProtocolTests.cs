@@ -166,6 +166,53 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void Parses_now_playing_controls_and_request()
+        {
+            Assert.Equal(new SubtitlesCommand(), RemoteProtocol.Parse("""{"t":"subtitles"}"""));
+            Assert.Equal(new AudioCommand(), RemoteProtocol.Parse("""{"t":"audio"}"""));
+            Assert.Equal(new StartOverCommand(), RemoteProtocol.Parse("""{"t":"startover"}"""));
+            Assert.Equal(new StopCommand(), RemoteProtocol.Parse("""{"t":"stop"}"""));
+            Assert.Equal(new JumpToLiveCommand(), RemoteProtocol.Parse("""{"t":"live"}"""));
+            Assert.Equal(new NowPlayingRequest(4), RemoteProtocol.Parse("""{"t":"nowplaying","id":4}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"nowplaying"}"""));          // no id
+            Assert.Null(RemoteProtocol.Parse("""{"t":"nowplaying","id":"4"}"""));
+        }
+
+        [Fact]
+        public void Serialize_now_playing()
+        {
+            var info = new NowPlayingInfo("live", "abc", "Channel 4 · 104", "21:15", false, null, false, true, "Channel 4");
+            using var doc = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("Bake Off", "Channel 4", false, null, NowPlaying: info)));
+            var n = doc.RootElement.GetProperty("nowPlaying");
+            Assert.Equal("live", n.GetProperty("kind").GetString());
+            Assert.Equal("abc", n.GetProperty("ref").GetString());
+            Assert.Equal("Channel 4 · 104", n.GetProperty("subtitle").GetString());
+            Assert.Equal("21:15", n.GetProperty("endsAt").GetString());
+            Assert.False(n.GetProperty("subtitlesOn").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, n.GetProperty("audio").ValueKind); // not offered
+            Assert.False(n.GetProperty("canStartOver").GetBoolean());
+            Assert.True(n.GetProperty("canJumpToLive").GetBoolean());
+            Assert.Equal("Channel 4", n.GetProperty("channel").GetString());
+
+            var offered = new NowPlayingInfo("vod", null, null, null, null, "English", true, false, null);
+            using var vod = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("Loki", null, false, null, NowPlaying: offered)));
+            var v = vod.RootElement.GetProperty("nowPlaying");
+            Assert.Equal(JsonValueKind.Null, v.GetProperty("subtitlesOn").ValueKind); // not offered
+            Assert.Equal("English", v.GetProperty("audio").GetString());
+
+            using var none = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState(null, null, false, null)));
+            Assert.Equal(JsonValueKind.Null, none.RootElement.GetProperty("nowPlaying").ValueKind);
+        }
+
+        [Fact]
+        public void Toast_message()
+        {
+            using var doc = JsonDocument.Parse(RemoteProtocol.Toast("There's only one audio track"));
+            Assert.Equal("toast", doc.RootElement.GetProperty("t").GetString());
+            Assert.Equal("There's only one audio track", doc.RootElement.GetProperty("message").GetString());
+        }
+
+        [Fact]
         public void Serialize_nothing_playing()
         {
             using var doc = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState(null, null, false, null)));

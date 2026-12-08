@@ -148,7 +148,8 @@ namespace Baird.NewUi.Adapters
                 best?.Via ?? PlayVia.None, best?.StreamUrl, best?.Resume ?? TimeSpan.Zero, Synopsis: t.Synopsis, Title: t);
         }
 
-        private static HomeCard ChannelCard(Channel c, Programme? p, DateTimeOffset now) =>
+        /// <summary>A channel as search lists it: what's on now under its name.</summary>
+        internal static HomeCard ChannelCard(Channel c, Programme? p, DateTimeOffset now) =>
             new(CardKind.Channel, c.Id, $"{c.Number}  {c.Name}", p?.Title, c.LogoUrl, p?.ProgressAt(now), "live", "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
 
         // ------------------------------------------------------------------ asking each source

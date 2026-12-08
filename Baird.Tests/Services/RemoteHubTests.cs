@@ -101,6 +101,31 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Now_playing_is_a_request_and_its_controls_are_commands()
+        {
+            var ws = await ConnectAsync();
+            await SendAsync(ws, """{"t":"nowplaying","id":3}""");
+            Assert.True(_requests.TryTake(out var got, Wait), "no request arrived");
+            Assert.Equal(new NowPlayingRequest(3), got.Request);
+            await SendAsync(ws, """{"t":"stop"}""");
+            Assert.Equal(new StopCommand(), NextCommand());
+        }
+
+        [Fact]
+        public async Task Send_all_reaches_every_phone_but_is_not_kept_for_new_ones()
+        {
+            var a = await ConnectAsync();
+            var b = await ConnectAsync();
+            await UntilCountAsync(2);
+            _hub.SendAll("""{"t":"toast","message":"hi"}""");
+            Assert.Equal("""{"t":"toast","message":"hi"}""", (await ReceiveAsync(a)).Text);
+            Assert.Equal("""{"t":"toast","message":"hi"}""", (await ReceiveAsync(b)).Text);
+            _hub.Broadcast(new RemoteState("A", null, false, null));
+            var c = await ConnectAsync();
+            Assert.Contains("\"t\":\"state\"", (await ReceiveAsync(c)).Text); // the state, not the toast
+        }
+
+        [Fact]
         public async Task Unpaired_token_is_refused() =>
             await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync("nope"));
 

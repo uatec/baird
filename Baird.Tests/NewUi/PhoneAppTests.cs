@@ -44,13 +44,16 @@ namespace Baird.Tests.NewUi
 
         private sealed record Rig(PhoneApp App, Link Link, Player Player, CatalogueTests.World World);
 
-        private static Rig Build(CatalogueSearch? search = null, params CatalogueTests.Library[] extra)
+        private static Rig Build(CatalogueSearch? search = null, params CatalogueTests.Library[] extra) => Build(null, search, extra);
+
+        private static Rig Build(INowPlayingSource? nowPlaying, CatalogueSearch? search = null, params CatalogueTests.Library[] extra)
         {
             var w = CatalogueTests.Build(extra);
             var s = search ?? w.Search;
             var shows = search == null ? w.Shows : new ShowData(w.Data, w.Seerr, s);
             var player = new Player();
-            var app = new PhoneApp(s, shows, new Deletion(w.Data, w.Seerr, s), () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs());
+            var app = new PhoneApp(s, shows, new Deletion(w.Data, w.Seerr, s), () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs(),
+                nowPlaying);
             return new Rig(app, new Link(), player, w);
         }
 
@@ -444,6 +447,267 @@ namespace Baird.Tests.NewUi
                 Assert.False(done.GetProperty("ok").GetBoolean());
                 Assert.Equal("That's out of date — search again", done.GetProperty("message").GetString());
             }
+        }
+
+        // ------------------------------------------------------------------ now playing
+        /// <summary>What the TV holds, as a test sets it; reading it never fetches anything.</summary>
+        private sealed class Source : INowPlayingSource
+        {
+            public HomeCard? Current { get; set; }
+            public IReadOnlyList<HomeCard> Following { get; set; } = Array.Empty<HomeCard>();
+            public ShowDetails? CurrentShow { get; set; }
+            public Programme? Programme { get; set; }
+            public IReadOnlyList<Programme> NextOnChannel { get; set; } = Array.Empty<Programme>();
+            public IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere { get; set; } = Array.Empty<(Channel, Programme)>();
+            public IReadOnlyList<(Channel Channel, Programme Programme)> OnNowElsewhere(int max) => Elsewhere.Take(max).ToList();
+            public IReadOnlyList<HomeCard>? HeldUpNext { get; set; }
+            public IReadOnlyList<HomeCard>? HeldWatchlist { get; set; }
+            public bool? SubtitlesOn { get; set; } = true;
+            public bool CanCycleAudio { get; set; } = true;
+            public string? AudioLabel { get; set; }
+            public TimeSpan? Remaining { get; set; }
+            public TimeSpan BehindLive { get; set; }
+        }
+
+        private static HomeCard Film(string id, string name) =>
+            new(CardKind.Film, id, name, null, null, null, null, "Jellyfin", PlayVia.Mpv, $"http://stream/{id}");
+
+        private static HomeCard Live(Channel c) =>
+            new(CardKind.Channel, c.Id, $"{c.Number}  {c.Name}", null, null, null, "playing", "TV", PlayVia.Mpv, c.StreamUrl, Channel: c);
+
+        private static async Task<JsonElement> NowPlayingAsync(Rig rig, int id)
+        {
+            await rig.App.HandleAsync(rig.Link, new NowPlayingRequest(id));
+            return rig.Link.Last("nowplaying", id);
+        }
+
+        private static List<string> Titles(JsonElement items) => items.EnumerateArray().Select(i => i.GetProperty("title").GetString()!).ToList();
+
+        /// <summary>The Simpsons' page as the TV's show page has it, and its playable episodes as Up next follows them.</summary>
+        private static async Task<(ShowDetails Show, List<HomeCard> Following)> SimpsonsAsync(Rig rig)
+        {
+            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var d = await rig.World.Shows.DetailsAsync(series);
+            var following = d.Seasons.SelectMany(s => s.Episodes).Where(e => e.State == EpisodeState.Available && e.Source != null)
+                .Select(e => ShowActions.EpisodeCard(d, e)).ToList();
+            return (d, following);
+        }
+
+        [Fact]
+        public async Task Nothing_playing_answers_rows_only()
+        {
+            var src = new Source
+            {
+                Following = new[] { Film("x", "Stale") },
+                NextOnChannel = new[] { new Programme("p", "ch4", "Hollyoaks", null, null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1)) },
+                HeldUpNext = new[] { Film("alien", "Alien") },
+                HeldWatchlist = new[] { new HomeCard(CardKind.Series, "simp", "The Simpsons", null, null, null, null, "Jellyfin", PlayVia.None) },
+            };
+            var rig = Build(src);
+            Assert.Null(rig.App.NowPlayingOf());
+            var np = await NowPlayingAsync(rig, 1);
+            Assert.Equal(JsonValueKind.Null, np.GetProperty("upNext").ValueKind);
+            Assert.Equal(JsonValueKind.Null, np.GetProperty("moreFrom").ValueKind);
+            Assert.Empty(np.GetProperty("nextOnChannel").EnumerateArray());
+            Assert.Empty(np.GetProperty("onNowElsewhere").EnumerateArray());
+            Assert.Equal(new[] { "Alien" }, Titles(np.GetProperty("continueWatching")));
+            var series = Assert.Single(np.GetProperty("watchlist").EnumerateArray());
+            Assert.Equal("series", series.GetProperty("kind").GetString());
+
+            // The rows' items are search items: play and show work on them unchanged.
+            var done = await DoneAsync(rig, new PlayRequest(2, np.GetProperty("continueWatching")[0].GetProperty("ref").GetString()!), 2);
+            Assert.True(done.GetProperty("ok").GetBoolean());
+            Assert.Equal("alien", Assert.Single(rig.Player.Played).Id);
+            var page = await ShowAsync(rig, 3, series.GetProperty("ref").GetString()!);
+            Assert.Equal("The Simpsons", page.GetProperty("title").GetString());
+
+            // Rows Home doesn't hold are left out.
+            src.HeldUpNext = null;
+            src.HeldWatchlist = null;
+            var bare = await NowPlayingAsync(rig, 4);
+            Assert.Empty(bare.GetProperty("continueWatching").EnumerateArray());
+            Assert.Empty(bare.GetProperty("watchlist").EnumerateArray());
+        }
+
+        [Fact]
+        public void Capabilities_follow_the_source()
+        {
+            var src = new Source { Current = Film("alien", "Alien"), Remaining = TimeSpan.FromMinutes(30), CanCycleAudio = false };
+            var rig = Build(src);
+            var vod = rig.App.NowPlayingOf()!;
+            Assert.Equal("vod", vod.Kind);
+            Assert.Null(vod.Audio);                 // the source can't change track: no Audio button
+            Assert.True(vod.SubtitlesOn);
+            Assert.True(vod.CanStartOver);
+            Assert.False(vod.CanJumpToLive);
+            Assert.Null(vod.Channel);
+            Assert.Equal("Jellyfin", vod.Subtitle);
+            Assert.Matches(@"^\d\d:\d\d$", vod.EndsAt!);
+
+            src.CanCycleAudio = true;
+            Assert.Equal("Audio", rig.App.NowPlayingOf()!.Audio); // offered, track not known yet
+            src.AudioLabel = "English";
+            src.SubtitlesOn = null;
+            var offered = rig.App.NowPlayingOf()!;
+            Assert.Equal("English", offered.Audio);
+            Assert.Null(offered.SubtitlesOn);       // not offered for this source
+            src.Remaining = null;
+            Assert.Null(rig.App.NowPlayingOf()!.EndsAt); // length not known
+
+            var ch4 = CatalogueTests.Channels[1];
+            var end = DateTimeOffset.UtcNow.AddMinutes(20);
+            src.Current = Live(ch4);
+            src.Programme = new Programme("e1", "ch4", "The Simpsons", null, null, DateTimeOffset.UtcNow.AddMinutes(-10), end);
+            var live = rig.App.NowPlayingOf()!;
+            Assert.Equal("live", live.Kind);
+            Assert.False(live.CanStartOver);       // the TV offers no Start over on live
+            Assert.False(live.CanJumpToLive);      // at live already
+            Assert.Equal("Channel 4", live.Channel);
+            Assert.Equal("Channel 4 · 104", live.Subtitle);
+            Assert.Equal(end.ToLocalTime().ToString("HH:mm"), live.EndsAt);
+            src.BehindLive = TimeSpan.FromMinutes(4);
+            Assert.True(rig.App.NowPlayingOf()!.CanJumpToLive);
+            src.BehindLive = TimeSpan.FromSeconds(20);  // the TV calls that live too
+            Assert.False(rig.App.NowPlayingOf()!.CanJumpToLive);
+        }
+
+        [Fact]
+        public async Task Up_next_is_the_following_episode()
+        {
+            var src = new Source();
+            var rig = Build(src);
+            var (show, following) = await SimpsonsAsync(rig);
+            Assert.True(following.Count >= 2);
+            src.Current = following[0];
+            src.CurrentShow = show;
+            src.Following = following;
+            var np = await NowPlayingAsync(rig, 1);
+            var next = np.GetProperty("upNext");
+            Assert.Equal(following[1].Label, next.GetProperty("title").GetString());
+            Assert.Equal("episode", next.GetProperty("kind").GetString());
+
+            // More from: the season being watched, the playing episode marked.
+            var season = show.Seasons.First(s => s.Episodes.Any(e => ShowActions.EpisodeCard(show, e).Id == following[0].Id));
+            var more = np.GetProperty("moreFrom");
+            Assert.Equal(season.Label, more.GetProperty("title").GetString());
+            Assert.Equal(season.Episodes.Select(e => e.Label), Titles(more.GetProperty("items")));
+            Assert.Equal("playing", more.GetProperty("items")[0].GetProperty("badge").GetString());
+
+            // Play next plays it from its show, as the show page's rows do (so Up next carries on).
+            var done = await DoneAsync(rig, new PlayRequest(2, next.GetProperty("ref").GetString()!), 2);
+            Assert.True(done.GetProperty("ok").GetBoolean());
+            Assert.Equal(following[1].Id, Assert.Single(rig.Player.Played).Id);
+            Assert.Same(show, Assert.Single(rig.Player.PlayedFrom));
+
+            src.Current = following[^1];
+            Assert.Equal(JsonValueKind.Null, (await NowPlayingAsync(rig, 3)).GetProperty("upNext").ValueKind);
+        }
+
+        [Fact]
+        public async Task More_from_YouTube_is_the_channel_newest()
+        {
+            var now = DateTimeOffset.UtcNow;
+            var videos = Enumerable.Range(1, 12).Select(n => new Episode(1, n, $"Video {n}", $"{n} days ago · 12 min", null, EpisodeState.Available,
+                new TitleSource("YouTube", $"yt{n}", PlayVia.Mpv, $"http://yt/{n}"), Published: now.AddDays(-n))).ToList();
+            var title = new CatalogueTitle("Series:tomscott", TitleKind.Series, "Tom Scott", null, null, null,
+                new[] { new TitleSource("YouTube", "tomscott", PlayVia.None) });
+            var channel = new ShowDetails(title, new[] { new Season(1, "All videos", SeasonState.Available, "YouTube", videos) });
+            var src = new Source { CurrentShow = channel, Current = ShowActions.EpisodeCard(channel, videos[0]) };
+            var rig = Build(src);
+
+            var info = rig.App.NowPlayingOf()!;
+            Assert.Equal("youtube", info.Kind);
+            Assert.Equal("Tom Scott · YouTube · Yesterday", info.Subtitle);
+
+            var more = (await NowPlayingAsync(rig, 1)).GetProperty("moreFrom");
+            Assert.Equal("Tom Scott", more.GetProperty("title").GetString());
+            Assert.Equal(Enumerable.Range(2, 10).Select(n => $"Video {n}"), Titles(more.GetProperty("items"))); // not the one playing; ten at most
+            Assert.Equal("2 days ago · 12 min", more.GetProperty("items")[0].GetProperty("sub").GetString());
+        }
+
+        [Fact]
+        public async Task Rows_are_read_not_fetched()
+        {
+            var src = new Source();
+            var rig = Build(src);
+            var (show, following) = await SimpsonsAsync(rig);
+            src.Current = following[0];
+            src.CurrentShow = show;
+            src.Following = following;
+            src.HeldUpNext = new[] { Film("alien", "Alien") };
+            src.HeldWatchlist = new[] { new HomeCard(CardKind.Series, "simp", "The Simpsons", null, null, null, null, "Jellyfin", PlayVia.None) };
+            var w = rig.World;
+            int Calls() => w.Jellyfin.SearchCalls + w.Jellyfin.ChildrenCalls + w.Jellyfin.ItemCalls + w.IPlayer.SearchCalls + w.IPlayer.ChildrenCalls
+                + w.IPlayer.ItemCalls + w.Seerr.SearchCalls + w.Seerr.StatusCalls;
+            var before = Calls();
+            var np = await NowPlayingAsync(rig, 1);
+            Assert.Equal(before, Calls());
+            Assert.NotEmpty(np.GetProperty("continueWatching").EnumerateArray());
+            Assert.NotEmpty(np.GetProperty("watchlist").EnumerateArray());
+            Assert.Equal(JsonValueKind.Object, np.GetProperty("upNext").ValueKind);
+            Assert.DoesNotContain("http", string.Join("\n", rig.Link.Sent));
+        }
+
+        [Fact]
+        public async Task Live_lists_whats_next_and_whats_on_elsewhere()
+        {
+            var now = DateTimeOffset.UtcNow;
+            var (ch1, ch4) = (CatalogueTests.Channels[0], CatalogueTests.Channels[1]);
+            var later = new Programme("e2", "ch4", "Hollyoaks", null, null, now.AddMinutes(20), now.AddMinutes(50));
+            var src = new Source
+            {
+                Current = Live(ch4),
+                NextOnChannel = new[] { later },
+                Elsewhere = new[] { (ch1, new Programme("e3", "ch1", "News", null, null, now.AddMinutes(-10), now.AddMinutes(20))) },
+            };
+            var rig = Build(src);
+            var np = await NowPlayingAsync(rig, 1);
+            var next = Assert.Single(np.GetProperty("nextOnChannel").EnumerateArray());
+            Assert.Equal("Hollyoaks", next.GetProperty("title").GetString());
+            Assert.Equal(later.Start.ToLocalTime().ToString("HH:mm"), next.GetProperty("time").GetString());
+            var news = Assert.Single(np.GetProperty("onNowElsewhere").EnumerateArray());
+            Assert.Equal("channel", news.GetProperty("kind").GetString());
+            Assert.Equal("News", news.GetProperty("sub").GetString());
+            Assert.Equal(JsonValueKind.Null, np.GetProperty("moreFrom").ValueKind);
+            var done = await DoneAsync(rig, new PlayRequest(2, news.GetProperty("ref").GetString()!), 2);
+            Assert.True(done.GetProperty("ok").GetBoolean());
+            Assert.Equal("ch1", Assert.Single(rig.Player.Watched).Id);
+        }
+
+        [Fact]
+        public async Task Play_reply_names_what_started()
+        {
+            var src = new Source();
+            var rig = Build(src);
+            var alien = await SearchAsync(rig, 1, "alien");
+            var done = await DoneAsync(rig, new PlayRequest(2, RefOf(alien, "Alien")), 2);
+            var started = done.GetProperty("started").GetString();
+            Assert.Matches("^[0-9a-f]{16}$", started!);
+            src.Current = Assert.Single(rig.Player.Played); // the TV is now playing it
+            Assert.Equal(started, rig.App.NowPlayingOf()!.Ref);
+
+            // An episode from its page: the same, with the page known.
+            var (show, following) = await SimpsonsAsync(rig);
+            var page = await ShowAsync(rig, 3, RefOf(await SearchAsync(rig, 4, "simpsons"), "The Simpsons"));
+            var e2 = page.GetProperty("seasons")[0].GetProperty("episodes")[1].GetProperty("ref").GetString()!;
+            var episode = await DoneAsync(rig, new PlayRequest(5, e2), 5);
+            src.Current = rig.Player.Played[^1];
+            src.CurrentShow = show;
+            Assert.Equal(episode.GetProperty("started").GetString(), rig.App.NowPlayingOf()!.Ref);
+
+            // A channel: its ref, as search gave it.
+            var ch = await SearchAsync(rig, 6, "104");
+            var chRef = ch.GetProperty("top").GetProperty("ref").GetString();
+            var watch = await DoneAsync(rig, new PlayRequest(7, chRef!), 7);
+            Assert.Equal(chRef, watch.GetProperty("started").GetString());
+            src.Current = Live(CatalogueTests.Channels[1]);
+            Assert.Equal(chRef, rig.App.NowPlayingOf()!.Ref);
+
+            // Nothing started: null.
+            var severance = await SearchAsync(rig, 8, "severance");
+            var refused = await DoneAsync(rig, new PlayRequest(9, RefOf(severance, "Severance")), 9);
+            Assert.False(refused.GetProperty("ok").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, refused.GetProperty("started").ValueKind);
         }
 
         [Fact]

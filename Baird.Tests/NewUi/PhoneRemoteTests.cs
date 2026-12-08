@@ -133,6 +133,93 @@ namespace Baird.Tests.NewUi
             Assert.Empty(r.Seeks);
         }
 
+        private sealed class Controls
+        {
+            public readonly List<string> Calls = new();
+            public string? Audio;
+            public NowPlayingControls Of() => new(() => Calls.Add("subtitles"), () => { Calls.Add("audio"); return Audio; },
+                () => Calls.Add("startover"), () => Calls.Add("stop"), () => Calls.Add("live"));
+        }
+
+        [Fact]
+        public void Now_playing_controls_reach_the_tv()
+        {
+            var r = new Recorder();
+            var c = new Controls { Audio = "English" };
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                controls: c.Of());
+            var said = new List<string>();
+            remote.SendToPhones = said.Add;
+            foreach (var cmd in new RemoteCommand[] { new SubtitlesCommand(), new AudioCommand(), new StartOverCommand(), new StopCommand(), new JumpToLiveCommand() })
+                remote.Handle(cmd);
+            Assert.Equal(new[] { "subtitles", "audio", "startover", "stop", "live" }, c.Calls);
+            Assert.Empty(said); // a new track shows on the phone's Audio button; only "one track" is said
+        }
+
+        [Fact]
+        public void Audio_with_one_track_says_so_on_the_phones()
+        {
+            var r = new Recorder();
+            var c = new Controls { Audio = null };
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                controls: c.Of());
+            var said = new List<string>();
+            remote.SendToPhones = said.Add;
+            remote.Handle(new AudioCommand());
+            Assert.Equal(new[] { RemoteProtocol.Toast("There's only one audio track") }, said);
+        }
+
+        [Fact]
+        public void Now_playing_controls_that_only_wake_the_tv_do_nothing_else()
+        {
+            var r = new Recorder();
+            var c = new Controls();
+            var asleep = true;
+            var wakes = 0;
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                () => { wakes++; var woke = asleep; asleep = false; return woke; }, c.Of());
+            remote.SendToPhones = _ => { };
+            remote.Handle(new StopCommand());      // wakes the TV: not stopped
+            remote.Handle(new SubtitlesCommand());
+            Assert.Equal(new[] { "subtitles" }, c.Calls);
+            Assert.Equal(2, wakes);
+
+            var locked = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                () => true, c.Of());
+            var said = new List<string>();
+            locked.SendToPhones = said.Add;
+            foreach (var cmd in new RemoteCommand[] { new SubtitlesCommand(), new AudioCommand(), new StartOverCommand(), new StopCommand(), new JumpToLiveCommand() })
+                locked.Handle(cmd);
+            Assert.Equal(new[] { "subtitles" }, c.Calls);
+            Assert.Empty(said);
+        }
+
+        [Fact]
+        public void Now_playing_controls_wait_for_the_ui_thread()
+        {
+            var c = new Controls();
+            var posted = new List<Action>();
+            var remote = new PhoneRemote((_, _) => { }, _ => { }, () => new RemoteState(null, null, false, null), _ => { }, posted.Add, controls: c.Of());
+            remote.Handle(new SubtitlesCommand());
+            Assert.Empty(c.Calls);
+            posted.ForEach(a => a());
+            Assert.Equal(new[] { "subtitles" }, c.Calls);
+        }
+
+        [AvaloniaFact]
+        public void Now_playing_controls_push_the_state_at_once()
+        {
+            var rig = HomeScreenTests.Context();
+            var pushed = 0;
+            using var hub = new RemoteHub(_ => { });
+            using var remote = new PhoneRemote((_, _) => { }, _ => { }, () => { pushed++; return new RemoteState(null, null, false, null); }, _ => { }, a => a(),
+                controls: new Controls().Of());
+            remote.PushTo(hub, rig.Ctx.Playback);
+            pushed = 0;
+            remote.Handle(new AudioCommand()); // a new track changes no playback state, but the phone's Audio button shows it
+            Assert.Equal(1, pushed);
+        }
+
         private sealed class PlainScreen : IScreen
         {
             public Control View { get; } = new Border();

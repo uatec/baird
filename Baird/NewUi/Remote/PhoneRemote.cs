@@ -9,6 +9,12 @@ using Baird.Services.Remote;
 namespace Baird.NewUi.Remote
 {
     /// <summary>
+    /// What Now playing's buttons do on the TV (on the UI thread). <paramref name="CycleAudio"/> returns the new track's label, or null
+    /// when there is only one.
+    /// </summary>
+    public sealed record NowPlayingControls(Action ToggleSubtitles, Func<string?> CycleAudio, Action StartOver, Action Stop, Action JumpToLive);
+
+    /// <summary>
     /// A phone used as Baird's remote: its keys become the same key presses as the physical remote's, its keyboard types into the
     /// search, its scrub bar seeks, and what is playing is pushed back to it.
     /// </summary>
@@ -23,19 +29,22 @@ namespace Baird.NewUi.Remote
         private readonly Action<double> _seekFraction;
         private readonly Action<Action> _post;
         private readonly Func<bool> _wakeFirst;
+        private readonly NowPlayingControls? _controls;
         private Action? _stopPushing;
         private Action? _push;
         private bool _disposed;
 
         /// <param name="post">Runs an action on the UI thread: commands arrive on the hub's pool threads.</param>
         /// <param name="wakeFirst">
-        /// The TV lifecycle's say before typing or seeking (keys get it as key presses): true when the input only woke the TV or
-        /// screensaver, or is locked out, and should do nothing else.
+        /// The TV lifecycle's say before typing, seeking or Now playing's buttons (keys get it as key presses): true when the input only
+        /// woke the TV or screensaver, or is locked out, and should do nothing else.
         /// </param>
+        /// <param name="controls">Now playing's buttons; without them they do nothing.</param>
         public PhoneRemote(Action<Key, bool> raiseKey, Action<string?> typeText, Func<RemoteState> snapshot, Action<double> seekFraction, Action<Action> post,
-            Func<bool>? wakeFirst = null)
+            Func<bool>? wakeFirst = null, NowPlayingControls? controls = null)
         {
             _wakeFirst = wakeFirst ?? (() => false);
+            _controls = controls;
             _raiseKey = raiseKey;
             _typeText = typeText;
             _snapshot = snapshot;
@@ -53,10 +62,30 @@ namespace Baird.NewUi.Remote
                 case TextCommand t: if (!_wakeFirst()) _typeText(t.Text); break;
                 case BackspaceCommand: if (!_wakeFirst()) _typeText(null); break;
                 case SeekCommand s: if (!_wakeFirst()) _seekFraction(s.Fraction); break;
+                case NowPlayingButton b: if (_controls != null && !_wakeFirst()) Press(_controls, b); break;
             }
-            // The phone shows what the TV is asking for, so a key or typing is echoed back now rather than at the next tick.
-            if (c is KeyCommand { Down: true } or TextCommand or BackspaceCommand) _push?.Invoke();
+            // The phone shows what the TV is asking for and Now playing's buttons, so a key, typing or a button is echoed back now
+            // rather than at the next tick (a new audio track changes nothing else that would push it).
+            if (c is KeyCommand { Down: true } or TextCommand or BackspaceCommand or NowPlayingButton) _push?.Invoke();
         });
+
+        /// <summary>What the phones are told directly (a toast); set by <see cref="PushTo"/> to every connected phone.</summary>
+        internal Action<string>? SendToPhones { get; set; }
+
+        private void Press(NowPlayingControls controls, NowPlayingButton b)
+        {
+            switch (b)
+            {
+                case SubtitlesCommand: controls.ToggleSubtitles(); break;
+                case AudioCommand:
+                    // As the TV's hold-OK menu: with one track, say so (the new track's label shows on the phone's Audio button).
+                    if (controls.CycleAudio() == null) SendToPhones?.Invoke(RemoteProtocol.Toast("There's only one audio track"));
+                    break;
+                case StartOverCommand: controls.StartOver(); break;
+                case StopCommand: controls.Stop(); break;
+                case JumpToLiveCommand: controls.JumpToLive(); break;
+            }
+        }
 
         /// <summary>The key the physical remote sends for the same button, so the phone needs no input handling of its own.</summary>
         public static Key KeyOf(RemoteKey k) => k switch
@@ -147,6 +176,7 @@ namespace Baird.NewUi.Remote
                 catch (Exception ex) { Console.WriteLine($"[Remote] Pushing the state failed: {ex.Message}"); }
             }
             _push = Push;
+            SendToPhones = hub.SendAll;
             void Tick(object? s, EventArgs e) => Push();
             void Connected() => _post(() =>
             {
@@ -160,6 +190,7 @@ namespace Baird.NewUi.Remote
             _stopPushing = () =>
             {
                 _push = null;
+                SendToPhones = null;
                 timer.Stop();
                 timer.Tick -= Tick;
                 playback.Changed -= Push;
