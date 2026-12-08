@@ -215,7 +215,26 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Returning_from_a_video_started_here_keeps_the_same_card_lit()
+        public async Task Back_from_video_returns_to_the_same_card()
+        {
+            var rig = HomeScreenTests.Context();
+            var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false); // New on Netflix
+            for (var i = 0; i < 3; i++) page.OnAction(UiAction.Right, false);
+            Assert.Equal("n4", ((Card)page.LitElement!).Data.Id);
+            page.OnAction(UiAction.Ok, false);
+            Assert.True(rig.Ctx.Nav.State.AtVideo);
+            rig.Ctx.Nav.Back(); // a video started in a provider: Back returns to its page
+            Assert.Equal(NewUiContext.ProviderPage, rig.Ctx.Nav.State.Pages[^1].Name);
+            page.OnShow();
+            await Wait(200);
+            Assert.Equal("n4", ((Card)page.LitElement!).Data.Id);
+        }
+
+        [AvaloniaFact]
+        public async Task Stopping_a_video_started_here_returns_to_the_same_card()
         {
             var rig = HomeScreenTests.Context();
             var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));

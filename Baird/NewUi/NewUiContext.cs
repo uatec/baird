@@ -193,7 +193,7 @@ namespace Baird.NewUi
         }
 
         /// <summary>The page route for a streaming service's page (the shell's CreatePage knows it by this name).</summary>
-        public const string ProviderPage = "provider";
+        public const string ProviderPage = Navigator.ProviderPage;
 
         public void OpenProvider(string key, string name) => Nav.OpenPage(new PageRef(ProviderPage, key, name));
 
