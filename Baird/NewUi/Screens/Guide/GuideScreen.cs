@@ -263,7 +263,7 @@ namespace Baird.NewUi.Screens
                     _pos = GuideFocus.ToTime(_g!, _pos, stops[_strip!.Value].At);
                     _strip = null;
                     break;
-                case UiAction.Up or UiAction.Back: _strip = null; Draw(); return false; // the shell lights the tab bar
+                case UiAction.Up or UiAction.Back: _strip = null; Draw(); return false; // the shell acts: ▴ lights the tab bar, Back goes Home (or, over the video, back to it)
                 default: return true;
             }
             Draw();
