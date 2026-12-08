@@ -851,6 +851,49 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task Add_button_on_a_seerr_title_adds_the_providers_copy()
+        {
+            var w = CatalogueTests.BuildWith(new HomeDataTests.Watchlist());
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Shows = w.Shows;
+            var simpsons = new HomeCard(CardKind.Series, "tmdb:tv:456", "The Simpsons", "1989", null, null, null, "Seerr", PlayVia.None);
+            var page = await PageOf(Providers.ByKey("iplayer")!, rig.Ctx, new FakeRows(new ProviderRow("Trending on BBC iPlayer", new[] { simpsons }, ProviderRowKind.Trending)));
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("+ Add", Words(page.LitElement));
+            page.OnAction(UiAction.Ok, false);
+            page.OnAction(UiAction.Ok, false); // pressed again while the first is still going: ignored
+            await Wait(500);
+            Assert.True(w.Data.IsOnWatchlist("ip-simp")); // iPlayer's copy, not Jellyfin's
+            Assert.Empty(rig.Toasts);
+            Assert.Equal("✓ Added", Words(page.LitElement));
+            page.OnAction(UiAction.Ok, false);
+            await Wait(300);
+            Assert.False(w.Data.IsOnWatchlist("ip-simp"));
+            Assert.Equal("+ Add", Words(page.LitElement));
+            Assert.Empty(rig.Toasts);
+        }
+
+        [AvaloniaFact]
+        public async Task Buttons_left_with_none_after_the_rows_change_give_way_to_the_rows()
+        {
+            var pills = new ProviderRow("Categories", new[] { new HomeCard(CardKind.Category, "category:featured", "Featured", null, null, null, null, "BBC iPlayer", PlayVia.None) }, ProviderRowKind.CategoryPills);
+            var slow = new TaskCompletionSource();
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new FakeRows(NetflixRows()[0]), new SlowRows(slow.Task, pills) });
+            var page = new ProviderPage(rig.Ctx, Providers.ByKey("iplayer")!);
+            new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
+            await Wait(200);
+            page.OnAction(UiAction.Up, false);
+            Assert.Equal(ProviderFocus.Buttons, page.Focus);
+            slow.SetResult();
+            await page.Loaded;
+            await Wait(100);
+            Assert.Equal(ProviderFocus.Rows, page.Focus); // iPlayer has no menu
+            Assert.Equal(CardKind.Category, ((Card)page.LitElement!).Data.Kind);
+        }
+
+        [AvaloniaFact]
         public async Task Back_from_the_menu_returns_to_the_first_row_with_the_same_card()
         {
             var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));

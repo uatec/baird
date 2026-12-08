@@ -83,6 +83,10 @@ namespace Baird.NewUi.Screens
         private readonly List<(MenuItem Item, Border View, TextBlock Words)> _menu = new();
         /// <summary>The hero as last drawn: its buttons are what <see cref="ProviderFocus.Buttons"/> lights.</summary>
         private Control? _heroView;
+        /// <summary>Seerr's cards resolved to a title with a copy to add to the watchlist, by card id.</summary>
+        private readonly Dictionary<string, CatalogueTitle> _resolved = new();
+        /// <summary>A watchlist change is under way (a second press is ignored until it's done).</summary>
+        private bool _toggling;
 
         public Control View => _root;
         public Control? LitElement => _focus switch
@@ -128,7 +132,18 @@ namespace Baird.NewUi.Screens
                 {
                     ShowPicture(hero.Image);
                     _heroView = ProviderHero.Build(_skin, hero, card, limit, _picture, card != null && OnWatchlist(card));
-                    if (_focus == ProviderFocus.Buttons) LightButtons(); // a new hero while its buttons are lit (the rows came again)
+                    if (_focus == ProviderFocus.Buttons) // a new hero while its buttons are lit (the rows came again)
+                    {
+                        var count = ProviderHero.ButtonsOf(_heroView).Count;
+                        _button = Math.Min(_button, Math.Max(0, count - 1));
+                        LightButtons();
+                        // No buttons now (a brand tile, pill or channel came under them): up to the menu, else back to the rows,
+                        // once this hero is in place.
+                        if (count == 0) Dispatcher.UIThread.Post(() =>
+                        {
+                            if (_focus == ProviderFocus.Buttons && Buttons().Count == 0) FocusOn(_menu.Count > 0 ? ProviderFocus.Menu : ProviderFocus.Rows);
+                        });
+                    }
                     return _heroView;
                 },
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
@@ -505,22 +520,47 @@ namespace Baird.NewUi.Screens
             }
         }
 
-        private bool OnWatchlist(HomeCard card) => _ctx.Shows is { } shows && card.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel) && shows.InWatchlist(ShowData.FromCard(card));
+        /// <summary>A card's title for the watchlist: what Seerr's card resolved to (see <see cref="ToggleWatchlistAsync"/>), else the card's own.</summary>
+        private CatalogueTitle TitleOf(HomeCard card) => _resolved.TryGetValue(card.Id, out var t) ? t : ShowData.FromCard(card);
 
+        private bool OnWatchlist(HomeCard card) => _ctx.Shows is { } shows && card.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel) && shows.InWatchlist(TitleOf(card));
+
+        /// <summary>
+        /// Adds the card's title to the watchlist, or takes it off, and relabels the button. A title Seerr found (no copy of its own
+        /// to add) is looked up first, as its page would be inside this provider (the provider's copy first); that's kept for the
+        /// card, so its hero says "✓ Added" when drawn again. A press while one is still going is ignored.
+        /// </summary>
         private async Task ToggleWatchlistAsync(HomeCard card)
         {
-            if (_ctx.Shows is not { } shows) return;
-            var was = OnWatchlist(card);
-            bool now;
-            try { now = await shows.ToggleWatchlistAsync(ShowData.FromCard(card)); }
-            catch (Exception ex) { Console.WriteLine($"[Provider] watchlist {card.Label} failed: {ex.Message}"); now = was; }
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            if (_ctx.Shows is not { } shows || _toggling) return;
+            _toggling = true;
+            try
             {
-                if (now == was) { _ctx.Toast(was ? $"Baird couldn't take {card.Label} off the watchlist." : $"Baird can't add {card.Label} to the watchlist."); return; }
-                if (_browser.LitCard?.Id != card.Id) return; // moved on meanwhile: the next hero reads it afresh
-                if (ProviderHero.WatchlistLabel(_skin, now) is not { } label) return;
-                foreach (var b in Buttons()) if (b.Kind == HeroButton.Watchlist) ProviderHero.Relabel(b.View, label);
-            });
+                var title = TitleOf(card);
+                if (title.Best == null)
+                {
+                    try
+                    {
+                        var details = await shows.DetailsAsync(title with { PreferService = _p.Service });
+                        title = (details.Title with { PreferService = _p.Service }).Preferring();
+                        if (title.Best != null) _resolved[card.Id] = title;
+                    }
+                    catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} failed: {ex.Message}"); }
+                }
+                if (title.Best == null) { _ctx.Toast($"Baird can't find a copy of {card.Label} to add to the watchlist."); return; }
+                var was = shows.InWatchlist(title);
+                bool now;
+                try { now = await shows.ToggleWatchlistAsync(title); }
+                catch (Exception ex) { Console.WriteLine($"[Provider] watchlist {card.Label} failed: {ex.Message}"); now = was; }
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (now == was) { _ctx.Toast(was ? $"Baird couldn't take {card.Label} off the watchlist." : $"Baird can't add {card.Label} to the watchlist."); return; }
+                    if (_browser.LitCard?.Id != card.Id) return; // moved on meanwhile: the next hero reads it afresh
+                    if (ProviderHero.WatchlistLabel(_skin, now) is not { } label) return;
+                    foreach (var b in Buttons()) if (b.Kind == HeroButton.Watchlist) ProviderHero.Relabel(b.View, label);
+                });
+            }
+            finally { _toggling = false; }
         }
 
         /// <summary>
