@@ -413,6 +413,44 @@ namespace Baird.Tests.NewUi
             Assert.IsType<PillButton>(page.LitElement);
         }
 
+        private static readonly JellyseerrSearchResult[] SeveranceLike =
+            Enumerable.Range(1, 8).Select(i => Rec(1000 + i, $"Like Severance {i}", "tv")).ToArray();
+
+        private static JellyseerrMediaStatus SeveranceSeasons(params int[] episodeCounts) => new(1,
+            episodeCounts.Select((n, i) => new JellyseerrSeason(i + 1, n, 1)).ToArray(), Array.Empty<JellyseerrDownload>());
+
+        [AvaloniaFact]
+        public async Task More_like_this_remembers_its_card_not_its_row_number_when_seasons_arrive()
+        {
+            // Severance's seasons aren't known yet when More like this arrives: the row sits just under the buttons.
+            var (page, rig, w) = await Open(new HomeCard(CardKind.Series, "tmdb:tv:95396", "Severance", "2022", null, null, "get", "Seerr", PlayVia.None), setup: w =>
+            {
+                w.Seerr.Status[95396] = SeveranceSeasons();
+                w.Seerr.Recommendations[95396] = SeveranceLike;
+            });
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            for (var i = 0; i < 4; i++) page.OnAction(UiAction.Right, false);
+            Assert.Equal("Like Severance 5", ((Baird.NewUi.Controls.Card)page.LitElement!).Data.Label);
+            page.OnAction(UiAction.Up, false);
+            Assert.IsType<PillButton>(page.LitElement);
+
+            // Its six seasons arrive: the tabs and episodes come between the buttons and More like this.
+            w.Seerr.Status[95396] = SeveranceSeasons(9, 10, 8, 8, 8, 8);
+            rig.Ctx.RaiseLibraryChanged();
+            await page.Loaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(6, page.Details!.Seasons.Count);
+            page.OnAction(UiAction.Down, false);
+            var tab = Assert.IsType<SeasonTab>(page.LitElement);
+            Assert.Equal(1, tab.Number); // the opening season, not the sixth tab (More's card 5 was remembered as "row 1")
+            // ...and More like this is still on the card it was left on.
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false);
+            Assert.Equal("Like Severance 5", ((Baird.NewUi.Controls.Card)page.LitElement!).Data.Label);
+        }
+
         [AvaloniaFact]
         public async Task Ok_on_a_recommendation_opens_its_page()
         {

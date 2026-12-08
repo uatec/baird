@@ -74,7 +74,8 @@ namespace Baird.NewUi.Screens
         private List<Card> _epEls = new();
         private List<RowKind> _rows = new() { RowKind.Buttons };
         private (int Row, int Col) _pos;
-        private readonly Dictionary<int, int> _memory = new();
+        /// <summary>The column each row was left on, by what the row is (a row arriving moves the others' numbers, not their memory).</summary>
+        private readonly Dictionary<RowKind, int> _memory = new();
         private int _season; // index into Seasons
         private readonly CancellationTokenSource _life = new();
         private IDisposable? _poll;
@@ -388,8 +389,8 @@ namespace Baird.NewUi.Screens
                 var next = d.Next?.Episode;
                 var i = next != null ? d.Seasons.ToList().FindIndex(s => s.Number == next.Season) : d.Seasons.ToList().FindIndex(s => s.State is SeasonState.Available or SeasonState.Partial);
                 _season = Math.Max(0, i);
-                _memory[1] = _season;
-                if (next != null) _memory[2] = Math.Max(0, d.Seasons[_season].Episodes.ToList().IndexOf(next));
+                _memory[RowKind.Seasons] = _season;
+                if (next != null) _memory[RowKind.Episodes] = Math.Max(0, d.Seasons[_season].Episodes.ToList().IndexOf(next));
             }
             // Opened from an episode: land on its season and the episode itself, once the library has it.
             var landed = false;
@@ -398,7 +399,7 @@ namespace Baird.NewUi.Screens
                 {
                     var ei = d.Seasons[si].Episodes.ToList().FindIndex(e => e.Source?.ItemId == _focusId);
                     if (ei < 0) continue;
-                    _season = si; _memory[1] = si; _memory[2] = ei; _pos = (2, ei); _focusId = null; landed = true;
+                    _season = si; _memory[RowKind.Seasons] = si; _memory[RowKind.Episodes] = ei; _pos = (2, ei); _focusId = null; landed = true;
                     break;
                 }
             Rebuild(keepLit: !landed);
@@ -798,11 +799,11 @@ namespace Baird.NewUi.Screens
             ScrollTabs();
             var onEps = _rows[_pos.Row] == RowKind.Episodes;
             for (var i = 0; i < _epEls.Count; i++) { _epEls[i].Lit = onEps && i == _pos.Col; _epEls[i].Dimmed = onEps && i != _pos.Col; }
-            var col = onEps ? _pos.Col : _memory.TryGetValue(2, out var m) ? m : 0;
+            var col = onEps ? _pos.Col : _memory.TryGetValue(RowKind.Episodes, out var m) ? m : 0;
             _epTrack.RenderTransform = TransformOperations.Parse($"translate({-Math.Max(0, col - 1) * EpStep}px, 0px)");
             var onMore = _rows[_pos.Row] == RowKind.More;
             for (var i = 0; i < _moreEls.Count; i++) { _moreEls[i].Lit = onMore && i == _pos.Col; _moreEls[i].Dimmed = onMore && i != _pos.Col; }
-            var moreCol = onMore ? _pos.Col : _memory.TryGetValue(_rows.IndexOf(RowKind.More), out var mm) ? mm : 0;
+            var moreCol = onMore ? _pos.Col : _memory.TryGetValue(RowKind.More, out var mm) ? mm : 0;
             _moreTrack.RenderTransform = TransformOperations.Parse($"translate({-Math.Max(0, moreCol - 1) * MoreStep}px, 0px)");
             // The lit item is always wholly on screen: the episodes lift the page up, More like this (past the episodes) further.
             var lift = onEps ? 150 : onMore ? MoreLift() : 0;
@@ -865,18 +866,20 @@ namespace Baird.NewUi.Screens
                     var before = _pos.Row;
                     var dir = a switch { UiAction.Up => Dir.Up, UiAction.Down => Dir.Down, UiAction.Left => Dir.Left, _ => Dir.Right };
                     var moreRow = _rows.IndexOf(RowKind.More);
-                    if (moreRow >= 0) _memory.TryAdd(moreRow, 0); // More like this starts at its first card
-                    _pos = FocusMath.MoveInRows(_rows.Select((_, i) => Math.Max(1, RowCount(i))).ToList(), _pos, dir, _memory);
+                    _memory.TryAdd(RowKind.More, 0); // More like this starts at its first card
+                    var byRow = _rows.Select((k, i) => (k, i)).Where(x => _memory.ContainsKey(x.k)).ToDictionary(x => x.i, x => _memory[x.k]);
+                    _pos = FocusMath.MoveInRows(_rows.Select((_, i) => Math.Max(1, RowCount(i))).ToList(), _pos, dir, byRow);
+                    foreach (var (row, col) in byRow) _memory[_rows[row]] = col;
                     // Season tabs are tabs: lighting one shows its episodes.
                     if (_rows[_pos.Row] == RowKind.Seasons && _pos.Col != _season && (a is UiAction.Left or UiAction.Right || before != _pos.Row))
                     {
                         _season = _pos.Col;
-                        _memory[2] = 0; // a new season starts at its first episode
+                        _memory[RowKind.Episodes] = 0; // a new season starts at its first episode
                         RenderEpisodes();
                     }
                     // A season with no episodes listed: down passes on to More like this, else back to the tabs.
                     if (_rows[_pos.Row] == RowKind.Episodes && _epEls.Count == 0)
-                        _pos = a == UiAction.Down && moreRow == _pos.Row + 1 ? (moreRow, Math.Min(_memory[moreRow], _moreEls.Count - 1)) : (_pos.Row - 1, _season);
+                        _pos = a == UiAction.Down && moreRow == _pos.Row + 1 ? (moreRow, Math.Min(_memory[RowKind.More], _moreEls.Count - 1)) : (_pos.Row - 1, _season);
                     Draw();
                     return true;
                 case UiAction.Ok or UiAction.PlayPause:
@@ -884,7 +887,7 @@ namespace Baird.NewUi.Screens
                     {
                         case RowKind.Buttons: if (_pos.Col < _buttons.Count) _buttons[_pos.Col].Run(); break;
                         case RowKind.Seasons:
-                            if (_epEls.Count > 0) { _pos = (2, _memory.TryGetValue(2, out var m) ? Math.Min(m, _epEls.Count - 1) : 0); Draw(); }
+                            if (_epEls.Count > 0) { _pos = (2, _memory.TryGetValue(RowKind.Episodes, out var m) ? Math.Min(m, _epEls.Count - 1) : 0); Draw(); }
                             break;
                         case RowKind.Episodes: Episode(_details.Seasons[_season].Episodes[_pos.Col]); break;
                         case RowKind.More: if (_pos.Col < _moreCards.Count) _ctx.Activate(_moreCards[_pos.Col]); break;
