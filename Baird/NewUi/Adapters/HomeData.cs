@@ -276,7 +276,7 @@ namespace Baird.NewUi.Adapters
             try
             {
                 var results = await _seerr.GetTrendingAsync(1).ConfigureAwait(false);
-                return results.Select(r => SeerrCard(r) with { Badge = r.IsAvailable ? null : "get" }).ToList();
+                return results.Select(RequestableCard).ToList();
             }
             catch (Exception ex) { Console.WriteLine($"[HomeData] Discover failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
         }
@@ -304,6 +304,12 @@ namespace Baird.NewUi.Adapters
             }
             return merged;
         }
+
+        /// <summary>
+        /// A Seerr result as a card that says whether it can be requested: "get" unless it's in the library. Without the badge a
+        /// card from Seerr reads as already requested (<see cref="Deletion.SeerrOf"/>), so its actions would offer to discard it.
+        /// </summary>
+        internal static HomeCard RequestableCard(JellyseerrSearchResult r) => SeerrCard(r) with { Badge = r.IsAvailable ? null : "get" };
 
         /// <summary>A Seerr result as a card: no badge, nothing to play.</summary>
         internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,

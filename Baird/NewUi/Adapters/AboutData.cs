@@ -47,7 +47,7 @@ namespace Baird.NewUi.Adapters
             var results = await AskAsync(token => _seerr.GetRecommendationsAsync(r.TmdbId, r.MediaType, token),
                 Array.Empty<JellyseerrSearchResult>(), ct).ConfigureAwait(false);
             var cards = results.Where(x => !(x.Id == r.TmdbId && x.MediaType == r.MediaType)).Take(MoreLikeThisMax)
-                .Select(HomeData.SeerrCard).ToList();
+                .Select(HomeData.RequestableCard).ToList();
             if (cards.Count > 0) _more[key] = cards;
             return cards;
         }

@@ -324,8 +324,8 @@ namespace Baird.Tests.NewUi
         }
 
         // ---- More like this ----
-        private static JellyseerrSearchResult Rec(int id, string title, string type = "movie") =>
-            new() { Id = id, MediaType = type, Title = title, ReleaseDate = "1986-07-18", MediaInfoStatus = 1 };
+        private static JellyseerrSearchResult Rec(int id, string title, string type = "movie", int status = 1) =>
+            new() { Id = id, MediaType = type, Title = title, ReleaseDate = "1986-07-18", MediaInfoStatus = status };
 
         private static bool HeaderShown(ShowPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ShowPage.MoreHeader)
             .GetSelfAndLogicalAncestors().OfType<Control>().All(c => c.IsVisible);
@@ -435,6 +435,33 @@ namespace Baird.Tests.NewUi
             var overlay = rig.Ctx.Nav.State.Overlay!;
             Assert.Equal("itemactions", overlay.Name);
             Assert.Equal("tmdb:movie:679", ((HomeCard)overlay.Params!).Id);
+        }
+
+        [AvaloniaFact]
+        public async Task An_unrequested_recommendation_offers_a_request_not_a_discard()
+        {
+            var (page, rig, w) = await OpenAlien();
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.HoldOk, false);
+            var card = (HomeCard)rig.Ctx.Nav.State.Overlay!.Params!;
+            var labels = CardActions.For(card, null, rig.Ctx.Deleter, false, canOpenPages: true).Select(a => a.Label).ToList();
+            Assert.DoesNotContain("Discard this download…", labels);
+            Assert.Contains("Open the page to request it", labels);
+            Assert.Equal("get", card.Badge);
+        }
+
+        [AvaloniaFact]
+        public async Task An_available_recommendation_has_no_get_badge()
+        {
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w =>
+                w.Seerr.Recommendations[348] = new[] { Rec(679, "Aliens", status: 5), Rec(8077, "Alien 3") });
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var cards = page.View.GetLogicalDescendants().OfType<Baird.NewUi.Controls.Card>().Select(c => c.Data).ToList();
+            Assert.Null(cards.Single(c => c.Label == "Aliens").Badge);
+            Assert.Equal("get", cards.Single(c => c.Label == "Alien 3").Badge);
         }
 
         [AvaloniaFact]
