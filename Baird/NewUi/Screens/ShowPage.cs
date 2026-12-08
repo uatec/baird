@@ -39,7 +39,7 @@ namespace Baird.NewUi.Screens
         public static readonly TimeSpan RejoinAfter = TimeSpan.FromSeconds(5);
         public const int Rejoins = 3;
 
-        private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run);
+        private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run, Adapters.TitleActionKind Kind = Adapters.TitleActionKind.NotAvailable);
         private enum RowKind { Buttons, Seasons, Episodes, More }
 
         private readonly NewUiContext _ctx;
@@ -612,7 +612,7 @@ namespace Baird.NewUi.Screens
             var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
             var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now(), FilmAbout?.TrailerKey);
             if (_provider != null) actions = Inside(actions, t, _provider);
-            return actions.Select(a => Button(a, d, inWatchlist == true)).ToList();
+            return actions.Select(a => Button(a, d, inWatchlist == true) with { Kind = a.Kind }).ToList();
         }
 
         /// <summary>
@@ -857,11 +857,25 @@ namespace Baird.NewUi.Screens
                     {
                         if (_pos.Col < _moreCards.Count) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", _moreCards[_pos.Col]));
                     }
+                    else if (_details.Title.Kind == TitleKind.Film && _rows[_pos.Row] == RowKind.Buttons && _pos.Col < _buttons.Count
+                        && _buttons[_pos.Col].Kind == Adapters.TitleActionKind.Play && _details.Title.Sources.Count > 0)
+                        PlayFrom(_details.Title);
                     else if (_details.Title.Kind != TitleKind.Episode)
                         _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", Adapters.CatalogueSearch.CardOf(_details.Title)));
                     return true;
             }
             return false;
+        }
+
+        /// <summary>Hold OK on a film's Play: pick where it plays from, or start over, or the title's other actions.</summary>
+        private void PlayFrom(CatalogueTitle t)
+        {
+            var choices = Adapters.ShowActions.PlayFrom(t, _provider)
+                .Select(e => new Choice(e.Label, e.Hint, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, e.Source)))).ToList();
+            if (t.Sources[0].Resume > TimeSpan.Zero)
+                choices.Add(new("Play from the start", null, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, t.Sources[0]) with { Resume = TimeSpan.Zero })));
+            choices.Add(new("More\u2026", null, () => _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", Adapters.CatalogueSearch.CardOf(t)))));
+            _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Play {t.Name} from\u2026", null, choices)));
         }
 
         /// <summary>Hold OK on a season tab: play it from the start, request it (or what's missing), the show's watchlist.</summary>

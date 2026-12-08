@@ -34,6 +34,28 @@ namespace Baird.Tests.NewUi
             ShowActions.For(d, checking, canRequest, inWatchlist, deleter, null, Now).Select(a => (a.Kind, a.Label, a.Primary)).ToArray();
 
         [Fact]
+        public void Play_from_lists_every_source_best_first_with_resume_hints()
+        {
+            var jf = new TitleSource("Jellyfin", "heat-jf", PlayVia.Mpv, Resume: TimeSpan.FromMinutes(42));
+            var nf = new TitleSource("Netflix", "heat-nf", PlayVia.Browser);
+            var entries = ShowActions.PlayFrom(Film(null, jf, nf), null);
+            Assert.Equal(new (string, string?)[] { ("Your library", "Resume from 42 min"), ("Netflix", null) }, entries.Select(e => (e.Label, e.Hint)));
+            Assert.Equal(new[] { jf, nf }, entries.Select(e => e.Source));
+            var long_ = new TitleSource("Jellyfin", "x", PlayVia.Mpv, Resume: TimeSpan.FromMinutes(75));
+            Assert.Equal("Resume from 1 h 15 min", ShowActions.PlayFrom(Film(null, long_), null)[0].Hint);
+        }
+
+        [Fact]
+        public void Inside_a_provider_its_own_copy_comes_first_and_others_say_where()
+        {
+            var netflix = Providers.All.First(p => p.Key == "netflix");
+            var jf = new TitleSource("Jellyfin", "heat-jf", PlayVia.Mpv);
+            var nf = new TitleSource("Netflix", "heat-nf", PlayVia.Browser);
+            var entries = ShowActions.PlayFrom(Film(null, nf, jf), netflix);
+            Assert.Equal(new[] { netflix.Name, "From your library" }, entries.Select(e => e.Label));
+        }
+
+        [Fact]
         public void Series_with_next_episode_plays_it_first()
         {
             var watched = Ep(1, 1, watched: true, last: new DateTime(2026, 12, 1));

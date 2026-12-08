@@ -743,7 +743,7 @@ namespace Baird.NewUi.Adapters
                     }
                     else missing.Add(name);
                 }
-                if (kept.Count > 0) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).ToList() }).Preferring();
+                if (kept.Count > 0) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).OrderBy(x => CatalogueSearch.ServiceRank(x.Service)).ToList() }).Preferring();
             }
             var sources = missing.Count > 0
                 ? _search.SearchSources(t.Name, ct, missing.Contains)
@@ -776,7 +776,7 @@ namespace Baird.NewUi.Adapters
                 else outcome?.Fail(); // a source that didn't answer may have had it
                 var match = CatalogueSearch.Group(found, Array.Empty<JellyseerrSearchResult>()).Titles.FirstOrDefault(x => CatalogueSearch.Matches(x, t));
                 var changed = match != null && match.Sources.Any(s => t.Sources.All(x => x.ItemId != s.ItemId));
-                if (changed) t = (t with { Sources = t.Sources.Concat(match!.Sources.Where(s => t.Sources.All(x => x.ItemId != s.ItemId))).ToList(), ImageUrl = t.ImageUrl ?? match.ImageUrl, Synopsis = t.Synopsis ?? match.Synopsis, Year = t.Year ?? match.Year }).Preferring();
+                if (changed) t = (t with { Sources = t.Sources.Concat(match!.Sources.Where(s => t.Sources.All(x => x.ItemId != s.ItemId))).OrderBy(x => CatalogueSearch.ServiceRank(x.Service)).ToList(), ImageUrl = t.ImageUrl ?? match.ImageUrl, Synopsis = t.Synopsis ?? match.Synopsis, Year = t.Year ?? match.Year }).Preferring();
                 if (!changed && remaining.Count > 0) continue;
                 details = changed ? await ComposeAsync(t, status, remaining.Count > 0, seasonDetails, progress, fresh, ct, outcome).ConfigureAwait(false) : details with { CheckingLibrary = false };
                 progress?.Invoke(details);

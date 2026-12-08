@@ -14,6 +14,9 @@ namespace Baird.NewUi.Adapters
     public sealed record TitleAction(TitleActionKind Kind, string Label, bool Primary, HomeCard? Card = null, Episode? Episode = null,
         (Channel Channel, Programme Programme)? Air = null);
 
+    /// <summary>One place a film can play from, for the "Play from…" sheet: its label, a resume hint, and the source.</summary>
+    public sealed record PlayFromEntry(string Label, string? Hint, TitleSource Source);
+
     /// <summary>
     /// The show page's rules, without a screen: which buttons a show or film has, and the cards it plays. The TV's show
     /// page draws them; the phone lists the same ones.
@@ -108,6 +111,20 @@ namespace Baird.NewUi.Adapters
         public static HomeCard TrailerCard(CatalogueTitle t, string youTubeKey) =>
             new(CardKind.Film, HistoryWriter.TrailerItemPrefix + youTubeKey, $"{t.Name} \u00B7 Trailer", null, t.ImageUrl, null, null,
                 "YouTube", PlayVia.Mpv, $"https://www.youtube.com/watch?v={youTubeKey}");
+
+        /// <summary>
+        /// Every place a title plays from, in <c>t.Sources</c> order (best first; the provider's own copy first inside a provider).
+        /// Outside a provider Jellyfin reads "Your library"; inside, the provider's own copy is named for it and the others say where.
+        /// </summary>
+        public static IReadOnlyList<PlayFromEntry> PlayFrom(CatalogueTitle t, Provider? provider) =>
+            t.Sources.Select(s => new PlayFromEntry(
+                provider != null
+                    ? Screens.ShowPage.SourceNote(s.Service, provider) ?? provider.Name
+                    : s.Service == "Jellyfin" ? "Your library" : s.Service,
+                s.Resume > TimeSpan.Zero ? ResumeHint(s.Resume) : null, s)).ToList();
+
+        private static string ResumeHint(TimeSpan r) =>
+            r.TotalMinutes >= 60 ? $"Resume from {(int)r.TotalHours} h {r.Minutes} min" : $"Resume from {(int)r.TotalMinutes} min";
 
         /// <summary>A film's source as a card to play.</summary>
         public static HomeCard FilmCard(CatalogueTitle title, TitleSource b) =>

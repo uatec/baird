@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
+using Baird.Models;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
@@ -367,6 +368,60 @@ namespace Baird.Tests.NewUi
             var opened = rig.Ctx.Nav.State.Pages.Last();
             Assert.Equal("show", opened.Name);
             Assert.Equal("Alien 3", ((CatalogueTitle)opened.Params!).Name);
+        }
+
+        // ---- Hold OK on Play ----
+        private static Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> OpenAlienOnTwo(bool partWatched = false) =>
+            Open(SeerrFilm(348, "Alien", year: "1979"), setup: w =>
+            {
+                w.IPlayer.Items.Add(CatalogueTests.Item("ip-alien", "Alien", source: "BBC iPlayer", details: "1979", stream: "http://ip/alien"));
+                if (partWatched) w.History.Add(new HistoryItem { Id = "alien", LastPosition = TimeSpan.FromMinutes(42), Duration = TimeSpan.FromMinutes(117), LastWatched = DateTime.Now });
+            });
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_play_opens_play_from()
+        {
+            var (page, rig, w) = await OpenAlienOnTwo();
+            page.OnAction(UiAction.HoldOk, false);
+            var overlay = rig.Ctx.Nav.State.Overlay!;
+            Assert.Equal("choices", overlay.Name);
+            var list = Assert.IsType<ChoiceList>(overlay.Params);
+            Assert.Equal("Play Alien from\u2026", list.Title);
+            Assert.Equal(new[] { "Your library", "BBC iPlayer", "More\u2026" }, list.Choices.Select(c => c.Label));
+            list.Choices[1].Run();
+            Assert.Contains(rig.Engine.Plays, p => p.Url == "http://ip/alien");
+        }
+
+        [AvaloniaFact]
+        public async Task Play_from_offers_the_start_when_part_watched_and_more_opens_the_actions()
+        {
+            var (page, rig, _) = await OpenAlienOnTwo(partWatched: true);
+            page.OnAction(UiAction.HoldOk, false);
+            var list = Assert.IsType<ChoiceList>(rig.Ctx.Nav.State.Overlay!.Params);
+            Assert.Equal(new[] { "Your library", "BBC iPlayer", "Play from the start", "More\u2026" }, list.Choices.Select(c => c.Label));
+            Assert.Equal("Resume from 42 min", list.Choices[0].Hint);
+            list.Choices[^1].Run();
+            var overlay = rig.Ctx.Nav.State.Overlay!;
+            Assert.Equal("itemactions", overlay.Name);
+            Assert.Equal("Alien", ((HomeCard)overlay.Params!).Label);
+        }
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_another_button_still_opens_the_titles_actions()
+        {
+            var (page, rig, _) = await Open(SeerrFilm(348, "Alien", year: "1979"));
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.HoldOk, false);
+            Assert.Equal("itemactions", rig.Ctx.Nav.State.Overlay!.Name);
+        }
+
+        [AvaloniaFact]
+        public async Task Ok_on_play_still_plays_the_best_source()
+        {
+            var (page, rig, _) = await OpenAlienOnTwo();
+            page.OnAction(UiAction.Ok, false);
+            Assert.Null(rig.Ctx.Nav.State.Overlay);
+            Assert.Contains(rig.Engine.Plays, p => p.Url == "http://stream/alien");
         }
 
         [AvaloniaFact]
