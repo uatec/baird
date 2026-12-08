@@ -98,6 +98,11 @@ namespace Baird.NewUi.Adapters
                 e.Watched ? 1 : src?.Progress, badge, src?.Service ?? "", src?.Via ?? PlayVia.None, src?.StreamUrl, src?.Resume ?? TimeSpan.Zero, Synopsis: e.Synopsis, Show: title.Name, Code: e.Code);
         }
 
+        /// <summary>A film's YouTube trailer as a card to play in mpv. Its id is not a catalogue item, so it isn't kept in history.</summary>
+        public static HomeCard TrailerCard(CatalogueTitle t, string youTubeKey) =>
+            new(CardKind.Film, HistoryWriter.TrailerItemPrefix + youTubeKey, $"{t.Name} \u00B7 Trailer", null, t.ImageUrl, null, null,
+                "YouTube", PlayVia.Mpv, $"https://www.youtube.com/watch?v={youTubeKey}");
+
         /// <summary>A film's source as a card to play.</summary>
         public static HomeCard FilmCard(CatalogueTitle title, TitleSource b) =>
             new(CardKind.Film, b.ItemId, title.Name, null, title.ImageUrl, b.Progress, null, b.Service, b.Via, b.StreamUrl, b.Resume, Synopsis: title.Synopsis);

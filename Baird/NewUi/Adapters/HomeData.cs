@@ -476,6 +476,13 @@ namespace Baird.NewUi.Adapters
         private readonly IDataService _data;
         public HistoryWriter(IDataService data) => _data = data;
 
+        /// <summary>A trailer plays from YouTube: nothing in the catalogue to resume, so it stays out of watch history.</summary>
+        public const string TrailerItemPrefix = "trailer:";
+
+        /// <summary>Whether playing this item leaves progress behind. Phone links and trailers aren't in any catalogue.</summary>
+        public static bool Tracks(string itemId) =>
+            !itemId.StartsWith(NewShellView.PhoneItemPrefix, StringComparison.Ordinal) && !itemId.StartsWith(TrailerItemPrefix, StringComparison.Ordinal);
+
         public async Task SaveAsync(string itemId, TimeSpan position, TimeSpan duration)
         {
             try

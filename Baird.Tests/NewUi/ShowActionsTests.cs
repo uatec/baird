@@ -137,6 +137,26 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Trailers_and_phone_links_are_not_tracked()
+        {
+            Assert.False(HistoryWriter.Tracks("trailer:abc"));
+            Assert.False(HistoryWriter.Tracks("phone:http://example.com/x"));
+            Assert.True(HistoryWriter.Tracks("alien"));
+        }
+
+        [Fact]
+        public void A_trailer_card_plays_the_youtube_video_in_mpv()
+        {
+            var card = ShowActions.TrailerCard(Film(null), "abc123");
+            Assert.Equal(CardKind.Film, card.Kind);
+            Assert.Equal("trailer:abc123", card.Id);
+            Assert.Equal("Heat \u00B7 Trailer", card.Label);
+            Assert.Equal("YouTube", card.Source);
+            Assert.Equal(PlayVia.Mpv, card.Via);
+            Assert.Equal("https://www.youtube.com/watch?v=abc123", card.StreamUrl);
+        }
+
+        [Fact]
         public void On_TV_follows_the_primary_button()
         {
             var air = (new Channel("c", "1", "BBC One", null, ""), new Programme("p", "c", "Heat", null, null, Now.AddHours(1), Now.AddHours(3)));

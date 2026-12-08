@@ -68,8 +68,8 @@ namespace Baird.NewUi
             var timers = new DispatcherTimers();
             var router = new EngineRouter(mpv, services.BrowserEngines);
             var playback = new PlaybackController(router, a => Dispatcher.UIThread.Post(a), timers, () => DateTimeOffset.Now,
-                // Links sent from a phone aren't in any catalogue: nothing to resume them from.
-                (id, pos, dur) => { if (!id.StartsWith(PhoneItemPrefix, StringComparison.Ordinal)) _ = history.SaveAsync(id, pos, dur); }, mpv.ConfigureForSource);
+                // Phone links and trailers aren't in any catalogue: nothing to resume them from.
+                (id, pos, dur) => { if (HistoryWriter.Tracks(id)) _ = history.SaveAsync(id, pos, dur); }, mpv.ConfigureForSource);
             // A live channel that won't load may be a wedged tuner: restart TvHeadend (rate-limited), then tune it again.
             var tuner = TunerRecovery.ForThisMachine();
             playback.LiveLoadFailed += async failed =>
