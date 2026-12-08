@@ -179,6 +179,19 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void Parses_a_skip_within_ten_minutes()
+        {
+            Assert.Equal(new SkipCommand(-10), RemoteProtocol.Parse("""{"t":"skip","seconds":-10}"""));
+            Assert.Equal(new SkipCommand(30), RemoteProtocol.Parse("""{"t":"skip","seconds":30}"""));
+            Assert.Equal(new SkipCommand(600), RemoteProtocol.Parse("""{"t":"skip","seconds":600}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"skip","seconds":601}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"skip","seconds":-601}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"skip","seconds":"30"}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"skip","seconds":1.5}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"skip"}"""));
+        }
+
+        [Fact]
         public void Serialize_now_playing()
         {
             var info = new NowPlayingInfo("live", "abc", "Channel 4 · 104", "21:15", false, null, false, true, "Channel 4");

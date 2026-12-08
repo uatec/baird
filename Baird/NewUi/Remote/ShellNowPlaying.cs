@@ -47,7 +47,7 @@ namespace Baird.NewUi.Remote
             ctx.AudioChanged += Retake;
             ctx.FollowingFound += Retake;
             Controls = new NowPlayingControls(ctx.Playback.ToggleSubtitles, () => ctx.CycleAudio(), ctx.Playback.StartOver, ctx.StopPlaying,
-                () => ctx.Playback.SeekBehindLive(TimeSpan.Zero));
+                () => ctx.Playback.SeekBehindLive(TimeSpan.Zero), ctx.Playback.SeekRelative);
         }
 
         public NowPlayingSnapshot? Snapshot => _snapshot;

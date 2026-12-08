@@ -25,6 +25,8 @@
     s.onopen = () => {
       if (ws !== s) return;
       retryDelay = 1000; failures = 0;
+      // A play's reply went with the old socket: Now playing shows whatever plays at the first state rather than waiting it out.
+      if (np && np.starting) np.starting.reconnected = true;
       setOnline(true);
       resumeRequests();
     };
@@ -873,6 +875,7 @@
     title.classList.toggle("none", !m.title);
     $("subtitle").textContent = m.subtitle || "";
     tv = { title: m.title || null, paused: !!m.paused, bar: m.bar || null, nowPlaying: m.nowPlaying || null };
+    if (np && np.starting && np.starting.reconnected) { clearTimeout(np.startTimer); np.starting = null; }
     $("playpause").textContent = !tv.bar ? "⏯" : tv.paused ? "▶" : "❚❚";
     remoteScrub.show(tv.bar);
     renderNowPlaying();
@@ -973,7 +976,9 @@
     const title = $("np-title");
     title.textContent = starting ? "Starting " + (starting.title || "on the TV") + "…" : shown ? tv.title || "" : "Nothing playing";
     title.classList.toggle("none", !starting && !shown);
-    $("np-sub").textContent = shown ? [shown.subtitle, shown.endsAt ? "ends " + shown.endsAt : null].filter(Boolean).join(" · ") : "";
+    // "ends HH:mm" once: an on-demand bar says it itself ("Ends at"); a live bar ends at now, so the programme's end goes here.
+    const barSaysEnd = !!tv.bar && !tv.bar.live;
+    $("np-sub").textContent = shown ? [shown.subtitle, shown.endsAt && !barSaysEnd ? "ends " + shown.endsAt : null].filter(Boolean).join(" · ") : "";
 
     npScrub.show(shown ? tv.bar : null);
     const live = !!shown && shown.kind === "live", canSkip = !!shown && !!tv.bar && tv.bar.lengthS > 0;
@@ -1115,20 +1120,15 @@
     }
   }
 
-  /** ↺10 and 30↻: a seek to that far along Baird's bar (live: further behind, or nearer, live). */
-  function skip(seconds) {
-    const b = tv.bar;
-    if (!b || !(b.lengthS > 0)) return;
-    send({ t: "seek", fraction: Math.min(Math.max(b.fraction + seconds / b.lengthS, 0), 1) });
-  }
 
   /** A Now playing button: sends its command, lit for a moment. */
   function npButton(id, onPress) {
     const b = $(id);
     b.addEventListener("click", () => { flash(b); onPress(); });
   }
-  npButton("np-back10", () => skip(-10));
-  npButton("np-fwd30", () => skip(30));
+  // Relative to wherever the TV is, so quick taps add up (the bar the phone last heard can be a second old).
+  npButton("np-back10", () => send({ t: "skip", seconds: -10 }));
+  npButton("np-fwd30", () => send({ t: "skip", seconds: 30 }));
   npButton("np-live", () => send({ t: "live" }));
   npButton("np-subs", () => send({ t: "subtitles" }));
   npButton("np-audio", () => send({ t: "audio" }));
@@ -1158,7 +1158,10 @@
     $("np-strip-pp").textContent = tv.paused ? "▶" : "❚❚";
   }
   $("np-strip").addEventListener("click", showNowPlaying);
-  $("np-strip").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showNowPlaying(); } });
+  $("np-strip").addEventListener("keydown", e => {
+    if (e.target !== e.currentTarget) return; // its ❚❚ button's own Enter / space pauses
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showNowPlaying(); }
+  });
   $("np-strip-pp").addEventListener("click", e => {
     e.stopPropagation();
     flash($("np-strip-pp"));

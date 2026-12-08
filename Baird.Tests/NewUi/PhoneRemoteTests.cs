@@ -136,9 +136,30 @@ namespace Baird.Tests.NewUi
         private sealed class Controls
         {
             public readonly List<string> Calls = new();
+            public readonly List<TimeSpan> Skips = new();
             public string? Audio;
             public NowPlayingControls Of() => new(() => Calls.Add("subtitles"), () => { Calls.Add("audio"); return Audio; },
-                () => Calls.Add("startover"), () => Calls.Add("stop"), () => Calls.Add("live"));
+                () => Calls.Add("startover"), () => Calls.Add("stop"), () => Calls.Add("live"), Skips.Add);
+        }
+
+        [Fact]
+        public void Skips_each_reach_the_tv_as_relative_seeks()
+        {
+            // Quick taps of ↺10 / 30↻ must each count, whatever the phone last heard of the position.
+            var r = new Recorder();
+            var c = new Controls();
+            var remote = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                controls: c.Of());
+            remote.Handle(new SkipCommand(30));
+            remote.Handle(new SkipCommand(30));
+            remote.Handle(new SkipCommand(-10));
+            Assert.Equal(new[] { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(-10) }, c.Skips);
+            Assert.Empty(r.Seeks);
+
+            var locked = new PhoneRemote((k, d) => r.Keys.Add((k, d)), r.Typed.Add, () => new RemoteState(null, null, false, null), r.Seeks.Add, a => a(),
+                () => true, c.Of());
+            locked.Handle(new SkipCommand(30));
+            Assert.Equal(3, c.Skips.Count); // only woke the TV (or locked): no skip
         }
 
         [Fact]

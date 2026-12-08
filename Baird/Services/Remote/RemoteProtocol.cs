@@ -46,6 +46,12 @@ namespace Baird.Services.Remote
     /// <summary>Now playing's Jump to live (live TV watched behind live).</summary>
     public sealed record JumpToLiveCommand : NowPlayingButton;
 
+    /// <summary>
+    /// Now playing's ↺10 / 30↻: a skip of this many seconds from wherever the TV is (relative, so quick taps add up rather than each
+    /// seeking from the position the phone last heard).
+    /// </summary>
+    public sealed record SkipCommand(int Seconds) : NowPlayingButton;
+
     /// <summary>Now playing's lists (Up next, More from, what's next and on elsewhere, Continue watching, Watchlist).</summary>
     public sealed record NowPlayingRequest(int Id) : RemoteCommand;
 
@@ -178,6 +184,9 @@ namespace Baird.Services.Remote
                         return new StopCommand();
                     case "live":
                         return new JumpToLiveCommand();
+                    case "skip":
+                        return root.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var seconds)
+                            && Math.Abs(seconds) <= MaxSkipSeconds ? new SkipCommand(seconds) : null;
                     default:
                         return null;
                 }
@@ -189,6 +198,7 @@ namespace Baird.Services.Remote
         }
 
         private const int MaxRef = 64;
+        private const int MaxSkipSeconds = 600;
         private const int MaxSeasons = 200;
 
         private static bool TryId(JsonElement root, out int id)

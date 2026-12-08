@@ -317,6 +317,59 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Channel 4", live.Channel);
         }
 
+        [Theory]
+        [InlineData("film")]
+        [InlineData("episode from its page")]
+        [InlineData("episode from search")]
+        [InlineData("channel")]
+        public async Task What_a_play_says_started_is_what_now_playing_names(string what)
+        {
+            // The phone says "Starting…" until the pushed ref is the one the play reply named: they must always match.
+            var rig = new Rig();
+            var episodes = new CatalogueTests.Library("Episodes"); // an episode found by search, outside its show page
+            episodes.Items.Add(CatalogueTests.Item("s1e2", "The Simpsons", source: "Episodes", subtitle: "Bart the Genius"));
+            var world = CatalogueTests.Build(episodes);
+            var player = new ShellPhonePlayer(rig.Ctx, () => false, run => run().GetAwaiter().GetResult());
+            var app = new PhoneApp(world.Search, world.Shows, null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs(), rig.Source);
+            var link = new PhoneLink();
+            string @ref;
+            switch (what)
+            {
+                case "film":
+                    await app.HandleAsync(link, new SearchRequest(1, "alien"));
+                    @ref = Ref(link.Last("results", 1), "film");
+                    break;
+                case "episode from its page":
+                    await app.HandleAsync(link, new SearchRequest(1, "simpsons"));
+                    await app.HandleAsync(link, new ShowRequest(2, Ref(link.Last("results", 1), "series")));
+                    @ref = link.Last("show", 2).GetProperty("seasons")[0].GetProperty("episodes")[1].GetProperty("ref").GetString()!;
+                    break;
+                case "episode from search":
+                    await app.HandleAsync(link, new SearchRequest(1, "simpsons"));
+                    @ref = Ref(link.Last("results", 1), "episode");
+                    break;
+                default:
+                    await app.HandleAsync(link, new SearchRequest(1, "channel 4"));
+                    @ref = Ref(link.Last("results", 1), "channel");
+                    break;
+            }
+            await app.HandleAsync(link, new PlayRequest(9, @ref));
+            var done = link.Last("done", 9);
+            Assert.True(done.GetProperty("ok").GetBoolean(), done.GetProperty("message").GetString());
+            var started = done.GetProperty("started").GetString();
+            Assert.NotNull(started);
+            Assert.Equal(started, app.NowPlayingOf()!.Ref);
+        }
+
+        /// <summary>The first result of this kind, wherever search put it.</summary>
+        private static string Ref(System.Text.Json.JsonElement results, string kind)
+        {
+            var all = new List<System.Text.Json.JsonElement>();
+            if (results.GetProperty("top").ValueKind == System.Text.Json.JsonValueKind.Object) all.Add(results.GetProperty("top"));
+            foreach (var group in new[] { "titles", "channels", "onTv" }) all.AddRange(results.GetProperty(group).EnumerateArray());
+            return all.First(i => i.GetProperty("kind").GetString() == kind).GetProperty("ref").GetString()!;
+        }
+
         private sealed class PhoneLink : IPhoneLink
         {
             public readonly List<string> Sent = new();
