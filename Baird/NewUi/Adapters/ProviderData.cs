@@ -65,19 +65,8 @@ namespace Baird.NewUi.Adapters
                 return new ProviderRow(title, HomeData.Interleave(movies.Result, tv.Result, RowCards).Select(HomeData.SeerrCard).ToList());
             }
 
-            // Trending asks Seerr twice (movies, series) behind HomeData's own cache; hold two places in the gate meanwhile.
-            async Task<IReadOnlyList<HomeCard>> Trending()
-            {
-                await _gate.WaitAsync(ct).ConfigureAwait(false);
-                try
-                {
-                    await _gate.WaitAsync(ct).ConfigureAwait(false);
-                    try { return await home.ServiceTrendingAsync(p.TmdbId).ConfigureAwait(false); }
-                    finally { _gate.Release(); }
-                }
-                finally { _gate.Release(); }
-            }
-            var trending = Trending();
+            // Trending is HomeData's own (cached) pair of calls; only this source's discover calls go through the gate.
+            var trending = home.ServiceTrendingAsync(p.TmdbId);
             var others = new List<Task<ProviderRow>> { Row($"New on {p.Name}", "primary_release_date.desc", "first_air_date.desc", null, null, cutoff) };
             others.AddRange(Genres.Select(g => Row(g.Title, "popularity.desc", "popularity.desc", g.Movie, g.Tv, null)));
             var trendingCards = await trending.ConfigureAwait(false);

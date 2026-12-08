@@ -30,15 +30,17 @@ namespace Baird.Tests.NewUi
             public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
             public Task<IEnumerable<JellyseerrRequest>> GetRequestsAsync(CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrRequest>());
             public Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken ct = default) =>
-                GetProviderDiscoverAsync(providerId, mediaType, "popularity.desc", null, null, ct);
-            public async Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, CancellationToken ct = default)
+                Ask(providerId, mediaType, "popularity.desc", null, null, false, ct);
+            public Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, CancellationToken ct = default) =>
+                Ask(providerId, mediaType, sortBy, genreId, releasedOnOrBefore, true, ct);
+            private async Task<IEnumerable<JellyseerrSearchResult>> Ask(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, bool counted, CancellationToken ct)
             {
                 Interlocked.Increment(ref Calls);
                 Asked.Add((providerId, mediaType, sortBy, genreId, releasedOnOrBefore));
-                var n = Interlocked.Increment(ref InFlight);
+                var n = counted ? Interlocked.Increment(ref InFlight) : 0;
                 int seen; while ((seen = MaxInFlight) < n && Interlocked.CompareExchange(ref MaxInFlight, n, seen) != seen) { }
                 await Task.Delay(20, ct);
-                Interlocked.Decrement(ref InFlight);
+                if (counted) Interlocked.Decrement(ref InFlight);
                 if (Throw) throw new InvalidOperationException("down");
                 return mediaType == "movie" ? new[] { R(1, "movie", "Alien") } : new[] { R(2, "tv", "Andor") };
             }
@@ -145,7 +147,7 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public async Task At_most_four_seerr_calls_are_in_flight()
+        public async Task At_most_four_of_the_sources_own_discover_calls_are_in_flight()
         {
             var (s, f) = Seerr();
             await s.RowsAsync(Netflix, default);
