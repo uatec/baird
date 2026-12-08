@@ -10,10 +10,13 @@ using Baird.NewUi.Theme;
 
 namespace Baird.NewUi.Screens
 {
+    /// <summary>What a provider hero's button does: plays (as OK on the lit card), opens the title's page, or adds it to (takes it off) the watchlist.</summary>
+    public enum HeroButton { Play, MoreInfo, Watchlist }
+
     /// <summary>
     /// A provider space's hero, in its service's own style (<see cref="HeroStyle"/>; see the provider-spaces mockup): what the
-    /// lit card is, in the service's fonts and accent, with its decorative eyebrow, match and buttons (OK on the lit card is
-    /// still the action). Drawn for <see cref="RowBrowser.HeroRenderer"/>: it measures to where its text (or banner) ends, not
+    /// lit card is, in the service's fonts and accent, with its decorative eyebrow and match, and its buttons (which the page
+    /// lights and acts on: see <see cref="ButtonsOf"/> and <see cref="Light"/>). Drawn for <see cref="RowBrowser.HeroRenderer"/>: it measures to where its text (or banner) ends, not
     /// its picture, which runs on behind the rows in a canvas, so the row above can peek in beneath it; and it gives way (the
     /// title shrinks, then the synopsis, buttons and meta go) to end above <c>limit</c>.
     /// </summary>
@@ -32,17 +35,18 @@ namespace Baird.NewUi.Screens
         /// The hero for <paramref name="content"/> (the lit <paramref name="card"/>, or null for the loading hero), ending above
         /// <paramref name="limit"/>. Given a <paramref name="picture"/>, that one is placed as the backdrop (moved out of the hero
         /// before) and its picture left to the caller, so a held key doesn't load and crossfade a picture per step; otherwise
-        /// the hero makes its own from <see cref="HeroContent.Image"/>.
+        /// the hero makes its own from <see cref="HeroContent.Image"/>. <paramref name="onWatchlist"/>: the watchlist button says
+        /// the title is on it ("✓ Added").
         /// </summary>
-        public static Control Build(ProviderSkin skin, HeroContent content, HomeCard? card, double limit = double.PositiveInfinity, ArtImage? picture = null)
+        public static Control Build(ProviderSkin skin, HeroContent content, HomeCard? card, double limit = double.PositiveInfinity, ArtImage? picture = null, bool onWatchlist = false)
         {
             var pic = picture != null ? Reuse(picture) : string.IsNullOrEmpty(content.Image) ? null : new ArtImage(content.Image) { Name = "heroPicture" };
             return skin.Hero switch
             {
-                HeroStyle.Banner => Banner(skin, content, card, limit, pic),
-                HeroStyle.Split => Split(skin, content, card, limit, pic),
-                HeroStyle.FullWidth => FullWidth(skin, content, card, limit, pic),
-                _ => FullBleed(skin, content, card, limit, pic),
+                HeroStyle.Banner => Banner(skin, content, card, limit, pic, onWatchlist),
+                HeroStyle.Split => Split(skin, content, card, limit, pic, onWatchlist),
+                HeroStyle.FullWidth => FullWidth(skin, content, card, limit, pic, onWatchlist),
+                _ => FullBleed(skin, content, card, limit, pic, onWatchlist),
             };
         }
 
@@ -63,7 +67,7 @@ namespace Baird.NewUi.Screens
 
         /// <summary>Netflix, ITVX, Prime: the backdrop full width over the top two thirds, fading into the ground on the left and
         /// bottom; the text on the left.</summary>
-        private static Control FullBleed(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
+        private static Control FullBleed(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic, bool onWatchlist)
         {
             var g = skin.GroundEnd;
             var artH = T.H * 0.66;
@@ -74,21 +78,21 @@ namespace Baird.NewUi.Screens
             art.Children.Add(Sized(new Border { Background = Linear(false, true, (A(g, 0.7), 0), (A(g, 0), 1)) }, T.W, 260)); // the header stays readable
 
             var top = T.H * TextTop;
-            var text = Text(skin, h, card, meta: true, synopsis: true, maxWidth: 1150);
+            var text = Text(skin, h, card, meta: true, synopsis: true, maxWidth: 1150, onWatchlist);
             text.Margin = new Thickness(T.SafeX, top, 0, 0);
             GiveWay(text, top, limit);
             return new Panel { Children = { art, text } };
         }
 
         /// <summary>Disney+: a rounded banner inset from the edges, the picture fading from the left under the text, with carousel dots.</summary>
-        private static Control Banner(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
+        private static Control Banner(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic, bool onWatchlist)
         {
             const double top = 140, pad = 40;
             var height = Math.Max(240, Math.Min(T.H * 0.38, limit - top));
             var inside = new Panel();
             if (pic != null) inside.Children.Add(pic);
             inside.Children.Add(Fade(skin.GroundEnd, horizontal: true, (0.9, 0), (0.5, 0.4), (0, 0.7)));
-            var text = Text(skin, h, card, meta: card == null, synopsis: true, maxWidth: 1000);
+            var text = Text(skin, h, card, meta: card == null, synopsis: true, maxWidth: 1000, onWatchlist);
             text.Margin = new Thickness(70, 0, 0, 0);
             text.VerticalAlignment = VerticalAlignment.Center;
             GiveWay(text, 2 * pad, height);
@@ -111,12 +115,12 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>BBC iPlayer: the picture on the left (58%) over an accent underline, the text on the right.</summary>
-        private static Control Split(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
+        private static Control Split(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic, bool onWatchlist)
         {
             const double top = 162, padTop = 24;
             var height = Math.Max(240, Math.Min(T.H * 0.36, limit - top));
             var picture = new Border { BorderBrush = B(skin.Accent), BorderThickness = new Thickness(0, 0, 0, 4), Background = B(A(Colors.White, 0.06)), Child = pic };
-            var text = Text(skin, h, card, meta: card == null, synopsis: true, maxWidth: double.PositiveInfinity);
+            var text = Text(skin, h, card, meta: card == null, synopsis: true, maxWidth: double.PositiveInfinity, onWatchlist);
             text.Margin = new Thickness(0, padTop, 0, 0);
             Grid.SetColumn(text, 2);
             var grid = new Grid
@@ -134,7 +138,7 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>Channel 4: the picture full width, fading into the ground at the bottom, with the text low over it.</summary>
-        private static Control FullWidth(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic)
+        private static Control FullWidth(ProviderSkin skin, HeroContent h, HomeCard? card, double limit, ArtImage? pic, bool onWatchlist)
         {
             var g = skin.GroundEnd;
             double picTop = T.H * 0.12, picH = T.H * 0.44;
@@ -145,7 +149,7 @@ namespace Baird.NewUi.Screens
             art.Children.Add(fade);
             art.Children.Add(Sized(Fade(g, horizontal: true, (0.6, 0), (0, 0.5)), T.W, picTop + picH));
 
-            var text = Text(skin, h, card, meta: card == null, synopsis: false, maxWidth: 1150);
+            var text = Text(skin, h, card, meta: card == null, synopsis: false, maxWidth: 1150, onWatchlist);
             const double highest = 160; // below the header
             var bottom = Math.Min(limit, picTop + picH);
             GiveWay(text, highest, bottom);
@@ -157,7 +161,7 @@ namespace Baird.NewUi.Screens
         // ------------------------------------------------------------------ the parts
 
         /// <summary>The text block: eyebrow, title, meta, synopsis, buttons (each where the style has it).</summary>
-        private static StackPanel Text(ProviderSkin skin, HeroContent h, HomeCard? card, bool meta, bool synopsis, double maxWidth)
+        private static StackPanel Text(ProviderSkin skin, HeroContent h, HomeCard? card, bool meta, bool synopsis, double maxWidth, bool onWatchlist)
         {
             var body = ProviderAssets.BodyFont(skin.Key);
             var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Spacing = 0 };
@@ -184,7 +188,7 @@ namespace Baird.NewUi.Screens
             if (synopsis && !string.IsNullOrEmpty(h.Synopsis))
                 stack.Children.Add(new TextBlock { Name = "heroSynopsis", Text = h.Synopsis, FontFamily = body, FontSize = T.Body, Foreground = Synopsis, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, MaxWidth = Math.Min(maxWidth, 820), HorizontalAlignment = HorizontalAlignment.Left });
             // No buttons over a brand tile or a category pill: OK there opens a page or changes the rows, it plays nothing.
-            if (card is { Kind: not (CardKind.Brand or CardKind.Category) } && Pills(skin, body) is { } pills) { pills.Margin = new Thickness(0, 24, 0, 0); stack.Children.Add(pills); }
+            if (card is { Kind: not (CardKind.Brand or CardKind.Category) } && Pills(skin, body, onWatchlist) is { } pills) { pills.Margin = new Thickness(0, 24, 0, 0); stack.Children.Add(pills); }
             return stack;
         }
 
@@ -261,19 +265,20 @@ namespace Baird.NewUi.Screens
             return row.Children.Count > 0 ? row : null;
         }
 
-        /// <summary>The service's buttons, decoration only (OK on the lit card is the action).</summary>
-        private static Control? Pills(ProviderSkin skin, FontFamily body)
+        /// <summary>The service's buttons, in its words and shapes (none for Disney+): Play, and More info or the watchlist where it has them.</summary>
+        private static Control? Pills(ProviderSkin skin, FontFamily body, bool onWatchlist)
         {
             var white = Colors.White;
+            var watchlist = WatchlistLabel(skin, onWatchlist);
             var pills = skin.Key switch
             {
-                "netflix" => new[] { Pill("▶ Play", B(white), Colors.Black, 8, body), Pill("ⓘ More info", GreyPill, white, 8, body) },
-                "itvx" => new[] { Pill("▶ Watch now", B(skin.Accent), skin.GroundEnd, 30, body) },
-                "prime" => new[] { Pill("▶ Play", B(white), skin.GroundEnd, 12, body), Pill("＋ Watchlist", B(A(white, 0.2)), white, 12, body) },
-                "iplayer" => new[] { Pill("▶ Play", B(skin.Accent), Colors.Black, 8, body), Pill("+ Add", Brushes.Transparent, white, 8, body, outline: Color.Parse("#666666")) },
-                "channel4" => new[] { Pill("▶ Play", B(skin.Accent), Colors.Black, 0, body) },
+                "netflix" => new[] { Pill(HeroButton.Play, "▶ Play", B(white), Colors.Black, 8, body), Pill(HeroButton.MoreInfo, "ⓘ More info", GreyPill, white, 8, body) },
+                "itvx" => new[] { Pill(HeroButton.Play, "▶ Watch now", B(skin.Accent), skin.GroundEnd, 30, body) },
+                "prime" => new[] { Pill(HeroButton.Play, "▶ Play", B(white), skin.GroundEnd, 12, body), Pill(HeroButton.Watchlist, watchlist!, B(A(white, 0.2)), white, 12, body) },
+                "iplayer" => new[] { Pill(HeroButton.Play, "▶ Play", B(skin.Accent), Colors.Black, 8, body), Pill(HeroButton.Watchlist, watchlist!, Brushes.Transparent, white, 8, body, outline: Color.Parse("#666666")) },
+                "channel4" => new[] { Pill(HeroButton.Play, "▶ Play", B(skin.Accent), Colors.Black, 0, body) },
                 "disney" => Array.Empty<Control>(),
-                _ => new[] { Pill("▶ Play", B(white), Colors.Black, 8, body) },
+                _ => new[] { Pill(HeroButton.Play, "▶ Play", B(white), Colors.Black, 8, body) },
             };
             if (pills.Length == 0) return null;
             var row = new StackPanel { Name = "heroPills", Orientation = Orientation.Horizontal, Spacing = 16 };
@@ -281,8 +286,21 @@ namespace Baird.NewUi.Screens
             return row;
         }
 
-        private static Control Pill(string text, IBrush back, Color ink, double radius, FontFamily font, Color? outline = null) => new Border
+        /// <summary>The watchlist button's words: "+ Add" / "✓ Added" (iPlayer), "＋ Watchlist" / "✓ In watchlist" (Prime); null where there's no such button.</summary>
+        public static string? WatchlistLabel(ProviderSkin skin, bool onWatchlist) => skin.Key switch
         {
+            "iplayer" => onWatchlist ? "✓ Added" : "+ Add",
+            "prime" => onWatchlist ? "✓ In watchlist" : "＋ Watchlist",
+            _ => null,
+        };
+
+        /// <summary>What a button is, kept on it (its <see cref="Control.Tag"/>).</summary>
+        private sealed record PillTag(HeroButton Kind, IBrush? Back);
+
+        private static Control Pill(HeroButton kind, string text, IBrush back, Color ink, double radius, FontFamily font, Color? outline = null) => new Border
+        {
+            Name = "heroButton",
+            Tag = new PillTag(kind, back),
             Background = back,
             CornerRadius = new CornerRadius(radius),
             BorderBrush = outline is { } o ? B(o) : null,
@@ -290,6 +308,41 @@ namespace Baird.NewUi.Screens
             Padding = new Thickness(30, 12),
             Child = new TextBlock { Text = text, FontFamily = font, FontSize = 24, FontWeight = FontWeight.Bold, Foreground = B(ink) },
         };
+
+        /// <summary>The buttons a built hero shows, left to right (none over a brand tile or category pill, for Disney+, or when they gave way to fit).</summary>
+        public static IReadOnlyList<(HeroButton Kind, Control View)> ButtonsOf(Control? hero)
+        {
+            var found = new List<(HeroButton, Control)>();
+            if (hero != null) Collect(hero, found);
+            return found;
+        }
+
+        private static void Collect(Control c, List<(HeroButton, Control)> found)
+        {
+            if (c is Border { Tag: PillTag t } pill) { found.Add((t.Kind, pill)); return; }
+            switch (c)
+            {
+                case Panel p: foreach (var child in p.Children) Collect(child, found); break;
+                case Decorator { Child: { } child }: Collect(child, found); break;
+            }
+        }
+
+        /// <summary>
+        /// Lights (or puts out) a button by restyling it, never rebuilding the hero: a ring around it in the space's accent
+        /// (white around a button already filled with the accent), drawn outside it so nothing moves.
+        /// </summary>
+        public static void Light(ProviderSkin skin, Control button, bool lit)
+        {
+            if (button is not Border { Tag: PillTag t } pill) return;
+            var filled = t.Back is ISolidColorBrush b && b.Color == skin.Accent;
+            pill.BoxShadow = lit ? new BoxShadows(new BoxShadow { Spread = 4, Color = filled ? Colors.White : skin.Accent }) : default;
+        }
+
+        /// <summary>Changes a button's words in place (the watchlist button once the title is added or taken off).</summary>
+        public static void Relabel(Control button, string text)
+        {
+            if (button is Border { Child: TextBlock words }) words.Text = text;
+        }
 
         private static Control Sized(Control c, double w, double h) { c.Width = w; c.Height = h; return c; }
 

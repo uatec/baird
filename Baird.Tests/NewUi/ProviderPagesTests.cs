@@ -181,7 +181,9 @@ namespace Baird.Tests.NewUi
         {
             var rig = HomeScreenTests.Context();
             var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
-            Assert.True(page.OnAction(UiAction.Up, false));
+            Assert.True(page.OnAction(UiAction.Up, false)); // to the hero's buttons
+            Assert.True(page.OnAction(UiAction.Back, false)); // back to the rows, not off the page
+            Assert.Equal(ProviderFocus.Rows, page.Focus);
             Assert.False(page.OnAction(UiAction.Back, false));
         }
 
@@ -756,6 +758,138 @@ namespace Baird.Tests.NewUi
             page.OnShow();
             await Wait(200);
             Assert.Equal("c3", ((Card)page.LitElement!).Data.Id);
+        }
+
+        // ------------------------------------------------------------------ the hero's buttons and the menu
+
+        /// <summary>The words on a lit button or menu item.</summary>
+        private static string? Words(Control? c) => c == null ? null : c is TextBlock t ? t.Text : c.GetLogicalDescendants().OfType<TextBlock>().FirstOrDefault()?.Text;
+
+        [AvaloniaFact]
+        public async Task Up_from_the_first_row_lights_play_then_the_menu()
+        {
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            Assert.Equal(ProviderFocus.Rows, page.Focus);
+            Assert.True(page.OnAction(UiAction.Up, false));
+            Assert.Equal(ProviderFocus.Buttons, page.Focus);
+            Assert.Equal("▶ Play", Words(page.LitElement));
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("ⓘ More info", Words(page.LitElement));
+            Assert.True(page.OnAction(UiAction.Up, false));
+            Assert.Equal(ProviderFocus.Menu, page.Focus);
+            Assert.Equal("Home", Words(page.LitElement));
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("TV Shows", Words(page.LitElement));
+            Assert.True(page.OnAction(UiAction.Up, false)); // nothing above the menu
+            Assert.Equal(ProviderFocus.Menu, page.Focus);
+            page.OnAction(UiAction.Down, false);
+            Assert.Equal(ProviderFocus.Buttons, page.Focus);
+            page.OnAction(UiAction.Down, false);
+            Assert.Equal(ProviderFocus.Rows, page.Focus);
+            Assert.Equal("cw1", ((Card)page.LitElement!).Data.Id);
+        }
+
+        [AvaloniaFact]
+        public async Task Up_over_a_brand_tile_goes_straight_to_the_menu()
+        {
+            var rows = new[] { new ProviderRow("Trending on Disney+", Enumerable.Range(1, 4).Select(Discovered).ToList(), ProviderRowKind.Trending) };
+            var disney = await PageOf(Providers.ByKey("disney")!, HomeScreenTests.Context().Ctx, new BrandTilesSource(), new FakeRows(rows));
+            Assert.Equal(CardKind.Brand, ((Card)disney.LitElement!).Data.Kind);
+            Assert.True(disney.OnAction(UiAction.Up, false));
+            Assert.Equal(ProviderFocus.Menu, disney.Focus);
+            Assert.Equal("HOME", Words(disney.LitElement));
+            disney.OnAction(UiAction.Down, false); // no buttons to go back through
+            Assert.Equal(ProviderFocus.Rows, disney.Focus);
+        }
+
+        [AvaloniaFact]
+        public async Task Play_button_does_what_ok_on_the_card_does()
+        {
+            var rig = HomeScreenTests.Context();
+            var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
+            page.OnAction(UiAction.Right, false); // cw2
+            page.OnAction(UiAction.Up, false);
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            Assert.Equal("http://stream/cw2", rig.Engine.Plays.Single().Url);
+        }
+
+        [AvaloniaFact]
+        public async Task More_info_opens_the_show_page_inside_the_provider()
+        {
+            var rig = HomeScreenTests.Context();
+            var page = await Page(rig.Ctx, new FakeRows(NetflixRows()[1])); // Trending first
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("ⓘ More info", Words(page.LitElement));
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            var title = Assert.IsType<CatalogueTitle>(rig.Ctx.Nav.State.Pages[^1].Params);
+            Assert.Equal("Show 1", title.Name);
+            Assert.Equal("Netflix", title.PreferService);
+            Assert.Empty(rig.Engine.Plays);
+        }
+
+        [AvaloniaFact]
+        public async Task Add_button_toggles_the_watchlist_and_relabels()
+        {
+            var b = HomeDataTests.Build();
+            var rig = HomeScreenTests.Context();
+            var ctx = new NewUiContext(new Navigator(), rig.Ctx.Playback, b.Home, () => DateTimeOffset.UtcNow);
+            ctx.Shows = new ShowData(b.Data, null, new CatalogueSearch(b.Data, b.Epg, null));
+            var card = new HomeCard(CardKind.Film, "nf1", "Stranger Things", null, null, null, null, "BBC iPlayer", PlayVia.Mpv, "http://stream/nf1");
+            var page = await PageOf(Providers.ByKey("iplayer")!, ctx, new FakeRows(new ProviderRow("Trending on BBC iPlayer", new[] { card }, ProviderRowKind.Trending)));
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("+ Add", Words(page.LitElement));
+            page.OnAction(UiAction.Ok, false);
+            await Wait(200);
+            Assert.True(b.Data.IsOnWatchlist("nf1"));
+            Assert.Equal("✓ Added", Words(page.LitElement));
+            page.OnAction(UiAction.Ok, false);
+            await Wait(200);
+            Assert.False(b.Data.IsOnWatchlist("nf1"));
+            Assert.Equal("+ Add", Words(page.LitElement));
+        }
+
+        [AvaloniaFact]
+        public async Task Back_from_the_menu_returns_to_the_first_row_with_the_same_card()
+        {
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            page.OnAction(UiAction.Right, false); // cw2
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Up, false);
+            Assert.Equal(ProviderFocus.Menu, page.Focus);
+            Assert.True(page.OnAction(UiAction.Back, false));
+            Assert.Equal(ProviderFocus.Rows, page.Focus);
+            Assert.Equal("cw2", ((Card)page.LitElement!).Data.Id);
+        }
+
+        [AvaloniaFact]
+        public async Task Home_menu_item_lights_the_first_card()
+        {
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            page.OnAction(UiAction.Right, false); // cw2
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Up, false);
+            Assert.Equal("Home", Words(page.LitElement));
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            Assert.Equal(ProviderFocus.Rows, page.Focus);
+            Assert.Equal("cw1", ((Card)page.LitElement!).Data.Id);
+        }
+
+        [AvaloniaFact]
+        public async Task Moving_up_and_down_does_not_rebuild_the_hero()
+        {
+            static TextBlock HeroTitle(ProviderPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Name == "heroTitle" && t.IsEffectivelyVisible);
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            var hero = HeroTitle(page);
+            page.OnAction(UiAction.Up, false);
+            Assert.Same(hero, HeroTitle(page));
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.Up, false);
+            Assert.Same(hero, HeroTitle(page));
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false);
+            Assert.Same(hero, HeroTitle(page));
         }
     }
 }
