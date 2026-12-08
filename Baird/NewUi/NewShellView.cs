@@ -115,6 +115,7 @@ namespace Baird.NewUi
             var warmGate = new WarmGate(() => gateInputs.Playing, () => gateInputs.Drops, () => gateInputs.FullScreen, () => DateTimeOffset.Now);
             _ctx.Work = new WorkQueue(timers, warmGate);
             _ctx.WorkCostly = new WorkQueue(timers, warmGate);   // the browser's and yt-dlp's work: one job at a time, apart from the rest
+            _ctx.Providers = new ProviderData(new IProviderRowSource[] { new ContinueWatchingSource(home), new SeerrProviderSource(home, services.Seerr, () => DateTimeOffset.Now) });
             _ctx.Shows = new ShowData(services.Data, services.Seerr, _ctx.Search, store: _ctx.ShowStore)
             {
                 // a stale answer the viewer is looking at; what asks the browser or yt-dlp goes to its own lane
@@ -217,6 +218,7 @@ namespace Baird.NewUi
                     }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions),
                 },
                 CreatePage: p => p.Name == "show" && p.Params is Model.CatalogueTitle t ? new ShowPage(_ctx, t)
+                    : p.Name == NewUiContext.ProviderPage && p.Params is string key && Model.Providers.ByKey(key) is { } provider ? new ProviderPage(_ctx, provider)
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch

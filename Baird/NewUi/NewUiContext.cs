@@ -90,6 +90,8 @@ namespace Baird.NewUi
         public Programme? Programme { get; set; }
         /// <summary>One search for everything (null until wired: Search then says so).</summary>
         public CatalogueSearch? Search { get; set; }
+        /// <summary>Provider pages' rows (null until wired: a provider page then says it has nothing to show).</summary>
+        public ProviderData? Providers { get; set; }
         /// <summary>Show pages' data and requests (null until wired: series cards then toast).</summary>
         public ShowData? Shows { get; set; }
         /// <summary>The queue for background data work (show refreshes; warming later), paced by the warm gate. Null until wired.</summary>

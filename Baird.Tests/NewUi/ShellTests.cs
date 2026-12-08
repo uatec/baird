@@ -136,6 +136,26 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_page_survives_a_video_started_from_it()
+        {
+            var nav = new Navigator();
+            var made = 0;
+            FakeScreen? page = null;
+            var shell = new Shell(new ShellDeps(new Border(), nav, p => new FakeScreen(p.ToString()), pr => { made++; return page = new FakeScreen(pr.Name); }, o => new FakeScreen(o.Name), (a, _) => a != UiAction.Back, () => "x"));
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            nav.OpenPage(new PageRef("provider", "netflix", "Netflix"));
+            await Wait(400);
+            nav.Play(new VideoRef("vod", "n4"));
+            await Wait(400);
+            nav.Stop(); // back to the page the video was started from
+            await Wait(400);
+            Assert.Equal(1, made);
+            Assert.Same(page, shell.ActiveScreen);
+            Assert.Contains(page!.View, PageHost(shell).Children);
+        }
+
+        [AvaloniaFact]
         public void Keep_in_view_moves_a_scroller_so_the_lit_card_is_fully_on_screen()
         {
             var stage = new Canvas { Width = 1920, Height = 1080 };

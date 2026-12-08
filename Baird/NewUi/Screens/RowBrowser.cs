@@ -26,7 +26,13 @@ namespace Baird.NewUi.Screens
     public sealed class RowBrowser
     {
         private const double RowTop = 590;
-        private static bool Off(string what) => HomeScreen.Fx.Contains(what, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Diagnostic only (BAIRD_HOME_FX in config.ini, comma separated; <see cref="HomeScreen.Fx"/> sets it): switches off what a row
+        /// change draws, to find what makes it slow on the Pi. "noopacity" (rows hide rather than fade), "noclip" (the row above isn't clipped),
+        /// "nomask" (the backdrop has no gradient mask), "noart" (no backdrop image), "noscrim" (no gradients over it), "heroover" (the old
+        /// backdrop doesn't fade), "lowinterp" (pictures drawn with the cheapest filter), "herodelay=N" (the backdrop follows after N ms).</summary>
+        public static string Fx { get; set; } = "";
+        private static bool Off(string what) => Fx.Contains(what, StringComparison.OrdinalIgnoreCase);
 
         private const double PeekAbove = 90, PeekGap = 24, PeekOpacity = 0.55; // the sliver of the row above that shows: how tall, how far over the current row, how dim
         private const double PeekClear = 24; // the sliver keeps this far below the hero's text; if it doesn't fit whole it isn't shown (a part sliver cuts through its labels)
@@ -46,7 +52,8 @@ namespace Baird.NewUi.Screens
         private readonly NewUiContext _ctx;
         private readonly Panel _root = new() { Background = Brushes.Transparent };
         private readonly Panel _heroArt = new();
-        private readonly Border _scrim;
+        private readonly Border _scrim, _bottom, _top;
+        private Color _scrimTint = Colors.Black;
         private readonly StackPanel _hero = new() { Width = 900, Spacing = 0, Margin = new Thickness(T.SafeX, 160, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         private readonly Canvas _rows = new();
         private List<Row> _rowList = new();
@@ -83,31 +90,38 @@ namespace Baird.NewUi.Screens
 
         /// <summary>A hero to show instead of the lit card's (Home's "Now playing"); null to describe the lit card.</summary>
         public Func<HeroContent?>? HeroOverride { get; set; }
-        /// <summary>The hero for a card in a row (by title); by default <see cref="CardHero"/>.</summary>
+        /// <summary>The hero for a card: the card and its row's eyebrow; by default <see cref="CardHero"/>.</summary>
         public Func<HomeCard, string, HeroContent>? HeroFor { get; set; }
         /// <summary>What the hero says when there are no rows yet.</summary>
         public HeroContent EmptyHero { get; set; } = new("empty", null, "Welcome", "Baird", "Loading what's on and what you're watching…", null);
 
+        /// <summary>The colour of the gradients over the backdrop that keep the text readable (black on Home; a provider page's own colour).</summary>
+        public Color ScrimTint { get => _scrimTint; set { _scrimTint = value; PaintScrims(); } }
+
         public RowBrowser(NewUiContext ctx)
         {
             _ctx = ctx;
-            _scrim = new Border
-            {
-                Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#F2000000"), 0), new GradientStop(Color.Parse("#B8000000"), 0.38), new GradientStop(Color.Parse("#33000000"), 0.7), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.85) } },
-            };
-            var bottom = new Border
-            {
-                Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#EB000000"), 0), new GradientStop(Color.Parse("#59000000"), 0.42), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.62) } },
-            };
-            var top = new Border { Height = 300, VerticalAlignment = VerticalAlignment.Top, Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#D0000000"), 0), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) } } };
+            _scrim = new Border();
+            _bottom = new Border();
+            _top = new Border { Height = 300, VerticalAlignment = VerticalAlignment.Top };
+            PaintScrims();
             if (Off("lowinterp")) RenderOptions.SetBitmapInterpolationMode(_root, BitmapInterpolationMode.LowQuality);
-            if (Off("noscrim")) { _scrim.IsVisible = false; bottom.IsVisible = false; top.IsVisible = false; }
+            if (Off("noscrim")) { _scrim.IsVisible = false; _bottom.IsVisible = false; _top.IsVisible = false; }
             _root.Children.Add(_heroArt);
             _root.Children.Add(_scrim);
-            _root.Children.Add(bottom);
-            _root.Children.Add(top);
+            _root.Children.Add(_bottom);
+            _root.Children.Add(_top);
             _root.Children.Add(_hero);
             _root.Children.Add(_rows);
+        }
+
+        /// <summary>The scrims in <see cref="ScrimTint"/>: from the left, from the bottom, and from the top.</summary>
+        private void PaintScrims()
+        {
+            Color A(byte alpha) => Color.FromArgb(alpha, _scrimTint.R, _scrimTint.G, _scrimTint.B);
+            _scrim.Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(A(0xF2), 0), new GradientStop(A(0xB8), 0.38), new GradientStop(A(0x33), 0.7), new GradientStop(A(0), 0.85) } };
+            _bottom.Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(A(0xEB), 0), new GradientStop(A(0x59), 0.42), new GradientStop(A(0), 0.62) } };
+            _top.Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(A(0xD0), 0), new GradientStop(A(0), 1) } };
         }
 
         /// <summary>The rows' data as shown now.</summary>
@@ -387,10 +401,10 @@ namespace Baird.NewUi.Screens
             return (int)Math.Round((title.DesiredSize.Height - title.Margin.Top - title.Margin.Bottom) / title.LineHeight);
         }
 
-        /// <summary>Diagnostic only: the number after <paramref name="key"/> in <see cref="HomeScreen.Fx"/> (0 when absent).</summary>
+        /// <summary>Diagnostic only: the number after <paramref name="key"/> in <see cref="Fx"/> (0 when absent).</summary>
         private static int FxNumber(string key)
         {
-            var fx = HomeScreen.Fx;
+            var fx = Fx;
             var at = fx.IndexOf(key, StringComparison.OrdinalIgnoreCase);
             if (at < 0) return 0;
             var digits = new string(fx[(at + key.Length)..].TakeWhile(char.IsDigit).ToArray());

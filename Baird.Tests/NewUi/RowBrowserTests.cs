@@ -65,5 +65,19 @@ namespace Baird.Tests.NewUi
             Assert.Equal(200, card.Width);
             Assert.Equal(new Avalonia.Size(200, 200), Card.SizeOf(CardShape.Circle));
         }
+
+        [AvaloniaFact]
+        public void Scrims_are_black_by_default_and_take_a_tint()
+        {
+            var b = Browser(Row("First", "a1"));
+            System.Collections.Generic.IEnumerable<Avalonia.Media.Color> Stops() => ((Avalonia.Controls.Panel)b.View).Children.Skip(1).Take(3)
+                .SelectMany(c => ((Avalonia.Media.LinearGradientBrush)((Avalonia.Controls.Border)c).Background!).GradientStops.Select(g => g.Color));
+            Assert.All(Stops(), c => Assert.Equal((0, 0, 0), (c.R, c.G, c.B)));
+            Assert.Contains(Stops(), c => c.A == 0xF2);
+            var tint = Avalonia.Media.Color.Parse("#141414");
+            b.ScrimTint = tint;
+            Assert.All(Stops(), c => Assert.Equal((tint.R, tint.G, tint.B), (c.R, c.G, c.B)));
+            Assert.Contains(Stops(), c => c.A == 0xF2);
+        }
     }
 }

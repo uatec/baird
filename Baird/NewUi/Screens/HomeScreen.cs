@@ -20,8 +20,9 @@ namespace Baird.NewUi.Screens
     public sealed class HomeScreen : IScreen
     {
         /// <summary>Diagnostic only (BAIRD_HOME_FX in config.ini, comma separated): switches off what a row change draws, to find what makes it slow on the Pi.
-        /// "noopacity" (rows hide rather than fade), "noclip" (the row above isn't clipped), "nomask" (the backdrop has no gradient mask), "noart" (no backdrop image), "noscrim" (no gradients over it), "noshadow" (cards have no shadow), "novideo" (the video surface is hidden), "smallimg" (pictures decoded 400 px tall), "lowinterp" (pictures drawn with the cheapest filter).</summary>
-        public static string Fx { get; set; } = "";
+        /// "noopacity" (rows hide rather than fade), "noclip" (the row above isn't clipped), "nomask" (the backdrop has no gradient mask), "noart" (no backdrop image), "noscrim" (no gradients over it), "noshadow" (cards have no shadow), "novideo" (the video surface is hidden), "smallimg" (pictures decoded 400 px tall), "lowinterp" (pictures drawn with the cheapest filter).
+        /// The hero and rows read it as <see cref="RowBrowser.Fx"/>, which this sets.</summary>
+        public static string Fx { get => RowBrowser.Fx; set => RowBrowser.Fx = value; }
 
         private const string ProvidersRow = "Providers", ProvidersEyebrow = "Apps";
         private readonly NewUiContext _ctx;
