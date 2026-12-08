@@ -74,7 +74,7 @@ namespace Baird.Tests.NewUi
             Assert.False(CatalogueSearch.Matches(upload, jellyfin));
             Assert.True(CatalogueSearch.Matches(jellyfin, seerrOnly));
         }
-    
+
         [Fact]
         public async Task A_youtube_channel_is_never_looked_up_in_seerr_by_its_name()
         {
