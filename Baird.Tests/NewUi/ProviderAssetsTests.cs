@@ -45,6 +45,30 @@ namespace Baird.Tests.NewUi
             Assert.True(File.Exists(path));
         }
 
+        [Fact]
+        public void Opening_sound_is_looked_for_in_brew_libexec_before_beside_baird()
+        {
+            Assert.Equal("/home/linuxbrew/.linuxbrew/opt/baird/libexec/Assets/Sounds", ProviderAssets.SoundDirectories[0]);
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds"), ProviderAssets.SoundDirectories[1]);
+
+            var root = Path.Combine(Path.GetTempPath(), "baird-sounds-" + Guid.NewGuid().ToString("N"));
+            var libexec = Path.Combine(root, "libexec");
+            var beside = Path.Combine(root, "beside");
+            var missing = Path.Combine(root, "missing");
+            Directory.CreateDirectory(libexec);
+            Directory.CreateDirectory(beside);
+            try
+            {
+                File.WriteAllText(Path.Combine(beside, "netflix-tadum.wav"), "");
+                Assert.Equal(Path.Combine(beside, "netflix-tadum.wav"), ProviderAssets.OpeningSound("netflix", new[] { missing, libexec, beside }));
+                File.WriteAllText(Path.Combine(libexec, "netflix-tadum.wav"), "");
+                Assert.Equal(Path.Combine(libexec, "netflix-tadum.wav"), ProviderAssets.OpeningSound("netflix", new[] { missing, libexec, beside }));
+                Assert.Null(ProviderAssets.OpeningSound("netflix", new[] { missing }));
+                Assert.Null(ProviderAssets.OpeningSound("disney", new[] { libexec, beside }));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         [AvaloniaFact]
         public void Wordmarks_that_exist_load()
         {

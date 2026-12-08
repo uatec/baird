@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Avalonia.Media;
+using Baird.Services;
 
 namespace Baird.NewUi.Theme
 {
@@ -33,13 +36,23 @@ namespace Baird.NewUi.Theme
 
         public static FontFamily BodyFont(string key) => TitleFont(key);
 
+        /// <summary>
+        /// Where the opening sounds are looked for, in order: the brew keg's libexec (the brew wrapper runs Baird from an
+        /// unpacked copy elsewhere, so the sounds aren't beside it there), then beside Baird (the release zip, a dev build).
+        /// </summary>
+        public static IReadOnlyList<string> SoundDirectories { get; } = new[]
+        {
+            Path.Combine(Path.GetDirectoryName(UpdateService.DefaultScript)!, "Assets", "Sounds"),
+            Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds"),
+        };
+
         /// <summary>Absolute path of the service's opening sound, or null if it has none (or the file is missing).</summary>
-        public static string? OpeningSound(string key)
+        /// <param name="directories">Where to look, in order; null: <see cref="SoundDirectories"/>.</param>
+        public static string? OpeningSound(string key, IEnumerable<string>? directories = null)
         {
             var file = key switch { "netflix" => "netflix-tadum.wav", _ => null };
             if (file == null) return null;
-            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds", file);
-            return File.Exists(path) ? path : null;
+            return (directories ?? SoundDirectories).Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
         }
     }
 }
