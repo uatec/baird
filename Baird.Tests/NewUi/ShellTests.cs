@@ -94,33 +94,55 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void While_something_plays_back_cycles_between_the_video_and_home()
+        public void While_something_plays_back_never_returns_to_the_video_from_home()
         {
             var (shell, nav, _, _) = Build();
             nav.Play(new VideoRef("vod", "loki"));
             shell.OnAction(UiAction.Back, false);
             Assert.Equal(Place.Home, nav.Top);
             Assert.False(shell.TabFocus);
-            shell.OnAction(UiAction.Back, false); // from Home's content: straight back to the video, not the tab bar
-            Assert.Equal("video", nav.Top);
-            shell.OnAction(UiAction.Back, false);
+            shell.OnAction(UiAction.Back, false); // from Home's content: stays Home (it lights the first card), not the video
             Assert.Equal(Place.Home, nav.Top);
+            Assert.False(nav.State.AtVideo);
+            Assert.False(shell.TabFocus);
             shell.OnAction(UiAction.Up, false);
             Assert.True(shell.TabFocus);
-            shell.OnAction(UiAction.Back, false); // from the tab bar too
-            Assert.Equal("video", nav.Top);
+            shell.OnAction(UiAction.Back, false); // from Home's tab: back into Home's content
+            Assert.Equal(Place.Home, nav.Top);
+            Assert.False(nav.State.AtVideo);
+            Assert.False(shell.TabFocus);
         }
 
         [AvaloniaFact]
-        public void Back_from_inside_a_place_lights_its_tab_then_goes_home()
+        public void Back_from_search_goes_straight_home()
         {
             var (shell, nav, _, _) = Build();
             nav.SetPlace(Place.Search);
             shell.OnAction(UiAction.Back, false);
+            Assert.Equal(Place.Home, nav.State.Place);
+            Assert.False(shell.TabFocus);
+        }
+
+        [AvaloniaFact]
+        public void Back_on_another_places_tab_goes_home()
+        {
+            var (shell, nav, _, _) = Build();
+            nav.SetPlace(Place.Settings);
+            shell.OnAction(UiAction.Up, false);
             Assert.True(shell.TabFocus);
-            Assert.Equal(Place.Search, nav.State.Place);
             shell.OnAction(UiAction.Back, false);
             Assert.Equal(Place.Home, nav.State.Place);
+        }
+
+        [AvaloniaFact]
+        public void Back_from_a_video_started_on_a_place_returns_to_that_place()
+        {
+            var (shell, nav, _, _) = Build();
+            nav.SetPlace(Place.LiveTv);
+            nav.Play(new VideoRef("live", "bbc1"));
+            shell.OnAction(UiAction.Back, false);
+            Assert.Equal(Place.LiveTv, nav.Top);
+            Assert.False(shell.TabFocus);
         }
 
         [AvaloniaFact]

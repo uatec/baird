@@ -328,7 +328,7 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Play_plays_the_episode_and_back_goes_home_with_it_playing()
+        public async Task Play_plays_the_episode_and_back_returns_to_the_show_with_it_playing()
         {
             var (page, rig) = await Simpsons();
             rig.Ctx.OpenShow(page.Details!.Title);
@@ -336,8 +336,8 @@ namespace Baird.Tests.NewUi
             Assert.Equal("s1e1", rig.Ctx.Playback.Current!.ItemId);
             Assert.True(rig.Ctx.Nav.State.AtVideo);
             rig.Ctx.Nav.Back();
-            Assert.Empty(rig.Ctx.Nav.State.Pages);
-            Assert.Equal(Place.Home, rig.Ctx.Nav.Top);
+            Assert.Equal("show", Assert.Single(rig.Ctx.Nav.State.Pages).Name);
+            Assert.False(rig.Ctx.Nav.State.AtVideo);
             Assert.NotNull(rig.Ctx.Nav.State.Video);
         }
 

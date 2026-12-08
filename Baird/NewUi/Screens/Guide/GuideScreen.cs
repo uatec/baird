@@ -284,9 +284,17 @@ namespace Baird.NewUi.Screens
         {
             var now = _ctx.Now();
             var ch = ChannelOf(p);
-            if (p.NoInfo || p.IsOnAt(now)) { _ctx.PlayLive(ch); return; }
+            if (p.NoInfo || p.IsOnAt(now)) { Watch(ch); return; }
             if (p.End <= now) { _ctx.Toast($"{p.Title} finished at {GuideHeader.Hhmm(p.End)}. There's no catch-up for {ch.Name}."); return; }
             ToggleReminder(p, ch);
+        }
+
+        /// <summary>Watch a channel from here: Back from the video returns to the guide on the programme it was started from (OnShow
+        /// moves to the playing channel only when it changed elsewhere).</summary>
+        private void Watch(Channel ch)
+        {
+            _shownForChannel = ch.Id;
+            _ctx.PlayLive(ch);
         }
 
         /// <summary>Set or cancel a reminder, saying what and when (a minute before, a card asks before switching).</summary>
@@ -302,7 +310,7 @@ namespace Baird.NewUi.Screens
             var now = _ctx.Now();
             var ch = ChannelOf(p);
             var items = new List<GuideAction>();
-            if (p.NoInfo || p.IsOnAt(now)) items.Add(new("Watch now", ch.Name, () => { _actions.Close(); _ctx.PlayLive(ch); }));
+            if (p.NoInfo || p.IsOnAt(now)) items.Add(new("Watch now", ch.Name, () => { _actions.Close(); Watch(ch); }));
             if (!p.NoInfo && p.Start > now) items.Add(new(_ctx.Reminders.Has(p.Id) ? "Cancel reminder" : "Remind me", $"{GuideHeader.DayWord(p.Start, now)} {GuideHeader.Hhmm(p.Start)} on {ch.Name}", () => { _actions.Close(); ToggleReminder(p, ch); }));
             if (!p.NoInfo)
             {
@@ -342,7 +350,7 @@ namespace Baird.NewUi.Screens
                 var label = $"{GuideHeader.DayWord(s.P.Start, now)} {GuideHeader.Hhmm(s.P.Start)}  ·  {s.Ch.Number} {s.Ch.Name}";
                 void GoTo() { _actions.Close(); _pos = new GuidePos(s.Row, s.P.Id, live ? now : s.P.Start); Draw(); }
                 var buttons = live
-                    ? new[] { new GuideButton("Watch now", () => { _actions.Close(); _ctx.PlayLive(s.Ch); }) }
+                    ? new[] { new GuideButton("Watch now", () => { _actions.Close(); Watch(s.Ch); }) }
                     : new[]
                     {
                         new GuideButton("Go to it", GoTo),
