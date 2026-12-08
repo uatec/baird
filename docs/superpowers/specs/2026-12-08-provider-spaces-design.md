@@ -92,8 +92,12 @@ until that provider exists they fall back as usual ("Play from your library", or
 - No Prime Video playback or account integration.
 - No phase 2 account data (her own Netflix rows) in this piece.
 - Services' menu words are decoration; no separate TV Shows/Films/My List screens.
-- Not a pixel copy; no fonts that can't be bundled legally for personal use (use close open fonts, e.g. Bebas Neue for
-  Netflix titles, the existing Instrument Sans elsewhere).
+- Not a pixel copy of each app's layout.
+- Licensing: this is a personal, non-commercial project (owner), so the services' own logos, wordmarks, fonts and
+  sounds may be bundled. Use each service's own typeface where it can be obtained (e.g. Netflix Sans, Disney+'s
+  typeface, BBC Reith Sans for iPlayer, ITVX's typeface, Channel 4's typeface, Amazon Ember for Prime), bundled as app
+  fonts; fall back to a close font (e.g. Bebas Neue for Netflix's condensed titles, Instrument Sans otherwise) only
+  where a service's font can't be found.
 
 ## Anti-goals
 - She can't tell which service she's in, or the space feels like Baird with a tint.
@@ -119,7 +123,7 @@ until that provider exists they fall back as usual ("Play from your library", or
   Back and Pi performance get harder. Rejected.
 
 ## Left to the builder
-Exact sizes/positions (follow the mockups at 1920×1080), fonts beyond those named, wordmark sourcing, brand TMDB ids,
+Exact sizes/positions (follow the mockups at 1920×1080), font sourcing (owner prefers the services' own), wordmark sourcing, brand TMDB ids,
 channel-name matching rules, sound clips and the animation details, how skins are expressed in code, test layout.
 
 ## Known follow-ups carried from phase 1
