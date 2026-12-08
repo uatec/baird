@@ -34,6 +34,23 @@ namespace Baird.Tests.NewUi
             n.Back(); Assert.Equal(Place.Home, n.Top); // and round again
         }
         [Fact]
+        public void Back_from_a_video_started_in_a_provider_returns_to_it()
+        {
+            var n = new Navigator(); n.OpenPage(new PageRef(Navigator.ProviderPage, "netflix", "Netflix")); n.OpenPage(Page("show")); n.Play(new("vod", "n4"));
+            n.Back(); Assert.Equal("show", TopName(n)); Assert.NotNull(n.State.Video); Assert.False(n.State.AtVideo);
+            n.Back(); Assert.Equal(Navigator.ProviderPage, TopName(n));
+            n.Back(); Assert.Equal(Place.Home, n.Top);
+            n.Back(); Assert.Equal("video", n.Top);
+        }
+        [Fact]
+        public void Back_to_a_provider_then_to_the_video_and_back_again_returns_to_it()
+        {
+            var n = new Navigator(); n.OpenPage(new PageRef(Navigator.ProviderPage, "netflix", "Netflix")); n.Play(new("vod", "n4"));
+            n.Back(); Assert.Equal(Navigator.ProviderPage, TopName(n));
+            n.ToVideo(); Assert.Equal("video", n.Top); // OK on the playing card, or the video key
+            n.Back(); Assert.Equal(Navigator.ProviderPage, TopName(n));
+        }
+        [Fact]
         public void Back_from_a_video_started_on_home_goes_home_and_keeps_it()
         {
             var n = new Navigator(); n.Play(new("vod", "loki")); n.Back();

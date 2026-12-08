@@ -143,6 +143,33 @@ namespace Baird.Tests.NewUi
             return (new InfoBar(rig.Ctx), rig);
         }
 
+        private static InfoBar InfoBarPlaying(string source)
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.PlayItem(new HomeCard(CardKind.Film, "f", "Film", null, null, null, null, source, PlayVia.Mpv, "http://x/f"));
+            rig.Engine.Loaded();
+            rig.Ctx.Nav.OpenOverlay(new OverlayRef("info"));
+            return new InfoBar(rig.Ctx);
+        }
+
+        [AvaloniaFact]
+        public void Info_bar_shows_the_netflix_icon_while_netflix_plays()
+        {
+            var bar = InfoBarPlaying("Netflix");
+            var all = Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(bar.View).OfType<Avalonia.Controls.Control>().ToList();
+            Assert.Contains(all, c => c.Name == "provider-icon:netflix");
+            Assert.DoesNotContain(all.OfType<Avalonia.Controls.TextBlock>(), t => t.Text == "Netflix");
+        }
+
+        [AvaloniaFact]
+        public void Info_bar_shows_the_service_name_for_jellyfin()
+        {
+            var bar = InfoBarPlaying("Jellyfin");
+            var all = Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(bar.View).OfType<Avalonia.Controls.Control>().ToList();
+            Assert.Contains(all.OfType<Avalonia.Controls.TextBlock>(), t => t.Text == "Jellyfin");
+            Assert.DoesNotContain(all, c => c.Name?.StartsWith("provider-icon:") == true);
+        }
+
         [AvaloniaFact]
         public void The_info_bar_has_play_subtitles_and_audio_buttons_that_ok_presses()
         {

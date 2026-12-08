@@ -16,6 +16,10 @@ namespace Baird.Services
         Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken cancellationToken = default) =>
             Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
 
+        /// <summary>Discover on one provider with a sort order ("popularity.desc", "primary_release_date.desc", ...), optional genre and release cut-off (yyyy-MM-dd). Empty when Seerr can't say.</summary>
+        Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
+
         /// <summary>
         /// Seerr's view of one title (GET /api/v1/movie|tv/{tmdbId}): its seasons, what's requested or in the library, and
         /// download progress. Null when Seerr can't say.

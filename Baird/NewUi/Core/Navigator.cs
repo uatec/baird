@@ -32,6 +32,8 @@ namespace Baird.NewUi.Core
         private List<PageRef> _pages = new();
         private OverlayRef? _overlay;
         private List<PageRef> _originPages = new();
+        /// <summary>The page route for a streaming service's page: Back from a video started there returns to it.</summary>
+        public const string ProviderPage = "provider";
         private Place _place = Place.Home;
 
         public event Action? Changed;
@@ -85,6 +87,8 @@ namespace Baird.NewUi.Core
         {
             if (_overlay != null) _overlay = null;
             else if (_pages.Count > 0) _pages.RemoveAt(_pages.Count - 1);
+            // A video started inside a provider's page returns to it (and any page over it), playing on behind; any other goes Home.
+            else if (_video != null && _atVideo && _originPages.Count > 0 && _originPages[0].Name == ProviderPage) { _atVideo = false; _pages = _originPages; _originPages = new(); }
             else if (_video != null && _atVideo) { _atVideo = false; _place = Place.Home; _originPages = new(); }
             else if (_place != Place.Home) _place = Place.Home;
             else if (_video != null) _atVideo = true;

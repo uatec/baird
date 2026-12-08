@@ -112,11 +112,11 @@ namespace Baird.NewUi.Adapters
         /// </summary>
         public event Action<string, ShowChange>? Changed;
 
-        private void RaiseChanged(string key, ShowChange change)
+        internal void RaiseChanged(string key, ShowChange change)
         {
             // Availability: the shared answer was worked out from what is now out of date, so the next ask starts again (a page joined
             // to a compute in flight keeps it; only the next ask is affected).
-            if (change == ShowChange.Availability) lock (_cache) _cache.Remove(key);
+            if (change == ShowChange.Availability) lock (_cache) foreach (var k in _cache.Keys.Where(k => k == key || k.StartsWith(key + "|", StringComparison.Ordinal)).ToList()) _cache.Remove(k);
             try { Changed?.Invoke(key, change); }
             catch (Exception ex) { Console.WriteLine($"[ShowData] Telling pages {key} changed failed: {ex.Message}"); }
         }
@@ -137,7 +137,14 @@ namespace Baird.NewUi.Adapters
         }
 
         private bool IsFresh(StoredShow s, string key) => _clock() - s.Stamp < FreshFor(key);
+        /// <summary>Shared details, by <see cref="CacheKey"/>: a title opened inside a provider is its own entry.</summary>
         private readonly Dictionary<string, Entry> _cache = new();
+
+        /// <summary>
+        /// A title's entry in the shared details: its key, and the provider it was opened inside ("key|Netflix"), whose order of sources
+        /// (and so Best, and which source wins a season) differs. The kept record (<see cref="IShowStore"/>) is by key alone: it holds no sources.
+        /// </summary>
+        private static string CacheKey(CatalogueTitle t) => t.PreferService is { } p ? $"{t.Key}|{p}" : t.Key;
         public static readonly TimeSpan Keep = TimeSpan.FromSeconds(90);
 
         /// <summary>Drop what's been learnt (after a request, or watching something).</summary>
@@ -196,7 +203,7 @@ namespace Baird.NewUi.Adapters
         }
 
         /// <summary>Has this title's page already been worked out (or is it being)? (tests)</summary>
-        public bool IsKnown(CatalogueTitle t) { lock (_cache) return _cache.ContainsKey(t.Key); }
+        public bool IsKnown(CatalogueTitle t) { lock (_cache) return _cache.ContainsKey(CacheKey(t)); }
 
         /// <summary>
         /// The show page's details (see <see cref="ComputeAsync"/>), shared: a page opened while its prefetch is running
@@ -282,7 +289,7 @@ namespace Baird.NewUi.Adapters
             {
                 // An answer already worked out is no refresh: ask again unless one is in flight. Asked afresh: never from the availability
                 // cache (a stale answer is never served, so no refresh job is queued ahead of the page being warmed).
-                e = Join(title, true, stored, renew: _cache.TryGetValue(title.Key, out var cur) && cur.Task.IsCompleted);
+                e = Join(title, true, stored, renew: _cache.TryGetValue(CacheKey(title), out var cur) && cur.Task.IsCompleted);
                 e.Waiters++;
             }
             try
@@ -395,7 +402,8 @@ namespace Baird.NewUi.Adapters
             var now = DateTimeOffset.UtcNow;
             foreach (var k in _cache.Where(x => x.Value.Task.IsCompleted && now - x.Value.At > Keep).Select(x => x.Key).ToList()) _cache.Remove(k);
             // A compute that failed somewhere is not shared once done (as a failed availability answer isn't cached): the next ask tries again.
-            if (!renew && _cache.TryGetValue(title.Key, out var e) && !e.Task.IsCanceled && !e.Task.IsFaulted && !(e.Task.IsCompleted && e.Outcome.Failed)) return e;
+            var key = CacheKey(title);
+            if (!renew && _cache.TryGetValue(key, out var e) && !e.Task.IsCanceled && !e.Task.IsFaulted && !(e.Task.IsCompleted && e.Outcome.Failed)) return e;
             var entry = new Entry();
             void Report(ShowDetails d)
             {
@@ -414,7 +422,7 @@ namespace Baird.NewUi.Adapters
             // A card that knows nothing of Seerr (Jellyfin's) uses the record's entry: no lookup, and a hung one can't lose it. Status is asked afresh.
             var start = title.Seerr == null && stored?.Title.Seerr is { } kept ? title with { Seerr = kept } : title;
             entry.Task = Task.Run(() => RunAsync(start, Report, fresh, stored, entry));
-            _cache[title.Key] = entry;
+            _cache[key] = entry;
             return entry;
         }
 
@@ -426,7 +434,7 @@ namespace Baird.NewUi.Adapters
                 if (--e.Waiters == 0 && !e.Task.IsCompleted && ct.IsCancellationRequested)
                 {
                     e.Cts.Cancel(); // nobody wants it any more (the lit card moved on)
-                    if (_cache.TryGetValue(title.Key, out var cur) && cur == e) _cache.Remove(title.Key);
+                    if (_cache.TryGetValue(CacheKey(title), out var cur) && cur == e) _cache.Remove(CacheKey(title));
                 }
             }
         }
@@ -484,7 +492,7 @@ namespace Baird.NewUi.Adapters
         private static ShowDetails FromStore(CatalogueTitle t, StoredShow s)
         {
             var k = s.Title;
-            var title = t with
+            var title = t.Preferring() with
             {
                 Year = t.Year ?? k.Year,
                 ImageUrl = string.IsNullOrEmpty(t.ImageUrl) ? k.ImageUrl : t.ImageUrl,
@@ -711,7 +719,9 @@ namespace Baird.NewUi.Adapters
 
         private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null)
         {
-            var t = title;
+            // Opened inside a provider: its sources first, here and again whenever sources are added, so Best, the season each source
+            // wins (LibrarySeasonsAsync: the first source wins) and Merge's service all follow the provider.
+            var t = title.Preferring();
             var searching = t.Sources.Count == 0 && t.Kind != TitleKind.Episode;
             // What the warming (or an earlier page) found is used at once, stale or not (a stale answer is refreshed in the background);
             // only a lane never searched is searched now, so a page doesn't wait on the browser's providers when they were asked already.
@@ -733,7 +743,7 @@ namespace Baird.NewUi.Adapters
                     }
                     else missing.Add(name);
                 }
-                if (kept.Count > 0) t = t with { Sources = kept.DistinctBy(x => x.ItemId).ToList() };
+                if (kept.Count > 0) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).ToList() }).Preferring();
             }
             var sources = missing.Count > 0
                 ? _search.SearchSources(t.Name, ct, missing.Contains)
@@ -766,7 +776,7 @@ namespace Baird.NewUi.Adapters
                 else outcome?.Fail(); // a source that didn't answer may have had it
                 var match = CatalogueSearch.Group(found, Array.Empty<JellyseerrSearchResult>()).Titles.FirstOrDefault(x => CatalogueSearch.Matches(x, t));
                 var changed = match != null && match.Sources.Any(s => t.Sources.All(x => x.ItemId != s.ItemId));
-                if (changed) t = t with { Sources = t.Sources.Concat(match!.Sources.Where(s => t.Sources.All(x => x.ItemId != s.ItemId))).ToList(), ImageUrl = t.ImageUrl ?? match.ImageUrl, Synopsis = t.Synopsis ?? match.Synopsis, Year = t.Year ?? match.Year };
+                if (changed) t = (t with { Sources = t.Sources.Concat(match!.Sources.Where(s => t.Sources.All(x => x.ItemId != s.ItemId))).ToList(), ImageUrl = t.ImageUrl ?? match.ImageUrl, Synopsis = t.Synopsis ?? match.Synopsis, Year = t.Year ?? match.Year }).Preferring();
                 if (!changed && remaining.Count > 0) continue;
                 details = changed ? await ComposeAsync(t, status, remaining.Count > 0, seasonDetails, progress, fresh, ct, outcome).ConfigureAwait(false) : details with { CheckingLibrary = false };
                 progress?.Invoke(details);

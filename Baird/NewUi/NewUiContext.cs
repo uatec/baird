@@ -90,6 +90,8 @@ namespace Baird.NewUi
         public Programme? Programme { get; set; }
         /// <summary>One search for everything (null until wired: Search then says so).</summary>
         public CatalogueSearch? Search { get; set; }
+        /// <summary>Provider pages' rows (null until wired: a provider page then says it has nothing to show).</summary>
+        public ProviderData? Providers { get; set; }
         /// <summary>Show pages' data and requests (null until wired: series cards then toast).</summary>
         public ShowData? Shows { get; set; }
         /// <summary>The queue for background data work (show refreshes; warming later), paced by the warm gate. Null until wired.</summary>
@@ -183,11 +185,17 @@ namespace Baird.NewUi
         /// <summary>OK on a card: play what can play; say plainly what will happen for the rest (never a dead end).</summary>
         public void Activate(HomeCard card)
         {
+            if (card.Kind == CardKind.Provider) { OpenProvider(card.Id["provider:".Length..], card.Label); return; }
             if (card.Kind == CardKind.Channel && card.Channel != null) { PlayLive(card.Channel); return; }
             if (card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series) { PlayItem(card); return; }
             if (Shows != null) { OpenShow(ShowData.FromCard(card)); return; }
             Toast($"{card.Label}'s page isn't available.");
         }
+
+        /// <summary>The page route for a streaming service's page (the shell's CreatePage knows it by this name).</summary>
+        public const string ProviderPage = Navigator.ProviderPage;
+
+        public void OpenProvider(string key, string name) => Nav.OpenPage(new PageRef(ProviderPage, key, name));
 
         /// <summary>A show or film's page: seasons, episodes, where it streams, requests.</summary>
         public void OpenShow(CatalogueTitle title) => Nav.OpenPage(new PageRef("show", title, title.Name));

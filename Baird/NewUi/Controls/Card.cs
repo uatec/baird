@@ -9,7 +9,7 @@ using Baird.NewUi.Theme;
 
 namespace Baird.NewUi.Controls
 {
-    public enum CardShape { Wide, Poster }
+    public enum CardShape { Wide, Poster, Circle }
 
     /// <summary>
     /// A card: artwork (or a typographic fallback, never a grey box), badges, progress, and a label underneath.
@@ -17,7 +17,7 @@ namespace Baird.NewUi.Controls
     /// </summary>
     public sealed class Card : StackPanel
     {
-        public static Size SizeOf(CardShape s) => s == CardShape.Wide ? new Size(384, 216) : new Size(216, 324);
+        public static Size SizeOf(CardShape s) => s switch { CardShape.Wide => new Size(384, 216), CardShape.Circle => new Size(200, 200), _ => new Size(216, 324) };
 
         public HomeCard Data { get; private set; }
         private readonly Size _size;
@@ -60,8 +60,10 @@ namespace Baird.NewUi.Controls
             Motion.Animate(_dim, T.Fast);
             _layers = new Grid { Children = { _fallback, _picture, _stillShade, _logo, _decor, _progress, _dim } };
 
-            _art = new Border { Width = size.Width, Height = size.Height, CornerRadius = new CornerRadius(T.RCard), ClipToBounds = true, Background = T.CardBack, BoxShadow = NoShadow ? default : T.CardShadow, Child = _layers };
-            _ring = new Border { Width = size.Width + 8, Height = size.Height + 8, Margin = new Thickness(-4), CornerRadius = new CornerRadius(T.RCard + 4), BorderBrush = Brushes.White, BorderThickness = new Thickness(4), BoxShadow = T.FocusGlow, Opacity = 0, IsHitTestVisible = false };
+            // A circle (a provider's icon) is round all the way, its focus ring too.
+            var radius = shape == CardShape.Circle ? size.Width / 2 : T.RCard;
+            _art = new Border { Width = size.Width, Height = size.Height, CornerRadius = new CornerRadius(radius), ClipToBounds = true, Background = T.CardBack, BoxShadow = NoShadow ? default : T.CardShadow, Child = _layers };
+            _ring = new Border { Width = size.Width + 8, Height = size.Height + 8, Margin = new Thickness(-4), CornerRadius = new CornerRadius(radius + 4), BorderBrush = Brushes.White, BorderThickness = new Thickness(4), BoxShadow = T.FocusGlow, Opacity = 0, IsHitTestVisible = false };
             Motion.Animate(_ring, T.Fast);
             var artStack = new Grid();
             artStack.Children.Add(_art);
@@ -93,9 +95,11 @@ namespace Baird.NewUi.Controls
             var isLogo = IsLogo;
             var hasStill = HasStill;
             // What's on, when the guide has a picture of it, fills the card behind the channel's logo; otherwise the artwork does.
-            _picture.SetUrl(data.Kind == CardKind.Channel ? data.Programme?.ImageUrl is { Length: > 0 } still ? still : null : data.ImageUrl);
+            _picture.SetUrl(data.Kind == CardKind.Channel ? data.Programme?.ImageUrl is { Length: > 0 } still ? still : null : data.Kind == CardKind.Provider ? null : data.ImageUrl);
             _stillShade.IsVisible = hasStill;
-            _fallback.Child = !(_fallbackTitle && !isLogo) ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "" : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
+            // A provider's card is its round icon: no title over it, no badge.
+            var provider = data.Kind == CardKind.Provider && data.Id.StartsWith("provider:", StringComparison.Ordinal) ? Providers.ByKey(data.Id["provider:".Length..]) : null;
+            _fallback.Child = provider != null ? ProviderIcon.Create(provider, _size.Width) : !(_fallbackTitle && !isLogo) ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "" : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
 
             // A channel's image is its logo: shown whole, smallish, above the name. Over a programme picture it's a small badge,
             // top left under the Live pill (posters sit on the right).
@@ -126,8 +130,8 @@ namespace Baird.NewUi.Controls
                 _decor.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0.45, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#C0000000"), 0), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) } } });
                 _decor.Children.Add(new TextBlock { Text = data.Label, FontSize = 22, FontWeight = FontWeight.SemiBold, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(16, 0, 16, 30) });
             }
-            if (Badge(data) is { } pill) _decor.Children.Add(pill);
-            if (data.Badge == "watched")
+            if (provider == null && Badge(data) is { } pill) _decor.Children.Add(pill);
+            if (provider == null && data.Badge == "watched")
                 _decor.Children.Add(new Border
                 {
                     Width = 40,

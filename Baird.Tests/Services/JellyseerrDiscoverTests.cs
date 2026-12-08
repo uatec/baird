@@ -15,6 +15,21 @@ namespace Baird.Tests.Services
             Assert.Equal("api/v1/discover/tv?watchProviders=337&watchRegion=GB&sortBy=popularity.desc&page=1", JellyseerrService.DiscoverUrl(337, "tv"));
 
         [Fact]
+        public void DiscoverUrl_with_genre() =>
+            Assert.Equal("api/v1/discover/tv?watchProviders=337&watchRegion=GB&sortBy=popularity.desc&page=1&genre=35",
+                JellyseerrService.DiscoverUrl(337, "tv", "popularity.desc", 35, null));
+
+        [Fact]
+        public void DiscoverUrl_newest_movies_stop_at_today() =>
+            Assert.Equal("api/v1/discover/movies?watchProviders=8&watchRegion=GB&sortBy=primary_release_date.desc&page=1&primaryReleaseDateLte=2026-12-07",
+                JellyseerrService.DiscoverUrl(8, "movie", "primary_release_date.desc", null, "2026-12-07"));
+
+        [Fact]
+        public void DiscoverUrl_newest_tv_uses_first_air_date() =>
+            Assert.Equal("api/v1/discover/tv?watchProviders=8&watchRegion=GB&sortBy=first_air_date.desc&page=1&firstAirDateLte=2026-12-07",
+                JellyseerrService.DiscoverUrl(8, "tv", "first_air_date.desc", null, "2026-12-07"));
+
+        [Fact]
         public void Parse_discover_movies_without_mediaType_uses_the_given_type()
         {
             var r = JellyseerrService.ParseSearchResults("{\"results\":[{\"id\":5,\"title\":\"Alien\",\"posterPath\":\"/p.jpg\",\"releaseDate\":\"1979-05-25\"}]}", "Discover", "movie").Single();

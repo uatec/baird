@@ -193,7 +193,7 @@ namespace Baird.Tests.NewUi
         public async Task A_lit_poster_is_wholly_on_screen()
         {
             var (home, _, w) = await Shown();
-            for (var i = 0; i < 3; i++) home.OnAction(UiAction.Down, false); // Discover posters
+            for (var i = 0; i < 4; i++) home.OnAction(UiAction.Down, false); // Discover posters (after On now, Providers, watchlist)
             await Wait(800);
             var lit = (Card)home.LitElement!;
             Assert.Equal("Seerr", lit.Data.Source);
@@ -364,21 +364,20 @@ namespace Baird.Tests.NewUi
             seerr.Requests.Add(new JellyseerrRequest { Id = 1, Status = 2, TmdbId = 9, MediaType = "tv", Title = "Severance", CreatedAt = DateTime.UtcNow.ToString("o"), UpdatedAt = DateTime.UtcNow.ToString("o"), MediaInfoStatus = 2 });
             var (home, _, _) = await Shown(seerr);
             await Wait(300);
-            Assert.Equal(new[] { "Continue watching", "On now", "Your watchlist", "Downloads", "Discover", "Netflix", "Disney+", "ITVX", "Channel 4", "BBC iPlayer" },
+            Assert.Equal(new[] { "Continue watching", "On now", "Providers", "Your watchlist", "Downloads", "Discover" },
                 home.CurrentRows().Select(r => r.Title));
             Assert.Equal("Severance", home.CurrentRows().Single(r => r.Title == "Downloads").Cards.Single().Label);
             Assert.Equal("Casper", ((Card)home.LitElement!).Data.Label); // Home still opens on Continue watching
         }
 
         [AvaloniaFact]
-        public async Task A_service_row_with_no_cards_is_left_out()
+        public async Task A_row_with_no_cards_is_left_out()
         {
             var (home, _, _) = await Shown();
             await Wait(300);
             var titles = home.CurrentRows().Select(r => r.Title).ToList();
-            Assert.DoesNotContain("Netflix", titles);
             Assert.DoesNotContain("Downloads", titles);
-            Assert.Equal(new[] { "Continue watching", "On now", "Your watchlist", "Discover" }, titles);
+            Assert.Equal(new[] { "Continue watching", "On now", "Providers", "Your watchlist", "Discover" }, titles);
         }
 
         [AvaloniaFact]

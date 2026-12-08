@@ -2,12 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Media.Transformation;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Baird.NewUi.Adapters;
@@ -15,52 +10,23 @@ using Baird.NewUi.Controls;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
 using Baird.NewUi.Shell;
-using Baird.NewUi.Theme;
 
 namespace Baird.NewUi.Screens
 {
     /// <summary>
-    /// Home: a hero that describes the lit card (no buttons of its own), then rows — Continue watching, Downloads, On now,
-    /// Watchlist, Discover. ▴ off the top row returns false so the shell lights the tab bar.
+    /// Home: a hero that describes the lit card (no buttons of its own), then rows — Continue watching, On now, Providers (round icons that open
+    /// each service's page), Watchlist, Downloads, Discover. ▴ off the top row returns false so the shell lights the tab bar.
     /// </summary>
     public sealed class HomeScreen : IScreen
     {
-        private const double RowTop = 590;
         /// <summary>Diagnostic only (BAIRD_HOME_FX in config.ini, comma separated): switches off what a row change draws, to find what makes it slow on the Pi.
-        /// "noopacity" (rows hide rather than fade), "noclip" (the row above isn't clipped), "nomask" (the backdrop has no gradient mask), "noart" (no backdrop image), "noscrim" (no gradients over it), "noshadow" (cards have no shadow), "novideo" (the video surface is hidden), "smallimg" (pictures decoded 400 px tall), "lowinterp" (pictures drawn with the cheapest filter).</summary>
-        public static string Fx { get; set; } = "";
-        private static bool Off(string what) => Fx.Contains(what, StringComparison.OrdinalIgnoreCase);
+        /// "noopacity" (rows hide rather than fade), "noclip" (the row above isn't clipped), "nomask" (the backdrop has no gradient mask), "noart" (no backdrop image), "noscrim" (no gradients over it), "noshadow" (cards have no shadow), "novideo" (the video surface is hidden), "smallimg" (pictures decoded 400 px tall), "lowinterp" (pictures drawn with the cheapest filter).
+        /// The hero and rows read it as <see cref="RowBrowser.Fx"/>, which this sets.</summary>
+        public static string Fx { get => RowBrowser.Fx; set => RowBrowser.Fx = value; }
 
-        private const double PeekAbove = 90, PeekGap = 24, PeekOpacity = 0.55; // the sliver of the row above that shows: how tall, how far over the current row, how dim
-        private const double PeekClear = 24; // the sliver keeps this far below the hero's text; if it doesn't fit whole it isn't shown (a part sliver cuts through its labels)
-        private static readonly Dictionary<CardShape, double> RowHeight = new() { [CardShape.Wide] = 412, [CardShape.Poster] = 520 };
-        private static readonly Dictionary<CardShape, double> Step = new() { [CardShape.Wide] = 384 + 36, [CardShape.Poster] = 216 + 36 };
-
-        private sealed class Row
-        {
-            public required string Title;
-            public required string Eyebrow;
-            public required CardShape Shape;
-            public List<Card> Cards = new();
-            public Control View = null!;
-            public StackPanel Track = null!;
-        }
-
+        private const string ProvidersRow = "Providers", ProvidersEyebrow = "Apps";
         private readonly NewUiContext _ctx;
-        private readonly Panel _root = new() { Background = Brushes.Transparent };
-        private readonly Panel _heroArt = new();
-        private readonly Border _scrim;
-        private readonly StackPanel _hero = new() { Width = 900, Spacing = 0, Margin = new Thickness(T.SafeX, 160, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        private readonly Canvas _rows = new();
-        private List<Row> _rowList = new();
-        private (int Row, int Col) _pos = (0, 0);
-        private readonly Dictionary<int, int> _memory = new();
-        /// <summary>For each row, the first card on screen (see <see cref="FocusMath.ScrollFirst"/>).</summary>
-        private readonly Dictionary<int, int> _first = new();
-        private const double CardGap = 36;
-        private bool _lit = true;
-        private bool _overVideo;
-        private string? _heroKey;
+        private readonly RowBrowser _browser;
         private string? _seenPlaying;
         private IDisposable? _settle;
         private string? _warmedFor; // the pages last handed to the warmer (cleared when Home is shown again)
@@ -68,39 +34,31 @@ namespace Baird.NewUi.Screens
         /// <summary>How long Home must go without a key press (or a change to its rows) before what its cards open is warmed.</summary>
         public static readonly TimeSpan SettleAfter = TimeSpan.FromSeconds(1);
 
-        public Control View => _root;
-        public Control? LitElement => _lit && _rowList.Count > 0 && _rowList[_pos.Row].Cards.Count > 0 ? _rowList[_pos.Row].Cards[_pos.Col] : null;
+        public Control View => _browser.View;
+        public Control? LitElement => _browser.LitElement;
 
         public HomeScreen(NewUiContext ctx)
         {
             _ctx = ctx;
-            _scrim = new Border
-            {
-                Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#F2000000"), 0), new GradientStop(Color.Parse("#B8000000"), 0.38), new GradientStop(Color.Parse("#33000000"), 0.7), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.85) } },
-            };
-            var bottom = new Border
-            {
-                Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#EB000000"), 0), new GradientStop(Color.Parse("#59000000"), 0.42), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.62) } },
-            };
-            var top = new Border { Height = 300, VerticalAlignment = VerticalAlignment.Top, Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#D0000000"), 0), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) } } };
-            if (Off("lowinterp")) RenderOptions.SetBitmapInterpolationMode(_root, BitmapInterpolationMode.LowQuality);
-            if (Off("noscrim")) { _scrim.IsVisible = false; bottom.IsVisible = false; top.IsVisible = false; }
-            _root.Children.Add(_heroArt);
-            _root.Children.Add(_scrim);
-            _root.Children.Add(bottom);
-            _root.Children.Add(top);
-            _root.Children.Add(_hero);
-            _root.Children.Add(_rows);
+            _browser = new RowBrowser(ctx) { HeroOverride = NowPlayingHero, HeroFor = HeroFor };
+            _browser.Moved += () => _browser.OverVideo = false;
+            _browser.Activated += (card, _) => _ctx.Activate(card);
+            _browser.Held += (card, row) => { if (card.Kind != CardKind.Provider) _ctx.Nav.OpenOverlay(new OverlayRef(row == "Continue watching" ? "itemactions-upnext" : "itemactions", card)); };
             _ = LoadAsync();
             _ctx.UpNextChanged += () => _ = RefreshUpNextAsync();
             _ctx.Home.WatchlistChanged += () => _ = RefreshWatchlistAsync();
             _ctx.LibraryChanged += () => { _downloadsAt = DateTime.MinValue; _ = RefreshDownloadsAsync(); };
             // Keep On now (programmes change all day) and Downloads (progress, new requests) current while Home is up.
             var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-            refresh.Tick += (_, _) => { if (_root.IsEffectivelyVisible && _root.GetVisualRoot() != null) RefreshInBackground(); };
-            _root.AttachedToVisualTree += (_, _) => refresh.Start();
-            _root.DetachedFromVisualTree += (_, _) => refresh.Stop();
+            refresh.Tick += (_, _) => { if (View.IsEffectivelyVisible && View.GetVisualRoot() != null) RefreshInBackground(); };
+            View.AttachedToVisualTree += (_, _) => refresh.Start();
+            View.DetachedFromVisualTree += (_, _) => refresh.Stop();
         }
+
+        /// <summary>A provider's hero is its name and what it holds, with no picture; other cards use the default.</summary>
+        private HeroContent HeroFor(HomeCard c, string eyebrow) => c.Kind == CardKind.Provider
+            ? new HeroContent(c.Id, null, eyebrow, c.Label, c.Sublabel, null)
+            : _browser.CardHero(c, eyebrow);
 
         /// <summary>What the timer does while Home is up: On now and Downloads read again, in place, without moving the lit card.</summary>
         public void RefreshInBackground() { _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); }
@@ -128,53 +86,22 @@ namespace Baird.NewUi.Screens
             {
                 ("Continue watching", "Continue watching", CardShape.Wide, upNext.Result),
                 ("On now", "On now", CardShape.Wide, onNow.Result),
+                (ProvidersRow, ProvidersEyebrow, CardShape.Circle, HomeData.ProviderCards()),
                 ("Your watchlist", "In your watchlist", CardShape.Poster, watch.Result),
                 (DownloadsRow, DownloadsRow, CardShape.Poster, _downloads),
                 ("Discover", "Discover", CardShape.Poster, disc.Result),
-            }.Concat(ServiceRowsNow())));
+            }));
             Dispatcher.UIThread.Post(() => _ready.TrySetResult());
             // Downloads asks Seerr about every request, which can be slow: it joins Home when it answers rather than holding it up.
-            await Task.WhenAll(RefreshDownloadsAsync(), RefreshServiceRowsAsync());
+            await RefreshDownloadsAsync();
         }
-
-        private static readonly TimeSpan ServiceRowsEvery = TimeSpan.FromMinutes(5);
-        private DateTime _servicesAt = DateTime.MinValue;
-        private IReadOnlyList<IReadOnlyList<HomeCard>> _services = Array.Empty<IReadOnlyList<HomeCard>>();
-
-        private IEnumerable<(string, string, CardShape, IReadOnlyList<HomeCard>)> ServiceRowsNow() =>
-            _services.Select((cards, i) => (HomeData.ServiceRows[i].Title, HomeData.ServiceRows[i].Title, CardShape.Poster, cards));
 
         /// <summary>The order Home's rows are always in; rows that aren't known yet (or are empty) are simply missing.</summary>
         private static int RowRank(string title)
         {
-            string[] fixedRows = { "Continue watching", "On now", "Your watchlist", DownloadsRow, "Discover" };
+            string[] fixedRows = { "Continue watching", "On now", ProvidersRow, "Your watchlist", DownloadsRow, "Discover" };
             var i = Array.IndexOf(fixedRows, title);
-            if (i >= 0) return i;
-            var s = HomeData.ServiceRows.Select(r => r.Title).ToList().IndexOf(title);
-            return s >= 0 ? fixedRows.Length + s : int.MaxValue;
-        }
-
-        /// <summary>
-        /// Adds what's popular on each streaming service after Discover. Each is its own Seerr question (the data layer caches
-        /// the answers), so the rows join Home when they arrive instead of holding it up.
-        /// </summary>
-        public async Task RefreshServiceRowsAsync()
-        {
-            if (DateTime.UtcNow - _servicesAt < ServiceRowsEvery) return;
-            _servicesAt = DateTime.UtcNow;
-            IReadOnlyList<IReadOnlyList<HomeCard>> all;
-            try { all = await Task.WhenAll(HomeData.ServiceRows.Select(r => _ctx.Home.ServiceTrendingAsync(r.ProviderId))); }
-            catch (Exception ex) { Console.WriteLine($"[Home] Service rows failed: {ex.Message}"); return; }
-            void Apply()
-            {
-                // A service that answers with nothing (Seerr timed out, an error) keeps the row it has: a failure isn't an empty service.
-                _services = all.Select((cards, i) => cards.Count == 0 && i < _services.Count ? _services[i] : cards).ToList();
-                if (_rowList.Count == 0) return; // the first Build includes them
-                var rows = CurrentRows().Where(r => !HomeData.ServiceRows.Any(sr => sr.Title == r.Title)).ToList();
-                rows.AddRange(ServiceRowsNow().Select(r => (r.Item1, r.Item2, r.Item3, r.Item4)));
-                RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
-            }
-            Dispatcher.UIThread.Post(Apply);
+            return i >= 0 ? i : int.MaxValue;
         }
 
         /// <summary>Something was added to (or removed from) the watchlist: refresh that row in place, adding or dropping it as needed.</summary>
@@ -185,7 +112,7 @@ namespace Baird.NewUi.Screens
             catch (Exception ex) { Console.WriteLine($"[Home] Watchlist refresh failed: {ex.Message}"); return; }
             void Apply()
             {
-                if (_rowList.Count == 0) return; // still loading: the first load reads the current list
+                if (_browser.RowCount == 0) return; // still loading: the first load reads the current list
                 var rows = CurrentRows().Where(r => r.Title != "Your watchlist").ToList();
                 rows.Add(("Your watchlist", "In your watchlist", CardShape.Poster, cards));
                 RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
@@ -210,7 +137,7 @@ namespace Baird.NewUi.Screens
             void Apply()
             {
                 _downloads = cards;
-                if (_rowList.Count == 0) return; // the first Build includes it
+                if (_browser.RowCount == 0) return; // the first Build includes it
                 var rows = CurrentRows().Where(r => r.Title != DownloadsRow).ToList();
                 rows.Add((DownloadsRow, DownloadsRow, CardShape.Poster, cards));
                 RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
@@ -231,320 +158,63 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>The rows' data as shown now.</summary>
-        public List<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> CurrentRows() =>
-            _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(c => c.Data).ToList())).ToList();
+        public List<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> CurrentRows() => _browser.CurrentRows();
 
         /// <summary>
-        /// Brings Home up to date. If the rows still hold the same titles in the same order, each card is updated in place (a new
-        /// programme, a download's percentage, progress); only rows gaining, losing or reordering titles are laid out again, and
-        /// even then the cards are kept. Rebuilding every card is heavy on the Pi (input lag) and moved the highlight back to the first card.
+        /// Brings Home up to date, with what's playing first (see <see cref="RowBrowser.RebuildIfChanged"/>): cards are updated in
+        /// place where the rows are the same, and kept even when they aren't.
         /// </summary>
         private bool RebuildIfChanged(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
-            var wanted = WithNowPlaying(rows).Where(r => r.Cards.Count > 0).ToList();
-            var same = wanted.Count == _rowList.Count && wanted.Zip(_rowList).All(p =>
-                p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Cards.Select(c => c.Data.Id)));
-            if (!same) { Build(rows); return true; }
-            var changed = false;
-            foreach (var (want, row) in wanted.Zip(_rowList))
-                foreach (var (data, card) in want.Cards.Zip(row.Cards))
-                {
-                    changed |= card.Data with { Progress = null } != data with { Progress = null };
-                    card.Update(data);
-                }
-            if (changed) Layout(); // the hero describes the lit card, which may now be something else (a new programme)
-            return false;
+            var rebuilt = _browser.RebuildIfChanged(WithNowPlaying(rows));
+            if (rebuilt) Unsettled();
+            return rebuilt;
         }
 
+        /// <summary>Shows these rows, with what's playing first, keeping the lit card lit.</summary>
         public void Build(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
-            // Keep the lit card lit across the rebuild (found by id, preferring the same row).
-            var litRow = _rowList.Count > _pos.Row ? _rowList[_pos.Row].Title : null;
-            var litId = _rowList.Count > _pos.Row && _rowList[_pos.Row].Cards.Count > _pos.Col ? _rowList[_pos.Row].Cards[_pos.Col].Data.Id : null;
-            var oldPos = _pos;
-            var hadRows = _rowList.Count > 0;
-            rows = WithNowPlaying(rows);
-            // A title's card is kept, and updated with what's new, not remade: a new card fades its artwork in from nothing, so
-            // remaking cards whenever something changed (a programme ending, a download's percentage) made Home flicker.
-            var reusable = new Dictionary<(string, CardShape, string), Queue<Card>>();
-            foreach (var old in _rowList)
-            {
-                old.Track.Children.Clear();
-                foreach (var c in old.Cards)
-                {
-                    var k = (old.Title, old.Shape, c.Data.Id);
-                    if (!reusable.TryGetValue(k, out var q)) reusable[k] = q = new Queue<Card>();
-                    q.Enqueue(c);
-                }
-            }
-            _rowList = rows.Where(r => r.Cards.Count > 0).Select(r =>
-            {
-                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape };
-                row.Cards = r.Cards.Select(c =>
-                {
-                    if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape);
-                    var kept = q.Dequeue();
-                    kept.Update(c);
-                    return kept;
-                }).ToList();
-                row.Track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
-                foreach (var c in row.Cards) row.Track.Children.Add(c);
-                Motion.Animate(row.Track, Motion.Med);
-                var title = new TextBlock { Text = r.Title, FontSize = 30, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, Margin = new Thickness(T.SafeX, 0, 0, 30) };
-                row.View = new StackPanel { Children = { title, row.Track } };
-                Motion.Animate(row.View, Motion.Med);
-                return row;
-            }).ToList();
-            _rows.Children.Clear();
-            foreach (var r in _rowList) _rows.Children.Add(r.View);
-            // A rebuilt row is new, with no position yet: its transition would slide it in from the top-left corner (a flash of tiles
-            // at the top of the screen). Over rows that were already showing, they are put where they belong without animating.
-            var replacing = hadRows;
-            if (replacing) foreach (var r in _rowList) { r.View.Transitions = null; r.Track.Transitions = null; }
+            _browser.Build(WithNowPlaying(rows));
             Unsettled();
-            _pos = (Math.Min(oldPos.Row, Math.Max(0, _rowList.Count - 1)), 0);
-            if (litId != null)
+        }
+
+        /// <summary>Over the video, the hero says what's playing (until a key moves the lit card).</summary>
+        private HeroContent? NowPlayingHero()
+        {
+            if (!_browser.OverVideo || _ctx.Playback.Current is not { } now) return null;
+            if (now.Kind == "live")
             {
-                var rowIndex = _rowList.FindIndex(r => r.Title == litRow);
-                var found = rowIndex >= 0 ? (rowIndex, _rowList[rowIndex].Cards.FindIndex(c => c.Data.Id == litId)) : (-1, -1);
-                if (found.Item2 < 0)
-                    for (var i = 0; i < _rowList.Count && found.Item2 < 0; i++) found = (i, _rowList[i].Cards.FindIndex(c => c.Data.Id == litId));
-                if (found.Item2 >= 0) _pos = found;
-                else if (_rowList.Count > 0) _pos = (_pos.Row, Math.Min(oldPos.Col, _rowList[_pos.Row].Cards.Count - 1));
+                var prog = _ctx.Programme;
+                return new HeroContent("playing:" + now.ItemId + prog?.Id, null, $"● Live · Now playing on {now.Channel?.Name}", prog?.Title ?? now.Title,
+                    prog != null ? $"{prog.Start.LocalDateTime:HH:mm}–{prog.End.LocalDateTime:HH:mm}{_browser.MinLeft(prog)}" : null, prog?.Synopsis);
             }
-            Layout();
-            if (replacing) foreach (var r in _rowList) { Motion.Animate(r.View, Motion.Med); Motion.Animate(r.Track, Motion.Med); }
-        }
-
-        private void Layout()
-        {
-            RenderHero();
-            if (_rowList.Count == 0) return;
-            // Taller poster rows sit higher, so a lit poster (lift, ring, label) is fully on screen.
-            var y = _rowList[_pos.Row].Shape == CardShape.Poster ? RowTop - 90 : RowTop;
-            // The sliver of the row above only shows if it fits whole between the hero's text and the lit row, so it never runs over the text.
-            var peekFits = y - PeekGap - PeekAbove - PeekClear >= HeroBottom();
-            for (var i = 0; i < _rowList.Count; i++)
-            {
-                var r = _rowList[i];
-                var above = i < _pos.Row;
-                // The row just above peeks in as a dimmed sliver over the current one (as the next row does below), so you can tell there's more above.
-                var peek = i == _pos.Row - 1 && _lit && peekFits;
-                if (Off("noopacity")) { r.View.IsVisible = !above || peek; r.View.Opacity = 1; }
-                else r.View.Opacity = peek ? PeekOpacity : above ? 0 : 1;
-                var h = r.View.Bounds.Height > 0 ? r.View.Bounds.Height : RowHeight[r.Shape] - 80;
-                r.View.Clip = peek && !Off("noclip") ? new RectangleGeometry(new Rect(0, Math.Max(0, h - PeekAbove), T.W, PeekAbove)) : null;
-                r.View.RenderTransform = TransformOperations.Parse($"translate(0px, {(peek ? y - h - PeekGap : above ? RowTop - 200 : y)}px)");
-                if (!above) y += RowHeight[r.Shape];
-                var col = i == _pos.Row ? _pos.Col : (_memory.TryGetValue(i, out var m) ? m : 0);
-                // The row only scrolls once the lit card would run off the screen, so the whole width can be used.
-                var visible = (int)Math.Floor((T.W - 2 * T.SafeX + CardGap) / Step[r.Shape]);
-                var first = _first[i] = FocusMath.ScrollFirst(_first.GetValueOrDefault(i), col, visible, r.Cards.Count);
-                r.Track.RenderTransform = TransformOperations.Parse($"translate({-first * Step[r.Shape]}px, 0px)");
-                for (var j = 0; j < r.Cards.Count; j++)
-                {
-                    var lit = _lit && i == _pos.Row && j == _pos.Col;
-                    r.Cards[j].Lit = lit;
-                    r.Cards[j].Dimmed = _lit && i == _pos.Row && !lit;
-                }
-                ((TextBlock)((StackPanel)r.View).Children[0]).Foreground = _lit && i == _pos.Row ? T.Text : T.Text2;
-            }
-            _ctx.Warm?.Lit((LitElement as Card)?.Data); // a series' page gets ready while its card is lit
-        }
-
-        /// <summary>Where the hero's text ends, measured now (it was just filled in, so its laid-out bounds may be stale).</summary>
-        private double HeroBottom()
-        {
-            _hero.Measure(new Size(_hero.Width + _hero.Margin.Left, double.PositiveInfinity));
-            return _hero.DesiredSize.Height; // includes the top margin
-        }
-
-        private void RenderHero()
-        {
-            if (_overVideo && _ctx.Playback.Current is { } now)
-            {
-                if (now.Kind == "live")
-                {
-                    var prog = _ctx.Programme;
-                    SetHero("playing:" + now.ItemId + prog?.Id, null, $"● Live · Now playing on {now.Channel?.Name}", prog?.Title ?? now.Title,
-                        prog != null ? $"{prog.Start.LocalDateTime:HH:mm}–{prog.End.LocalDateTime:HH:mm}{MinLeft(prog)}" : null, prog?.Synopsis);
-                }
-                else
-                {
-                    var pb = _ctx.Playback;
-                    var ends = pb.Duration > TimeSpan.Zero ? $"Ends at {DateTime.Now + (pb.Duration - pb.Position):HH:mm}" : null;
-                    SetHero("playing:" + now.ItemId, null, "Now playing", now.Title, string.Join("  ·  ", new[] { _ctx.NowPlaying?.Sublabel, ends }.Where(x => !string.IsNullOrEmpty(x))), _ctx.NowPlaying?.Synopsis);
-                }
-                return;
-            }
-            if (_rowList.Count == 0) { SetHero("empty", null, "Welcome", "Baird", "Loading what's on and what you're watching…", null); return; }
-            var row = _rowList[_pos.Row];
-            var c = row.Cards[_pos.Col].Data;
-            var eyebrow = c.Kind == CardKind.Channel ? $"● Live   {c.Label}" : $"{row.Eyebrow}{(c.Source is { Length: > 0 } s && s != "Seerr" && s != "TV" ? $" · {s.Split(':')[0]}" : "")}";
-            var title = c.Kind == CardKind.Channel ? c.Programme?.Title ?? c.Label : c.Label;
-            var meta = c.Kind == CardKind.Channel ? (c.Programme is { } p ? $"{p.Start.LocalDateTime:HH:mm}–{p.End.LocalDateTime:HH:mm}{MinLeft(p)}" : "No programme information") : c.Sublabel;
-            var image = c.Kind == CardKind.Channel ? c.Programme?.ImageUrl : c.ImageUrl;
-            SetHero($"{c.Id}|{image}", image, eyebrow, title, meta, c.Synopsis); // the backdrop crossfades when the lit card's picture changes
-        }
-
-        private string MinLeft(Programme p)
-        {
-            var left = (int)Math.Ceiling((p.End - _ctx.Now()).TotalMinutes);
-            return left > 0 && left < 600 ? $"  ·  {left} min left" : "";
-        }
-
-        private const double HeroTitleKeep = 84, HeroTitleMin = 64, HeroClear = 24; // the hero title shrinks to Keep before the synopsis gives way, and no smaller than Min; the space kept between the hero and the lit row's heading
-
-        /// <summary>Where the hero must end: just above the lit row's heading (poster rows sit higher).</summary>
-        private double HeroLimit() => (_rowList.Count == 0 ? T.H : _rowList[_pos.Row].Shape == CardShape.Poster ? RowTop - 90 : RowTop) - HeroClear;
-
-        private void SetHero(string key, string? image, string eyebrow, string title, string? meta, string? synopsis)
-        {
-            // The hero fits above the lit row, and its title takes two lines at most (shrinking, up to a point, then cut short with an ellipsis).
-            var limit = HeroLimit();
-            TextBlock? metaBlock = null, synopsisBlock = null;
-            TextBlock titleBlock = null!;
-            void Build()
-            {
-                _hero.Children.Clear();
-                _hero.Children.Add(new TextBlock { Text = eyebrow, FontSize = 26, FontWeight = FontWeight.SemiBold, Foreground = eyebrow.StartsWith("●") ? T.Live : T.Text2, Margin = new Thickness(0, 0, 0, 18) });
-                _hero.Children.Add(titleBlock);
-                if (metaBlock != null) _hero.Children.Add(metaBlock);
-                if (synopsisBlock != null) _hero.Children.Add(synopsisBlock);
-            }
-            if (!string.IsNullOrEmpty(meta)) metaBlock = new TextBlock { Text = meta, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text, Margin = new Thickness(0, 0, 0, 16) };
-            if (!string.IsNullOrEmpty(synopsis)) synopsisBlock = new TextBlock { Text = synopsis, FontSize = T.Body, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
-            // First the width: the largest size at which the title takes two lines at most, or the smallest size cut short to two lines.
-            var size = T.Hero;
-            void Title(string t) { titleBlock = HeroTitle(t, size); Build(); }
-            for (Title(title); TitleLines(titleBlock) > 2 && size - 4 >= HeroTitleMin;) { size -= 4; Title(title); }
-            if (TitleLines(titleBlock) > 2) Title(TwoLines(title, Title));
-            var text = titleBlock.Text!;
-            // Then the height, giving up the least important first: the title shrinks to HeroTitleKeep, the synopsis loses its lines,
-            // the title shrinks on to HeroTitleMin, and last the meta line goes.
-            bool TooTall() => HeroBottom() > limit;
-            while (TooTall() && size - 4 >= HeroTitleKeep) { size -= 4; Title(text); }
-            if (synopsisBlock != null && TooTall()) { synopsisBlock.MaxLines = 1; Build(); }
-            if (synopsisBlock != null && TooTall()) { synopsisBlock = null; Build(); }
-            while (TooTall() && size - 4 >= HeroTitleMin) { size -= 4; Title(text); }
-            if (metaBlock != null && TooTall()) { metaBlock = null; Build(); }
-
-            if (key == _heroKey) return;
-            _heroKey = key;
-            var over = _overVideo;
-            // The backdrop follows the lit card after a short pause, so a key held down (or the row's own slide) doesn't also crossfade
-            // a full-screen picture on every step.
-            _heroSwap?.Dispose();
-            var delay = FxNumber("herodelay=");
-            if (delay <= 0) SwapBackdrop(image, over);
-            else _heroSwap = DispatcherTimer.RunOnce(() => SwapBackdrop(image, over), TimeSpan.FromMilliseconds(delay));
-        }
-
-        /// <summary>The hero title at a size. Tight lines, as in the prototype: Avalonia keeps a short line's headroom above the capitals and
-        /// trims its foot instead, so the title isn't clipped to its box (that cut the bottom off the letters) and moves up into the headroom,
-        /// giving the space back below.</summary>
-        private static TextBlock HeroTitle(string title, double size, bool ellipsis = false)
-        {
-            var lift = size * 0.15;
-            var tb = new TextBlock { Text = title, FontSize = size, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, LineHeight = size * 0.98, ClipToBounds = false, Margin = new Thickness(0, -lift, 0, 22 + lift) };
-            if (ellipsis) { tb.MaxLines = 2; tb.TextTrimming = TextTrimming.WordEllipsis; }
-            return tb;
-        }
-
-        /// <summary>The title cut short, at a word, with an ellipsis, so it takes two lines. (Avalonia's own trimming only marks a line that
-        /// overflows, not lines dropped after it, so a title cut at a line break would end with no sign it was cut.)</summary>
-        private string TwoLines(string title, Action<string> show)
-        {
-            var words = title.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            for (var n = words.Length - 1; n > 1; n--)
-            {
-                var cut = string.Join(' ', words.Take(n)).TrimEnd(',', ':', ';', '-', '–') + "…";
-                show(cut);
-                if (TitleLines((TextBlock)_hero.Children[1]) <= 2) return cut;
-            }
-            return words[0] + "…";
-        }
-
-        /// <summary>How many lines the title wraps to in the hero (it must have been measured, as part of the hero, first).</summary>
-        private int TitleLines(TextBlock title)
-        {
-            HeroBottom();
-            return (int)Math.Round((title.DesiredSize.Height - title.Margin.Top - title.Margin.Bottom) / title.LineHeight);
-        }
-
-        private IDisposable? _heroSwap;
-
-        /// <summary>Diagnostic only: the number after <paramref name="key"/> in <see cref="Fx"/> (0 when absent).</summary>
-        private static int FxNumber(string key)
-        {
-            var at = Fx.IndexOf(key, StringComparison.OrdinalIgnoreCase);
-            if (at < 0) return 0;
-            var digits = new string(Fx[(at + key.Length)..].TakeWhile(char.IsDigit).ToArray());
-            return int.TryParse(digits, out var n) ? n : 0;
-        }
-
-        /// <summary>Crossfade the backdrop: the new one fades in over the old, which is removed once it's covered.</summary>
-        private void SwapBackdrop(string? image, bool overVideo)
-        {
-            foreach (var old in _heroArt.Children.ToList())
-            {
-                // The old picture stays whole underneath while the new one fades in over it: one picture blending, not two.
-                if (!Off("heroover")) { Motion.Animate(old, T.Slow); old.Opacity = 0; }
-                DispatcherTimer.RunOnce(() => _heroArt.Children.Remove(old), T.Slow + TimeSpan.FromMilliseconds(50));
-            }
-            if (overVideo || string.IsNullOrEmpty(image) || Off("noart")) return;
-            // Shown whole if it's a portrait poster (on the right, over a dimmed fill), never cropped through a face.
-            var img = new Baird.NewUi.Controls.ArtImage(image) { OpacityMask = Off("nomask") ? null : new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Colors.Black, 0.4), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.92) } } };
-            img.Shown += poster => img.Main.Margin = poster ? new Thickness(0, 0, 96, 0) : default;
-            _heroArt.Children.Add(img);
+            var pb = _ctx.Playback;
+            var ends = pb.Duration > TimeSpan.Zero ? $"Ends at {DateTime.Now + (pb.Duration - pb.Position):HH:mm}" : null;
+            return new HeroContent("playing:" + now.ItemId, null, "Now playing", now.Title, string.Join("  ·  ", new[] { _ctx.NowPlaying?.Sublabel, ends }.Where(x => !string.IsNullOrEmpty(x))), _ctx.NowPlaying?.Synopsis);
         }
 
         public bool OnAction(UiAction a, bool repeat)
         {
             Unsettled();
-            if (_rowList.Count == 0) return a != UiAction.Up && a != UiAction.Back && InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
-            switch (a)
-            {
-                case UiAction.Up when _pos.Row == 0: return false;
-                case UiAction.PageUp or UiAction.PageDown:
-                    // Four cards along the row at a time.
-                    var row = _rowList[_pos.Row];
-                    _pos = (_pos.Row, Math.Clamp(_pos.Col + (a == UiAction.PageDown ? 4 : -4), 0, row.Cards.Count - 1));
-                    _overVideo = false;
-                    Layout();
-                    return true;
-                case UiAction.Up or UiAction.Down or UiAction.Left or UiAction.Right:
-                    var dir = a switch { UiAction.Up => Dir.Up, UiAction.Down => Dir.Down, UiAction.Left => Dir.Left, _ => Dir.Right };
-                    _pos = FocusMath.MoveInRows(_rowList.Select(r => r.Cards.Count).ToList(), _pos, dir, _memory);
-                    _overVideo = false;
-                    Layout();
-                    return true;
-                case UiAction.Ok or UiAction.PlayPause:
-                    _ctx.Warm?.From(Warmer.TitlesOf(_rowList[_pos.Row].Cards.Select(c => c.Data))); // the page it opens has the row beside it
-                    _ctx.Activate(_rowList[_pos.Row].Cards[_pos.Col].Data);
-                    return true;
-                case UiAction.HoldOk:
-                    _ctx.Nav.OpenOverlay(new OverlayRef(_rowList[_pos.Row].Title == "Continue watching" ? "itemactions-upnext" : "itemactions", _rowList[_pos.Row].Cards[_pos.Col].Data));
-                    return true;
-            }
-            return false;
+            if (_browser.RowCount == 0) return a != UiAction.Up && a != UiAction.Back && InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
+            return _browser.OnAction(a);
         }
 
         public void OnShow()
         {
-            _overVideo = _ctx.Nav.State.Video != null;
-            _heroKey = null;
+            _browser.OverVideo = _ctx.Nav.State.Video != null;
+            _browser.ForgetHero();
             // Put what's playing (or take what stopped) at the front of the first row, lit when something plays.
-            if (_rowList.Count > 0)
+            if (_browser.RowCount > 0)
             {
                 RebuildIfChanged(CurrentRows());
                 // Light what's playing only when it's new to Home; coming back from a page restores where you were.
                 var playing = _ctx.NowPlaying?.Id;
-                if (playing != null && _overVideo && playing != _seenPlaying) { _pos = (0, 0); _memory.Clear(); _first.Clear(); }
+                if (playing != null && _browser.OverVideo && playing != _seenPlaying) _browser.Rewind();
                 _seenPlaying = playing;
             }
-            _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); _ = RefreshServiceRowsAsync();
-            Layout();
+            _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync();
+            _browser.Layout();
             _warmedFor = null; // shown again (back from a page): a new batch, so what's forward of the viewer is warmed first
             Unsettled();
         }
@@ -571,11 +241,11 @@ namespace Baird.NewUi.Screens
             _warmedFor = signature;
             warm.PageOpened("home", pages, Array.Empty<CatalogueTitle>());
         }
-        public void OnFocusIn() { _lit = true; Layout(); }
-        public void OnFocusOut() { _lit = false; Layout(); }
+        public void OnFocusIn() => _browser.Lit = true;
+        public void OnFocusOut() => _browser.Lit = false;
 
         /// <summary>The Home key: back to the first card of Continue watching.</summary>
-        public void Reset() { _pos = (0, 0); _memory.Clear(); _first.Clear(); _lit = true; Layout(); }
+        public void Reset() => _browser.Reset();
 
         /// <summary>What's on changes through the day: refresh On now in place (the lit card stays lit).</summary>
         public async Task RefreshOnNowAsync()
@@ -586,11 +256,11 @@ namespace Baird.NewUi.Screens
             if (cards.Count == 0) return;
             void Apply()
             {
-                var i = _rowList.FindIndex(r => r.Title == "On now");
-                if (i < 0) return;
-                if (!cards.Select(c => c.Id).SequenceEqual(_rowList[i].Cards.Select(c => c.Data.Id)) || cards.Zip(_rowList[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Data.Programme?.Id))
-                    _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
                 var rows = CurrentRows();
+                var i = rows.FindIndex(r => r.Title == "On now");
+                if (i < 0) return;
+                if (!cards.Select(c => c.Id).SequenceEqual(rows[i].Cards.Select(c => c.Id)) || cards.Zip(rows[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Programme?.Id))
+                    _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
                 rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
                 RebuildIfChanged(rows);
             }
@@ -599,13 +269,13 @@ namespace Baird.NewUi.Screens
 
         private async Task RefreshUpNextAsync()
         {
-            if (_rowList.Count == 0 || _rowList[0].Title != "Continue watching") return;
+            if (_browser.RowCount == 0 || CurrentRows()[0].Title != "Continue watching") return;
             IReadOnlyList<HomeCard> cards;
             try { cards = await _ctx.Home.UpNextOrThrowAsync(); }
             catch (Exception ex) { Console.WriteLine($"[Home] Continue watching refresh failed: {ex.Message}"); return; } // keep what's shown
             Dispatcher.UIThread.Post(() =>
             {
-                if (_rowList.Count == 0) return;
+                if (_browser.RowCount == 0) return;
                 var rows = CurrentRows();
                 rows[0] = (rows[0].Title, rows[0].Eyebrow, rows[0].Shape, cards);
                 RebuildIfChanged(rows);
