@@ -330,6 +330,8 @@
     resultsPane.hidden = true;
     showPane.hidden = false;
     showPane.scrollTop = 0;
+    // A history entry for the page, so the browser's own back (iOS edge swipe, Android back) returns to the results.
+    history.pushState({ bairdShow: true }, "");
     loadPage(item.ref);
     renderPage();
   }
@@ -341,14 +343,80 @@
     if (!page.id && !page.show) page.error = "Not connected to Baird — reconnecting…";
   }
 
-  $("back").addEventListener("click", () => {
+  /** Back to the results as they were (results and scroll kept). */
+  function closePage() {
     page = null;
     closeSheet();
     showPane.hidden = true;
+    showPane.style.transition = showPane.style.transform = "";
     $("show").replaceChildren();
     resultsPane.hidden = false;
     resultsPane.scrollTop = resultsScroll;
+  }
+
+  /** The back button and the swipe: through history when the page has its entry, so the browser's back stays in step. */
+  function goBack() {
+    if (!page) return;
+    if (history.state && history.state.bairdShow) history.back(); // popstate closes the page
+    else closePage();
+  }
+  $("back").addEventListener("click", goBack);
+  window.addEventListener("popstate", () => { if (page) closePage(); });
+
+  // Swipe right on the show page = back. Not from the screen's left edge (the browser's own back swipe, which arrives as
+  // popstate: both would go back twice and leave the app), not in a row that scrolls sideways (the season chips), not with a
+  // sheet open. The page follows the finger a little and springs back when the swipe is cancelled.
+  const SwipeBack = { minDx: 80, maxMs: 600, edge: 24, follow: 0.35, maxFollow: 70 };
+  let swipe = null;
+
+  function scrollsSideways(node) {
+    for (; node && node !== showPane; node = node.parentElement) {
+      const ox = getComputedStyle(node).overflowX;
+      if ((ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth) return true;
+    }
+    return false;
+  }
+
+  function springBack() {
+    if (!showPane.style.transform) return;
+    showPane.style.transition = "transform .18s ease-out";
+    showPane.style.transform = "";
+  }
+
+  showPane.addEventListener("touchstart", e => {
+    swipe = null;
+    if (!page || e.touches.length !== 1 || !$("sheet").hidden) return;
+    const t = e.touches[0];
+    if (t.clientX < SwipeBack.edge || scrollsSideways(e.target)) return;
+    swipe = { x: t.clientX, y: t.clientY, at: performance.now(), following: false };
+  }, { passive: true });
+
+  showPane.addEventListener("touchmove", e => {
+    if (!swipe) return;
+    if (e.touches.length !== 1) { swipe = null; springBack(); return; }
+    const dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
+    if (!swipe.following) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= 0.5 * Math.abs(dx)) { swipe = null; return; } // a scroll: not ours
+      if (dx > 10 && Math.abs(dy) < 0.5 * dx) swipe.following = true;
+      else return;
+    }
+    showPane.style.transition = "none";
+    showPane.style.transform = "translateX(" + Math.min(Math.max(0, dx) * SwipeBack.follow, SwipeBack.maxFollow) + "px)";
+  }, { passive: true });
+
+  showPane.addEventListener("touchend", e => {
+    const s = swipe;
+    swipe = null;
+    if (!s) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (dx >= SwipeBack.minDx && Math.abs(dy) < 0.5 * dx && performance.now() - s.at <= SwipeBack.maxMs) {
+      if (e.cancelable) e.preventDefault(); // no click on whatever the finger started on
+      goBack();
+    } else springBack();
   });
+
+  showPane.addEventListener("touchcancel", () => { swipe = null; springBack(); });
 
   function onShow(m) {
     if (m.done) requests.delete(m.id);
