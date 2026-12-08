@@ -240,10 +240,18 @@ namespace Baird.NewUi.Shell
                 if (leaving != null)
                 {
                     var v = leaving.View;
-                    Motion.Exit(v, 0, popped ? 14 : 0, () => { if (!ReferenceEquals(_pages.GetValueOrDefault(_shownPage!), leaving)) _pageHost.Children.Remove(v); });
+                    Motion.Exit(v, 0, popped ? 14 : 0, () => { if (_shownPage == null || !ReferenceEquals(_pages.GetValueOrDefault(_shownPage), leaving)) _pageHost.Children.Remove(v); }); // no page (at the video, on a place): nothing to keep
                     if (popped) { leaving.Destroy(); _pages.Remove(_shownPage!); }
                 }
                 _shownPage = page;
+            }
+            // A page in neither the stack nor the journey back from the video (Home from the video, a video started from
+            // Home over one) can't come back: let it go (its view leaves with its own exit, if it's still on screen).
+            foreach (var gone in _pages.Keys.Where(k => !Holds(st, k)).ToList())
+            {
+                var screen = _pages[gone];
+                _pages.Remove(gone);
+                screen.Destroy();
             }
 
             // Overlays: the old one animates out.
@@ -291,6 +299,9 @@ namespace Baird.NewUi.Shell
             // With the tab bar lit, the place's content steps back.
             _placeHost.Opacity = TabFocus && placeVisible ? 0.75 : 1;
         }
+
+        private static bool Holds(NavState st, PageRef page) =>
+            st.Pages.Any(p => ReferenceEquals(p, page)) || st.OriginPages.Any(p => ReferenceEquals(p, page));
 
         private static ITransform Motion_Translate(double y) => Avalonia.Media.Transformation.TransformOperations.Parse($"translate(0px, {y}px)");
 

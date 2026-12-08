@@ -18,11 +18,12 @@ namespace Baird.Tests.NewUi
         {
             public Control View { get; }
             public bool TopEdge = true;
-            public int FocusIns, FocusOuts;
+            public int FocusIns, FocusOuts, Destroys;
             public FakeScreen(string name) => View = new Border { Name = name, Width = 1920, Height = 1080 };
             public bool OnAction(UiAction a, bool repeat) => !(a == UiAction.Up && TopEdge) && a != UiAction.Back;
             public void OnFocusIn() => FocusIns++;
             public void OnFocusOut() => FocusOuts++;
+            public void Destroy() => Destroys++;
         }
 
         private static (Shell Shell, Navigator Nav, Border Video, Window Window) Build()
@@ -175,6 +176,60 @@ namespace Baird.Tests.NewUi
             Assert.Equal(1, made);
             Assert.Same(page, shell.ActiveScreen);
             Assert.Contains(page!.View, PageHost(shell).Children);
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_left_behind_by_the_home_key_from_its_video_is_destroyed_and_rebuilt_next_time()
+        {
+            var nav = new Navigator();
+            var made = new System.Collections.Generic.List<FakeScreen>();
+            var shell = new Shell(new ShellDeps(new Border(), nav, p => new FakeScreen(p.ToString()), pr => { var f = new FakeScreen(pr.Name); made.Add(f); return f; }, o => new FakeScreen(o.Name), (a, _) => a != UiAction.Back, () => "x"));
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            nav.OpenPage(new PageRef("provider", "netflix", "Netflix"));
+            await Wait(400);
+            nav.Play(new VideoRef("vod", "n4"));
+            await Wait(400);
+            Assert.Equal(0, made[0].Destroys); // still the way back from the video
+            shell.OnAction(UiAction.Home, false); // the journey back is gone
+            await Wait(400);
+            Assert.Equal(1, made[0].Destroys);
+            Assert.DoesNotContain(made[0].View, PageHost(shell).Children);
+
+            nav.OpenPage(new PageRef("provider", "netflix", "Netflix"));
+            await Wait(400);
+            Assert.Equal(2, made.Count); // a fresh page, not the destroyed one
+            Assert.Same(made[1], shell.ActiveScreen);
+            w.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_kept_as_the_way_back_from_the_video_is_destroyed_once_another_place_clears_it()
+        {
+            var nav = new Navigator();
+            var made = new System.Collections.Generic.List<FakeScreen>();
+            var shell = new Shell(new ShellDeps(new Border(), nav, p => new FakeScreen(p.ToString()), pr => { var f = new FakeScreen(pr.Name); made.Add(f); return f; }, o => new FakeScreen(o.Name), (a, _) => a != UiAction.Back, () => "x"));
+            var w = new Window { Width = 1920, Height = 1080, Content = shell };
+            w.Show();
+            nav.Play(new VideoRef("live", "bbc1"));
+            nav.Back(); // Home, the video playing on behind
+            nav.OpenPage(new PageRef("provider", "netflix", "Netflix"));
+            await Wait(400);
+            nav.ToVideo(); // the page becomes the way back
+            await Wait(400);
+            nav.Back(); // and is the same page again
+            await Wait(400);
+            Assert.Same(made[0], shell.ActiveScreen);
+            Assert.Equal(0, made[0].Destroys);
+            nav.ToVideo();
+            await Wait(400);
+            nav.GoPlace(Place.Search); // ≡ / voice from the video: the journey back is cleared
+            await Wait(400);
+            Assert.Equal(1, made[0].Destroys);
+            nav.Home();
+            await Wait(400);
+            Assert.Equal(1, made[0].Destroys); // once only
+            w.Close();
         }
 
         [AvaloniaFact]
