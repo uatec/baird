@@ -655,6 +655,38 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task The_landing_hero_over_brand_tiles_and_category_pills_features_the_first_trending_title()
+        {
+            static string? HeroTitle(ProviderPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().SingleOrDefault(t => t.Name == "heroTitle" && t.IsEffectivelyVisible)?.Text;
+            static ArtImage Picture(ProviderPage page) => page.View.GetLogicalDescendants().OfType<ArtImage>().Single(a => a.Name == "heroPicture");
+            HomeCard Art(int id) => Discovered(id) with { Synopsis = $"About show {id}", BackdropUrl = $"https://image.tmdb.org/t/p/w780/b{id}.jpg" };
+            var rows = new[]
+            {
+                new ProviderRow("Continue watching", new[] { Playable("cw1") }, ProviderRowKind.ContinueWatching),
+                new ProviderRow("Trending on Disney+", Enumerable.Range(1, 4).Select(Art).ToList(), ProviderRowKind.Trending),
+            };
+
+            var disney = await PageOf(Providers.ByKey("disney")!, HomeScreenTests.Context().Ctx, new BrandTilesSource(), new FakeRows(rows));
+            Assert.Equal(CardKind.Brand, ((Card)disney.LitElement!).Data.Kind);
+            Assert.Equal("Show 1", HeroTitle(disney)); // not Continue watching's, which comes first: the trending row's
+            Assert.Contains(disney.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Name == "heroSynopsis" && t.Text == "About show 1");
+            Assert.Equal("https://image.tmdb.org/t/p/w1280/b1.jpg", Picture(disney).Url);
+
+            var iplayer = await PageOf(Providers.ByKey("iplayer")!, HomeScreenTests.Context().Ctx, new CategoryPillsSource(), new FakeRows(rows[..1]));
+            Assert.Equal(CardKind.Category, ((Card)iplayer.LitElement!).Data.Kind);
+            Assert.Equal("Film cw1", HeroTitle(iplayer)); // no trending row: the first row with titles
+        }
+
+        [AvaloniaFact]
+        public async Task A_titles_hero_shows_its_backdrop_at_w1280_while_its_tile_keeps_w780()
+        {
+            var card = Discovered(7) with { BackdropUrl = "https://image.tmdb.org/t/p/w780/b7.jpg" };
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(new ProviderRow("Trending on Netflix", new[] { card }, ProviderRowKind.Trending)));
+            Assert.Equal("https://image.tmdb.org/t/p/w1280/b7.jpg", page.View.GetLogicalDescendants().OfType<ArtImage>().Single(a => a.Name == "heroPicture").Url);
+            Assert.Equal("https://image.tmdb.org/t/p/w780/b7.jpg", ((Card)page.LitElement!).Data.BackdropUrl);
+        }
+
+        [AvaloniaFact]
         public async Task Ok_on_a_live_channel_plays_it_and_back_returns_to_the_space()
         {
             var rig = HomeScreenTests.Context();

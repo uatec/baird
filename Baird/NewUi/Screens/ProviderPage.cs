@@ -102,6 +102,7 @@ namespace Baird.NewUi.Screens
             {
                 ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
+                HeroFor = Hero,
                 HeroRenderer = (hero, card, limit) => { ShowPicture(hero.Image); return ProviderHero.Build(_skin, hero, card, limit, _picture); },
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
             };
@@ -123,6 +124,43 @@ namespace Baird.NewUi.Screens
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
         }
+
+        /// <summary>
+        /// What the hero says for the lit card, its picture the larger backdrop. Over a brand tile or a category pill (nothing to
+        /// describe: OK opens a page or changes the rows) it features the first title of the space's trending row (else of the
+        /// first row with titles), picture and all; the lit card still decides there are no buttons.
+        /// </summary>
+        private HeroContent Hero(HomeCard card, string eyebrow)
+        {
+            if (card.Kind is CardKind.Brand or CardKind.Category && Featured() is { } f)
+            {
+                var featured = _browser.CardHero(f.Card, f.Eyebrow);
+                return Large(featured with { Key = "featured:" + featured.Key });
+            }
+            return Large(_browser.CardHero(card, eyebrow));
+        }
+
+        /// <summary>The title a brand tile or category pill's hero features, with its row's eyebrow; null if no row has titles.</summary>
+        private (HomeCard Card, string Eyebrow)? Featured()
+        {
+            static bool IsTitle(HomeCard c) => c.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel);
+            (HomeCard, string)? first = null;
+            foreach (var row in _browser.CurrentRows())
+            {
+                if (row.Cards.FirstOrDefault(IsTitle) is not { } title) continue;
+                if (_kindOf.GetValueOrDefault(row.Title, ProviderRowKind.Genre) == ProviderRowKind.Trending) return (title, row.Eyebrow);
+                first ??= (title, row.Eyebrow);
+            }
+            return first;
+        }
+
+        /// <summary>A TMDB backdrop at the hero's size (w1280; tiles keep the w780 they're given), the rest as they are.</summary>
+        internal static HeroContent Large(HeroContent h) =>
+            h.Image is { } image && image.StartsWith(TmdbW780, StringComparison.Ordinal)
+                ? h with { Image = TmdbW1280 + image[TmdbW780.Length..], Key = h.Key.Replace(TmdbW780, TmdbW1280, StringComparison.Ordinal) }
+                : h;
+
+        private const string TmdbW780 = "https://image.tmdb.org/t/p/w780/", TmdbW1280 = "https://image.tmdb.org/t/p/w1280/";
 
         /// <summary>The backdrop shows <paramref name="image"/> after <see cref="PictureDelay"/> (at once for the first); a later ask replaces a waiting one.</summary>
         private void ShowPicture(string? image)
