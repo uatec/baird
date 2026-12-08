@@ -60,6 +60,31 @@ namespace Baird.Tests.NewUi
             Assert.Same(a.Source, b.Source);
         }
 
+        /// <summary>Each logo's top-left pixel, as bundled (read with PIL).</summary>
+        [AvaloniaTheory]
+        [InlineData("netflix", "#000000")]
+        [InlineData("disney", "#01202D")]
+        [InlineData("iplayer", "#2C292A")]
+        [InlineData("itvx", "#DEEB52")]
+        [InlineData("channel4", "#1E1E1E")]
+        [InlineData("prime", "#FFFFFF")]
+        public void Icon_circle_is_filled_with_the_logos_own_corner_colour(string key, string corner)
+        {
+            var icon = (Border)ProviderIcon.Create(Providers.ByKey(key)!, 100);
+            var want = Avalonia.Media.Color.Parse(corner);
+            var got = Assert.IsType<Avalonia.Media.SolidColorBrush>(icon.Background).Color;
+            // within a step or two of rounding in the decoder
+            Assert.True(System.Math.Abs(want.R - got.R) <= 2 && System.Math.Abs(want.G - got.G) <= 2 && System.Math.Abs(want.B - got.B) <= 2 && got.A == 255, $"{key}: {got} vs {want}");
+        }
+
+        [AvaloniaFact]
+        public void Disney_and_iplayer_icons_keep_their_cover_filled_logo_behind()
+        {
+            foreach (var key in new[] { "disney", "iplayer" })
+                Assert.Contains(((Border)ProviderIcon.Create(Providers.ByKey(key)!, 100)).GetVisualDescendants().OfType<Image>(), i => i.Stretch == Avalonia.Media.Stretch.UniformToFill);
+            Assert.DoesNotContain(((Border)ProviderIcon.Create(Providers.ByKey("itvx")!, 100)).GetVisualDescendants().OfType<Image>(), i => i.Stretch == Avalonia.Media.Stretch.UniformToFill);
+        }
+
         [AvaloniaFact]
         public void Icon_is_a_circle_of_the_given_size()
         {
