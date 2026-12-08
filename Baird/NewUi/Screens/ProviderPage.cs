@@ -65,6 +65,8 @@ namespace Baird.NewUi.Screens
         private bool _moved;
         /// <summary>The branded opening while it shows (keys skip it); null once it's gone.</summary>
         private ProviderOpening? _opening;
+        /// <summary>The opening that played, kept so going stops its sound if it's still ringing on.</summary>
+        private ProviderOpening? _played;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
         private bool _shown;
 
@@ -308,7 +310,7 @@ namespace Baird.NewUi.Screens
         private void PlayOpening()
         {
             var opening = new ProviderOpening(_skin, _ctx.Sounds);
-            _opening = opening;
+            _opening = _played = opening;
             _root.Children.Add(opening);
             opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
         }
@@ -320,6 +322,15 @@ namespace Baird.NewUi.Screens
             if (_browser.RowCount == 0) return InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
             if (_browser.OnAction(a)) return true;
             return a == UiAction.Up; // nothing above the first row (no tab bar over a page)
+        }
+
+        /// <summary>Gone for good (popped, or left behind): its sound stops and nothing is left waiting to run.</summary>
+        public void Destroy()
+        {
+            _played?.Stop();
+            _opening = _played = null;
+            _pictureSwap?.Dispose();
+            _pictureSwap = null;
         }
 
         public void OnShow()

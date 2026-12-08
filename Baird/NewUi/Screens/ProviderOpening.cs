@@ -29,6 +29,8 @@ namespace Baird.NewUi.Screens
         private readonly List<IDisposable> _timers = new();
         private Action? _ended;
         private bool _over;
+        /// <summary>Its sound while it may still be playing (it rings on past the picture unless skipped or stopped).</summary>
+        private IDisposable? _sound;
 
         public OpeningStyle Style => _skin.Opening;
 
@@ -53,7 +55,7 @@ namespace Baird.NewUi.Screens
         public void Play(Action? ended = null)
         {
             _ended = ended;
-            if (ProviderAssets.OpeningSound(_skin.Key) is { } sound) _sounds?.Play(sound);
+            if (ProviderAssets.OpeningSound(_skin.Key) is { } sound) _sound = _sounds?.Play(sound);
             switch (_skin.Opening)
             {
                 case OpeningStyle.NetflixN: NetflixN(); break;
@@ -62,13 +64,27 @@ namespace Baird.NewUi.Screens
             }
         }
 
-        /// <summary>A key: it fades away at once (the key is the caller's to swallow).</summary>
+        /// <summary>A key: it fades away at once, its sound with it (the key is the caller's to swallow).</summary>
         public void Skip()
         {
+            StopSound();
             if (_over) return;
             Cancel();
             Fade(this, 0, SkipFade);
             After(SkipFade, End);
+        }
+
+        /// <summary>The page is going: the sound stops (if it's still ringing on) and the opening ends, if it hadn't.</summary>
+        public void Stop()
+        {
+            StopSound();
+            End();
+        }
+
+        private void StopSound()
+        {
+            _sound?.Dispose();
+            _sound = null;
         }
 
         // ------------------------------------------------------------------ the styles

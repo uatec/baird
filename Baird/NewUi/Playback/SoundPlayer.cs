@@ -8,7 +8,8 @@ namespace Baird.NewUi.Playback
     /// <summary>Plays a short sound file (a provider's opening), in the background.</summary>
     public interface ISoundPlayer
     {
-        void Play(string path);
+        /// <summary>Starts it; disposing what's returned stops it (if it's still playing).</summary>
+        IDisposable Play(string path);
     }
 
     /// <summary>
@@ -43,9 +44,10 @@ namespace Baird.NewUi.Playback
             return null;
         }
 
-        public void Play(string path)
+        public IDisposable Play(string path)
         {
-            if (_exe is not { } exe) return;
+            var playing = new Playing();
+            if (_exe is not { } exe) return playing;
             _ = Task.Run(async () =>
             {
                 try
@@ -53,10 +55,52 @@ namespace Baird.NewUi.Playback
                     var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
                     psi.ArgumentList.Add(path);
                     using var process = Process.Start(psi);
-                    if (process != null) await process.WaitForExitAsync();
+                    if (process == null) return;
+                    if (!playing.Started(process)) return; // stopped before it started
+                    await process.WaitForExitAsync();
+                    playing.Started(null);
                 }
                 catch (Exception ex) { Console.WriteLine($"[Sound] {Path.GetFileName(path)}: {ex.Message}"); }
             });
+            return playing;
+        }
+
+        /// <summary>A sound playing: disposed, its pw-play is killed (or never left running, if it hadn't started yet).</summary>
+        private sealed class Playing : IDisposable
+        {
+            private readonly object _gate = new();
+            private Process? _process;
+            private bool _stopped;
+
+            /// <summary>The process now playing (null once it's done); false if it was stopped first (it's killed here).</summary>
+            public bool Started(Process? process)
+            {
+                lock (_gate)
+                {
+                    if (!_stopped) { _process = process; return true; }
+                }
+                if (process != null) Kill(process);
+                return false;
+            }
+
+            public void Dispose()
+            {
+                Process? process;
+                lock (_gate)
+                {
+                    if (_stopped) return;
+                    _stopped = true;
+                    process = _process;
+                    _process = null;
+                }
+                if (process != null) Kill(process);
+            }
+
+            private static void Kill(Process process)
+            {
+                try { if (!process.HasExited) process.Kill(); }
+                catch (Exception ex) { Console.WriteLine($"[Sound] stop: {ex.Message}"); }
+            }
         }
     }
 }

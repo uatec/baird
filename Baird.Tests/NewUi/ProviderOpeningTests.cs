@@ -22,7 +22,15 @@ namespace Baird.Tests.NewUi
         private sealed class FakeSounds : ISoundPlayer
         {
             public List<string> Played { get; } = new();
-            public void Play(string path) => Played.Add(path);
+            /// <summary>How many of the sounds played were stopped (each counted once however often it's stopped).</summary>
+            public int Stopped { get; private set; }
+            public IDisposable Play(string path)
+            {
+                Played.Add(path);
+                var stopped = false;
+                return new Stop(() => { if (!stopped) { stopped = true; Stopped++; } });
+            }
+            private sealed class Stop(Action stop) : IDisposable { public void Dispose() => stop(); }
         }
 
         private sealed class FakeScreen : IScreen
@@ -116,13 +124,33 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             Assert.True(HasOpening(page));
 
+            Assert.Equal(0, rig.Sounds.Stopped);
             Assert.True(page.OnAction(UiAction.Ok, false));
+            Assert.Equal(1, rig.Sounds.Stopped); // the ta-dum stops with it
             Assert.Single(rig.Ctx.Nav.State.Pages); // OK opened nothing
             await Wait(400);
             Assert.False(HasOpening(page));
 
             Assert.True(page.OnAction(UiAction.Ok, false)); // now it's the page's: the lit card opens
             Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task The_sound_rings_on_past_the_picture_and_stops_when_the_page_goes()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            Assert.False(HasOpening(page));
+            Assert.Equal(0, rig.Sounds.Stopped); // the second "dum" comes after the N has gone
+
+            rig.Ctx.Nav.Back(); // the page is popped
+            await Wait(100);
+            Assert.Equal(1, rig.Sounds.Stopped);
             rig.Window.Close();
         }
 
@@ -147,7 +175,45 @@ namespace Baird.Tests.NewUi
         {
             var player = new PwPlaySoundPlayer(searchPath: "/nonexistent-baird-dir");
             Assert.False(player.Available);
-            player.Play("/nonexistent/tadum.wav"); // doesn't throw
+            player.Play("/nonexistent/tadum.wav").Dispose(); // doesn't throw
+        }
+
+        [Fact]
+        public async Task PwPlay_stopping_kills_the_player()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "baird-pwplay-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                // A stand-in pw-play: it writes its pid to the "sound" path and waits, as a long sound would.
+                var fake = System.IO.Path.Combine(dir, "pw-play");
+                System.IO.File.WriteAllText(fake, "#!/bin/sh\necho $$ > \"$1\"\nexec sleep 30\n");
+                System.IO.File.SetUnixFileMode(fake, System.IO.UnixFileMode.UserRead | System.IO.UnixFileMode.UserWrite | System.IO.UnixFileMode.UserExecute);
+                var pidFile = System.IO.Path.Combine(dir, "pid");
+                var player = new PwPlaySoundPlayer(searchPath: dir);
+                Assert.True(player.Available);
+
+                var playing = player.Play(pidFile);
+                var until = DateTime.UtcNow.AddSeconds(10);
+                while ((!System.IO.File.Exists(pidFile) || System.IO.File.ReadAllText(pidFile).Trim().Length == 0) && DateTime.UtcNow < until) await Task.Delay(20);
+                var pid = int.Parse(System.IO.File.ReadAllText(pidFile).Trim());
+                Assert.True(System.IO.Directory.Exists($"/proc/{pid}"));
+
+                playing.Dispose();
+                until = DateTime.UtcNow.AddSeconds(5);
+                while (IsRunning(pid) && DateTime.UtcNow < until) await Task.Delay(20);
+                Assert.False(IsRunning(pid));
+                playing.Dispose(); // a second stop does nothing
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
+        }
+
+        /// <summary>Alive and not a zombie awaiting its parent.</summary>
+        private static bool IsRunning(int pid)
+        {
+            try { return !System.IO.File.ReadAllText($"/proc/{pid}/stat").Split(' ')[2].StartsWith('Z'); }
+            catch (System.IO.IOException) { return false; }
         }
     }
 }
