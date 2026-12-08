@@ -25,6 +25,35 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Availability_stays_fresh_for_half_an_hour()
+        {
+            Assert.Equal(TimeSpan.FromMinutes(30), ShowData.AvailabilityFresh);
+        }
+
+        [Fact]
+        public async Task Opening_a_page_rechecks_what_is_over_a_minute_old_behind_what_it_shows()
+        {
+            var (w, shows, title, clock, refreshes) = await Setup();
+            await shows.DetailsAsync(title, fresh: true);
+
+            clock.Now += TimeSpan.FromSeconds(30);
+            await shows.RevalidateAsync(title);
+            Assert.Empty(refreshes);                        // just learnt: nothing to recheck
+
+            clock.Now += ShowData.RevalidateAfter;
+            var status = w.Seerr.StatusCalls; var children = w.Jellyfin.ChildrenCalls + w.IPlayer.ChildrenCalls;
+            await shows.RevalidateAsync(title);
+            Assert.Equal(status, w.Seerr.StatusCalls);      // still fresh: nothing asked while the page waits...
+            Assert.Equal(children, w.Jellyfin.ChildrenCalls + w.IPlayer.ChildrenCalls);
+            Assert.Contains(refreshes, r => r.Key.StartsWith("tv:"));        // ...but Seerr's status
+            Assert.Contains(refreshes, r => r.Key.StartsWith("Jellyfin|")); // and the library's seasons are asked again behind it
+
+            refreshes.Clear();
+            await shows.DetailsAsync(title with { Key = "another page" }); // an ordinary ask of a fresh answer rechecks nothing
+            Assert.Empty(refreshes);
+        }
+
+        [Fact]
         public async Task A_second_page_within_60_seconds_asks_nobody()
         {
             var (w, shows, title, clock, _) = await Setup();
@@ -46,7 +75,7 @@ namespace Baird.Tests.NewUi
             await shows.LibrarySeasonsAsync(title);
             var calls = w.Jellyfin.ChildrenCalls + w.IPlayer.ChildrenCalls;
 
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             w.Jellyfin.HangChildren = true; w.IPlayer.HangChildren = true;
             var task = shows.LibrarySeasonsAsync(title);
             Assert.Same(task, await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(2))));
@@ -67,7 +96,7 @@ namespace Baird.Tests.NewUi
             var (w, shows, title, clock, _) = await Setup();
             shows.RefreshSink = null;
             await shows.LibrarySeasonsAsync(title);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             w.Jellyfin.Children["simp-s2"].Add(CatalogueTests.Item("s2e2", "Another"));
             await shows.LibrarySeasonsAsync(title); // stale: old value now, refresh behind it
 
@@ -143,7 +172,7 @@ namespace Baird.Tests.NewUi
         {
             var (_, shows, title, clock, refreshes) = await Setup();
             await shows.LibrarySeasonsAsync(title);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             await shows.LibrarySeasonsAsync(title);
             var first = refreshes.Count;
             Assert.True(first > 0);
@@ -162,7 +191,7 @@ namespace Baird.Tests.NewUi
         {
             var (w, shows, title, clock, refreshes) = await Setup();
             var before = await shows.LibrarySeasonsAsync(title);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             await shows.LibrarySeasonsAsync(title);
             w.Jellyfin.HangChildren = true; w.IPlayer.HangChildren = true;
             await RunAll(refreshes); // times out after 200 ms
@@ -177,7 +206,7 @@ namespace Baird.Tests.NewUi
         {
             var (w, shows, title, clock, refreshes) = await Setup();
             var before = await shows.DetailsAsync(title, fresh: true);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             await shows.DetailsAsync(title with { Key = "again" });
             w.Seerr.HangStatus = true;
             await RunAll(refreshes);
@@ -191,7 +220,7 @@ namespace Baird.Tests.NewUi
         {
             var (w, shows, title, clock, refreshes) = await Setup();
             await shows.LibrarySeasonsAsync(title);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             await shows.LibrarySeasonsAsync(title);
             w.Jellyfin.Children["simp-s2"].Add(CatalogueTests.Item("s2e2", "Another"));
             await RunAll(refreshes);
@@ -208,7 +237,7 @@ namespace Baird.Tests.NewUi
         {
             var (w, shows, title, clock, refreshes) = await Setup();
             var before = await shows.DetailsAsync(title, fresh: true);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             await shows.DetailsAsync(title with { Key = "again" });
             w.Seerr.HangStatus = true;
             using var cancelled = new CancellationTokenSource();

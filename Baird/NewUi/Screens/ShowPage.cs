@@ -30,9 +30,12 @@ namespace Baird.NewUi.Screens
         /// <summary>When the lit episode is this close to the end of a season that has more pages, the next page is fetched.</summary>
         private const int LoadAhead = 8;
         private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
-        /// <summary>A page still on "–" when its load settled (something didn't answer in time) asks again this often, this many times.</summary>
+        /// <summary>
+        /// A page still on "–" when its load settled (something didn't answer in time) asks again after this, then twice as long each
+        /// time up to <see cref="RejoinMax"/>, for as long as it is open: an answer that comes late still reaches it.
+        /// </summary>
         public static readonly TimeSpan RejoinAfter = TimeSpan.FromSeconds(5);
-        public const int Rejoins = 3;
+        public static readonly TimeSpan RejoinMax = TimeSpan.FromSeconds(60);
 
         private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run);
         private enum RowKind { Buttons, Seasons, Episodes }
@@ -66,6 +69,8 @@ namespace Baird.NewUi.Screens
         private IDisposable? _poll;
         private IDisposable? _rejoin;
         private int _rejoined;
+        /// <summary>The title as the page was opened with (before what was learnt of it): what a recheck searches for.</summary>
+        private readonly CatalogueTitle _opened;
         private readonly Adapters.ShowData? _shows;
         private readonly Action<string, Adapters.ShowData.ShowChange>? _onChanged;
         private bool _reloading, _reloadAgain;
@@ -100,7 +105,7 @@ namespace Baird.NewUi.Screens
 
         public ShowPage(NewUiContext ctx, CatalogueTitle title)
         {
-            _ctx = ctx; _title = title; _focusId = title.FocusItemId;
+            _ctx = ctx; _title = _opened = title; _focusId = title.FocusItemId;
             _provider = Providers.ForService(title.PreferService);
             if (_provider != null) _root.Background = Providers.BackgroundBrush(_provider);
             _onLibraryChanged = () => OnUi(() => { if (!_life.IsCancellationRequested) Loaded = LoadAsync(fresh: true); });
@@ -184,12 +189,18 @@ namespace Baird.NewUi.Screens
                     // on past the budget, so a later ask joins it (or starts again when it failed) and the page catches up.
                     _rejoin?.Dispose();
                     _rejoin = null;
-                    if (Checking && _rejoined < Rejoins && !_life.IsCancellationRequested)
-                        _rejoin = _ctx.Timers.After(RejoinAfter, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(again: true); });
-                    // Loaded: warm its seasons (the opening one first) and the pages beside it, once.
+                    if (Checking && !_life.IsCancellationRequested)
+                    {
+                        var gap = TimeSpan.FromTicks(Math.Min(RejoinMax.Ticks, RejoinAfter.Ticks << Math.Min(_rejoined, 8)));
+                        _rejoin = _ctx.Timers.After(gap, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(again: true); });
+                    }
+                    // Loaded: warm its seasons (the opening one first) and the pages beside it, once; and recheck, behind what it shows,
+                    // whatever it showed that was learnt over a minute ago (what lands reaches the page through ShowData.Changed).
                     if (_warmed || _life.IsCancellationRequested) return;
                     _warmed = true;
                     _ctx.Warm?.ShowPageOpened(d);
+                    var opened = _opened with { Seerr = _opened.Seerr ?? d.Title.Seerr };
+                    _ = Task.Run(() => _ctx.Shows!.RevalidateAsync(opened, _life.Token));
                 });
             }
             catch (OperationCanceledException) { }

@@ -454,7 +454,7 @@ namespace Baird.Tests.NewUi
 
             var d = await rig.Shows.DetailsAsync(title);
 
-            Assert.False(d.CheckingLibrary);                // what was learnt, as before
+            Assert.True(d.CheckingLibrary);                 // nothing to play and a source failed: still checking, not "missing"
             Assert.Equal(new[] { 1, 2, 3, 4 }, d.Seasons.Select(s => s.Number));
             Assert.Empty(rig.Store.Puts);                   // but not kept: the next page asks again
             Assert.Null(await rig.Shows.FollowingAsync(title));

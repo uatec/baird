@@ -99,6 +99,7 @@ namespace Baird.Tests.NewUi
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
             w.Seerr.Results.Add(new JellyseerrSearchResult { Id = 1234, MediaType = "movie", Title = "Heat", ReleaseDate = "1995-12-15", MediaInfoStatus = 1 });
+            w.Seerr.Status[1234] = new JellyseerrMediaStatus(1, Array.Empty<JellyseerrSeason>(), Array.Empty<JellyseerrDownload>()); // Seerr answers for a title it knows
             var changed = 0;
             rig.Ctx.LibraryChanged += () => changed++;
             var before = (await w.Search.DownloadsAsync("")).Count; // reads and keeps Downloads

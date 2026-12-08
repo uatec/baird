@@ -42,6 +42,8 @@ namespace Baird.NewUi
         private CancellationTokenSource? _litCts;
         private (string Title, int Index)? _litSeason;
         private IReadOnlyList<CatalogueTitle>? _from;
+        /// <summary>Titles whose backdrop a batch has fetched this run.</summary>
+        private readonly HashSet<string> _artWarmed = new();
 
         /// <summary>Every item handed to the queue (key, rank, urgent): for tests and diagnostics.</summary>
         public event Action<string, Rank, bool>? Queued;
@@ -68,6 +70,16 @@ namespace Baird.NewUi
 
         /// <summary>Nothing here may list the title's own source (none, or YouTube's or a browser service's): the cheap lane learns what Seerr and the cheap sources say.</summary>
         private static bool CheapOnly(CatalogueTitle t) => t.Sources.Count == 0 || CostlyToList(t);
+
+        /// <summary>Has a background batch anything to do for this title: its data (<see cref="ShowData.NeedsWarming"/>) or its backdrop, not warmed yet this run?</summary>
+        private bool NeedsCheap(CatalogueTitle t)
+        {
+            lock (_lock) if (!_artWarmed.Contains(t.Key)) return true;
+            return _shows.NeedsWarming(t, ShowData.WarmLane.Cheap);
+        }
+
+        /// <summary>Has the costly lane anything to learn of this title now?</summary>
+        private bool NeedsCostlyNow(CatalogueTitle t) => _costly != null && NeedsCostly(t) && _shows.NeedsWarming(t, ShowData.WarmLane.Costly);
 
         public static string KeyOf(CatalogueTitle t) => "show:" + t.Key;
         private static string CostlyKeyOf(CatalogueTitle t) => "costly:" + KeyOf(t);
@@ -135,12 +147,14 @@ namespace Baird.NewUi
         {
             long generation;
             lock (_lock) _generations[pageKey] = generation = _generations.GetValueOrDefault(pageKey) + 1;
-            var batch = children.Select(t => BatchJob(t, Rank.Child, pageKey, generation))
-                .Concat(siblings.Select(t => BatchJob(t, Rank.Sibling, pageKey, generation))).ToList();
-            Console.WriteLine($"[Warmer] {pageKey}: {children.Count} children, {siblings.Count} siblings");
+            // Only what has something to learn is queued: Home shown again with nothing gone stale queues nothing.
+            var batch = children.Where(NeedsCheap).Select(t => BatchJob(t, Rank.Child, pageKey, generation))
+                .Concat(siblings.Where(NeedsCheap).Select(t => BatchJob(t, Rank.Sibling, pageKey, generation))).ToList();
+            var costly = children.Where(NeedsCostlyNow).Select(t => CostlyJob(t, Rank.Child, pageKey, generation))
+                .Concat(siblings.Where(NeedsCostlyNow).Select(t => CostlyJob(t, Rank.Sibling, pageKey, generation))).ToList();
+            Console.WriteLine($"[Warmer] {pageKey}: {children.Count} children, {siblings.Count} siblings; {batch.Count} to warm, {costly.Count} for the browser");
             Submit(batch);
-            SubmitCostly(children.Where(NeedsCostly).Select(t => CostlyJob(t, Rank.Child, pageKey, generation))
-                .Concat(siblings.Where(NeedsCostly).Select(t => CostlyJob(t, Rank.Sibling, pageKey, generation))).ToList());
+            SubmitCostly(costly);
         }
 
         /// <summary>The viewer is opening a page from this row (its other pages are the new page's siblings).</summary>
@@ -162,9 +176,9 @@ namespace Baird.NewUi
             // long show (The Simpsons: 33 seasons) can't push the opening season's stills, or Home's posters, out of the image cache.
             var open = OpeningSeason(d);
             batch.AddRange(SeasonOrder(d).Select(i => SeasonJob(self, d.Seasons[i].Number, Rank.Child, decode: Math.Abs(i - open) <= 1)));
-            batch.AddRange(siblings.Select(t => BatchJob(t, Rank.Sibling, null, 0)));
+            batch.AddRange(siblings.Where(NeedsCheap).Select(t => BatchJob(t, Rank.Sibling, null, 0)));
             Submit(batch);
-            SubmitCostly(siblings.Where(NeedsCostly).Select(t => CostlyJob(t, Rank.Sibling, null, 0)).ToList());
+            SubmitCostly(siblings.Where(NeedsCostlyNow).Select(t => CostlyJob(t, Rank.Sibling, null, 0)).ToList());
         }
 
         /// <summary>The lit card changed (null: nothing worth warming is lit). Once lit for <see cref="Delay"/>, its page is warmed ahead of everything.</summary>
@@ -257,8 +271,10 @@ namespace Baird.NewUi
             using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, stop ?? CancellationToken.None);
             try
             {
+                // A title on one of the browser's services: its record made fresh from it when old (which lists its seasons); either way,
+                // its seasons there (or, with no source, what those providers' searches find) are learnt when not known lately.
                 if (t.Sources.Count > 0) await _shows.EnsureFreshAsync(t, both.Token).ConfigureAwait(false);
-                else await _shows.WarmAvailabilityAsync(t, ShowData.WarmLane.Costly, both.Token).ConfigureAwait(false);
+                await _shows.WarmAvailabilityAsync(t, ShowData.WarmLane.Costly, both.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (both.IsCancellationRequested) { }
         });
@@ -289,6 +305,7 @@ namespace Baird.NewUi
                 else if (!CostlyToList(t)) await _shows.EnsureFreshAsync(t, ct).ConfigureAwait(false);
                 await _shows.WarmAvailabilityAsync(t, ShowData.WarmLane.Cheap, ct).ConfigureAwait(false); // where the cheap sources have it
                 if ((_shows.Stored(t)?.Title.ImageUrl ?? t.ImageUrl) is { Length: > 0 } art) await WarmAsync(new[] { art }, ct, decode: false).ConfigureAwait(false);
+                lock (_lock) _artWarmed.Add(t.Key);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         });
