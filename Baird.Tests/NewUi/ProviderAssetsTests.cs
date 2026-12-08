@@ -80,6 +80,7 @@ namespace Baird.Tests.NewUi
             Assert.NotNull(ProviderAssets.Wordmark("netflix"));
             Assert.NotNull(ProviderAssets.Wordmark("prime"));
             Assert.NotNull(ProviderAssets.Wordmark("itvx"));
+            Assert.NotNull(ProviderAssets.Wordmark("disney"));
         }
     }
 }

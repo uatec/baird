@@ -137,21 +137,94 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task The_sound_rings_on_past_the_picture_and_stops_when_the_page_goes()
+        public async Task The_sound_stops_when_the_picture_ends()
         {
             var rig = Shell();
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
             await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+            Assert.Equal(0, rig.Sounds.Stopped);
+
             await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
             Assert.False(HasOpening(page));
-            Assert.Equal(0, rig.Sounds.Stopped); // the second "dum" comes after the N has gone
+            Assert.Equal(1, rig.Sounds.Stopped); // picture and sound end together
 
-            rig.Ctx.Nav.Back(); // the page is popped
+            rig.Ctx.Nav.Back(); // the page going later stops nothing more
             await Wait(100);
             Assert.Equal(1, rig.Sounds.Stopped);
             rig.Window.Close();
+        }
+
+        [Fact]
+        public void The_netflix_opening_lasts_as_long_as_its_sound_is_audible()
+        {
+            var audible = AudibleLength(ProviderAssets.OpeningSound("netflix")!);
+            var opening = ProviderOpening.DurationOf(OpeningStyle.NetflixN);
+            Assert.InRange(Math.Abs((opening - audible).TotalMilliseconds), 0, 150);
+        }
+
+        /// <summary>
+        /// Where a 16-bit PCM wav stops being audible: the end of its last 25 ms window louder than -50 dBFS (RMS).
+        /// </summary>
+        internal static TimeSpan AudibleLength(string path)
+        {
+            var bytes = System.IO.File.ReadAllBytes(path);
+            Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
+            Assert.Equal("WAVE", System.Text.Encoding.ASCII.GetString(bytes, 8, 4));
+            int channels = 0, rate = 0, bits = 0, dataAt = -1, dataLength = 0;
+            for (var at = 12; at + 8 <= bytes.Length;)
+            {
+                var id = System.Text.Encoding.ASCII.GetString(bytes, at, 4);
+                var size = BitConverter.ToInt32(bytes, at + 4);
+                if (id == "fmt ") { channels = BitConverter.ToInt16(bytes, at + 10); rate = BitConverter.ToInt32(bytes, at + 12); bits = BitConverter.ToInt16(bytes, at + 22); }
+                if (id == "data") { dataAt = at + 8; dataLength = Math.Min(size, bytes.Length - dataAt); break; }
+                at += 8 + size + (size & 1);
+            }
+            Assert.Equal(16, bits);
+            Assert.True(dataAt > 0 && channels > 0 && rate > 0);
+            var frames = dataLength / (2 * channels);
+            var window = rate / 40;
+            var lastLoud = -1;
+            for (var w = 0; w * window < frames; w++)
+            {
+                double sum = 0; var n = 0;
+                for (var f = w * window; f < Math.Min(frames, (w + 1) * window); f++)
+                    for (var c = 0; c < channels; c++) { double x = BitConverter.ToInt16(bytes, dataAt + 2 * (f * channels + c)); sum += x * x; n++; }
+                var rms = Math.Sqrt(sum / n) / 32768;
+                if (rms > Math.Pow(10, -50 / 20.0)) lastLoud = w;
+            }
+            return TimeSpan.FromSeconds((lastLoud + 1) * (double)window / rate);
+        }
+
+        [AvaloniaFact]
+        public void The_disney_opening_shows_its_wordmark_with_the_glint_inside_it()
+        {
+            var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey("disney")!), null);
+            var w = new Window { Width = 1920, Height = 1080, Content = new Panel { Children = { opening } } };
+            w.Show();
+            opening.Play();
+            Dispatcher.UIThread.RunJobs();
+            w.UpdateLayout();
+            Assert.Equal(OpeningStyle.Sparkle, opening.Style);
+            var images = opening.GetLogicalDescendants().OfType<Image>().ToList();
+            Assert.DoesNotContain(images, i => i.Name == "openingLogo"); // no square app icon
+            var wordmark = Assert.Single(images, i => i.Name == "openingWordmark");
+            Assert.NotNull(wordmark.Source);
+
+            var glint = opening.GetLogicalDescendants().OfType<Control>().Single(c => c.Name == "openingGlint");
+            Assert.True(glint.ClipToBounds);
+            Assert.IsType<Avalonia.Media.ImageBrush>(glint.OpacityMask); // the light only shows where the logo is
+            Assert.True(glint.Bounds.Width > 0 && glint.Bounds.Height > 0);
+            Assert.True(glint.Bounds.Width <= wordmark.Bounds.Width + 0.5, $"{glint.Bounds} vs {wordmark.Bounds}");
+            Assert.True(glint.Bounds.Height <= wordmark.Bounds.Height + 0.5, $"{glint.Bounds} vs {wordmark.Bounds}");
+            // the logo's drawn size is the bitmap's shape, not a 600x340 box
+            var px = ((Avalonia.Media.Imaging.Bitmap)wordmark.Source!).Size;
+            Assert.Equal(px.Width / px.Height, wordmark.Bounds.Width / wordmark.Bounds.Height, 0.01);
+            opening.Stop();
+            w.Close();
         }
 
         [AvaloniaTheory]

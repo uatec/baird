@@ -21,7 +21,7 @@ namespace Baird.NewUi.Theme
         /// <summary>The service's wordmark (transparent PNG), or null where none is bundled.</summary>
         public static Uri? Wordmark(string key) => key switch
         {
-            "netflix" or "prime" or "itvx" => new Uri($"avares://Baird/Assets/Providers/{key}-wordmark.png"),
+            "netflix" or "prime" or "itvx" or "disney" => new Uri($"avares://Baird/Assets/Providers/{key}-wordmark.png"),
             _ => null,
         };
 

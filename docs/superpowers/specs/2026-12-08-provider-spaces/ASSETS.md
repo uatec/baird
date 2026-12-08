@@ -7,10 +7,14 @@ Bundled under `Baird/Assets/`, exposed via `Baird.NewUi.Theme.ProviderAssets`.
 Copied unchanged from `logo-<key>.png` in this directory (300x300) for netflix, disney, iplayer, itvx, channel4, prime.
 
 ## Wordmarks (`Providers/<key>-wordmark.png`, transparent, 160 px tall)
-Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs. None bundled for disney, iplayer, channel4.
+Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-h 240`, its opening size). None bundled for iplayer, channel4.
 - netflix: https://commons.wikimedia.org/wiki/Special:FilePath/Netflix_2015_logo.svg
 - prime: https://commons.wikimedia.org/wiki/Special:FilePath/Prime_Video_logo_(2024).svg (blue "prime video" with smile)
 - itvx: https://en.wikipedia.org/wiki/Special:FilePath/ITVX_logo.svg
+- disney: https://commons.wikimedia.org/wiki/File:Disney%2B_logo.svg (original https://upload.wikimedia.org/wikipedia/commons/3/3e/Disney%2B_logo.svg,
+  1041x565, sha256 ad0ea07c…6140; Commons lists it as public domain, by Disney Enterprises). The original is dark blue with a
+  blue gradient arc; for the dark ground every fill (`#01147c` and the arc's radial gradient) was set to `#ffffff` with sed
+  before rasterising (fetched 2026-12-08). Used by the space header and the Sparkle opening (also as the glint's mask).
 
 ## Fonts (`Fonts/Providers/`)
 All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF with fontTools (brotli); no outline changes.
@@ -30,5 +34,7 @@ All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF 
 
 ## Sounds (`Sounds/`)
 - netflix-tadum.wav: https://www.myinstants.com/media/sounds/netflix-tudum-mfc.mp3, converted with
-  `ffmpeg -ar 48000 -ac 2` to WAV. Copied to the output directory as Content (not an Avalonia resource) so `pw-play` can open it.
+  `ffmpeg -ar 48000 -ac 2` to WAV. 2026-12-08: trimmed from 3.60 s to 2.80 s with a 0.35 s raised-cosine fade-out
+  (Python `wave`, 16-bit stereo 48 kHz) so it is audible (above -50 dBFS RMS, 25 ms windows) until ~2.725 s, matching the N
+  opening (2.75 s). Beats: "ta" onset ~0.39 s, "dum" ~0.54 s, then a swell peaking ~2.2–2.5 s. Copied to the output directory as Content (not an Avalonia resource) so `pw-play` can open it.
   No opening sounds sourced for the other services.
