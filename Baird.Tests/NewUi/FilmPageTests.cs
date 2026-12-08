@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
@@ -44,7 +45,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal("From the card.", d.Title.Synopsis);
         }
 
-        private static async Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> Open(HomeCard card, bool withDeleter = true, Action<CatalogueTests.World>? setup = null)
+        private static async Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> Open(HomeCard card, bool withDeleter = true, Action<CatalogueTests.World>? setup = null, bool awaitLoaded = true)
         {
             var rig = HomeScreenTests.Context();
             var w = CatalogueTests.Build();
@@ -53,7 +54,7 @@ namespace Baird.Tests.NewUi
             setup?.Invoke(w);
             if (withDeleter) rig.Ctx.Deleter = new Deletion(w.Data, w.Seerr, w.Search);
             var page = new ShowPage(rig.Ctx, ShowData.FromCard(card));
-            await page.Loaded;
+            if (awaitLoaded) await page.Loaded;
             return (page, rig, w);
         }
 
@@ -282,19 +283,184 @@ namespace Baird.Tests.NewUi
             var page = new ShowPage(rig.Ctx, title);
             await page.Loaded;
             await page.AboutLoaded;
+            await page.MoreLoaded;
             Assert.Equal(0, w.Seerr.AboutCalls);
+            Assert.Equal(0, w.Seerr.RecommendationsCalls);
             Assert.Empty(page.FactLines);
+            Assert.Empty(page.MoreLikeThis);
             Assert.DoesNotContain("Trailer", page.ButtonLabels);
         }
 
         [AvaloniaFact]
         public async Task Series_pages_get_no_facts_or_trailer()
         {
-            var (page, _, _) = await Open(Simpsons(), setup: w => w.Seerr.About[456] = AlienAbout(trailer: "LjLamj-b0I8"));
+            var (page, _, w) = await Open(Simpsons(), setup: w => w.Seerr.About[456] = AlienAbout(trailer: "LjLamj-b0I8"));
             await page.AboutLoaded;
+            Assert.Equal(0, w.Seerr.AboutCalls); // nothing of them is shown on a series: not asked
             Assert.Empty(page.FactLines);
             Assert.DoesNotContain("Trailer", page.ButtonLabels);
             Assert.DoesNotContain(Texts(page), t => t.Contains("★"));
+        }
+
+        [AvaloniaFact]
+        public async Task Facts_wait_for_the_page_itself()
+        {
+            var gate = new TaskCompletionSource();
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w =>
+            {
+                w.Seerr.About[348] = AlienAbout();
+                w.Seerr.StatusGate = gate;
+            }, awaitLoaded: false);
+            await page.AboutLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Null(page.Details); // still under the spinner
+            Assert.Empty(page.FactLines);
+            Assert.DoesNotContain("Directed by Ridley Scott", Texts(page));
+            gate.SetResult();
+            await page.Loaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Contains("Directed by Ridley Scott", Texts(page));
+        }
+
+        // ---- More like this ----
+        private static JellyseerrSearchResult Rec(int id, string title, string type = "movie") =>
+            new() { Id = id, MediaType = type, Title = title, ReleaseDate = "1986-07-18", MediaInfoStatus = 1 };
+
+        private static bool HeaderShown(ShowPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ShowPage.MoreHeader)
+            .GetSelfAndLogicalAncestors().OfType<Control>().All(c => c.IsVisible);
+
+        private static readonly JellyseerrSearchResult[] AlienLike = { Rec(679, "Aliens"), Rec(8077, "Alien 3"), Rec(126889, "Alien: Covenant") };
+
+        private static Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> OpenAlien(Action<CatalogueTests.World>? setup = null) =>
+            Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => { w.Seerr.Recommendations[348] = AlienLike; setup?.Invoke(w); });
+
+        [AvaloniaFact]
+        public async Task A_film_page_has_a_more_like_this_row_below_the_buttons()
+        {
+            var (page, _, _) = await OpenAlien();
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Aliens", "Alien 3", "Alien: Covenant" }, page.MoreLikeThis);
+            Assert.Equal("More like this", ShowPage.MoreHeader);
+            Assert.True(HeaderShown(page));
+            Assert.IsType<PillButton>(page.LitElement);
+            page.OnAction(UiAction.Down, false);
+            var card = Assert.IsType<Baird.NewUi.Controls.Card>(page.LitElement);
+            Assert.Equal("Aliens", card.Data.Label);
+            page.OnAction(UiAction.Left, false);
+            Assert.Same(card, page.LitElement);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("Alien 3", ((Baird.NewUi.Controls.Card)page.LitElement!).Data.Label);
+            page.OnAction(UiAction.Up, false);
+            Assert.IsType<PillButton>(page.LitElement);
+        }
+
+        [AvaloniaFact]
+        public async Task Ok_on_a_recommendation_opens_its_page()
+        {
+            var (page, rig, _) = await OpenAlien();
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.Ok, false);
+            var opened = rig.Ctx.Nav.State.Pages.Last();
+            Assert.Equal("show", opened.Name);
+            Assert.Equal("Alien 3", ((CatalogueTitle)opened.Params!).Name);
+        }
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_a_recommendation_opens_its_actions()
+        {
+            var (page, rig, _) = await OpenAlien();
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.HoldOk, false);
+            var overlay = rig.Ctx.Nav.State.Overlay!;
+            Assert.Equal("itemactions", overlay.Name);
+            Assert.Equal("tmdb:movie:679", ((HomeCard)overlay.Params!).Id);
+        }
+
+        [AvaloniaFact]
+        public async Task No_recommendations_no_row()
+        {
+            var (page, _, w) = await Open(SeerrFilm(348, "Alien", year: "1979"));
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, w.Seerr.RecommendationsCalls);
+            Assert.Empty(page.MoreLikeThis);
+            Assert.False(HeaderShown(page));
+            var lit = page.LitElement;
+            page.OnAction(UiAction.Down, false);
+            Assert.Same(lit, page.LitElement);
+        }
+
+        [AvaloniaFact]
+        public async Task Loaded_does_not_wait_for_more_like_this()
+        {
+            var (page, _, _) = await OpenAlien(w => w.Seerr.RecommendationsGate = new TaskCompletionSource());
+            Assert.Contains("Play", page.ButtonLabels);
+            Assert.False(page.MoreLoaded.IsCompleted);
+            page.Destroy();
+            await page.MoreLoaded; // closing ends the wait, harmlessly
+            Assert.Empty(page.MoreLikeThis);
+        }
+
+        [AvaloniaFact]
+        public async Task The_lit_button_stays_lit_when_the_row_arrives()
+        {
+            var gate = new TaskCompletionSource();
+            var (page, _, _) = await OpenAlien(w => w.Seerr.RecommendationsGate = gate);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs(); // the load's own late "–" update lands first: it isn't what this tests
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("Watchlist", ((PillButton)page.LitElement!).Label);
+            gate.SetResult();
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.MoreLikeThis);
+            Assert.Equal("Watchlist", ((PillButton)page.LitElement!).Label);
+        }
+
+        [AvaloniaFact]
+        public async Task The_lit_recommendation_is_on_screen()
+        {
+            var synopsis = string.Join(" ", Enumerable.Repeat("A commercial crew wakes to a distress call from a moon nobody should land on.", 12));
+            var (page, _, _) = await Open(SeerrFilm(348, "Alien", synopsis, "1979"), setup: w =>
+            {
+                w.Seerr.Recommendations[348] = AlienLike;
+                w.Seerr.About[348] = AlienAbout(trailer: "LjLamj-b0I8");
+            });
+            var win = new Window { Width = 1920, Height = 1080, Content = page.View };
+            win.Show();
+            await page.AboutLoaded;
+            await page.MoreLoaded;
+            await Settle(700);
+            Assert.Equal(3, page.FactLines.Count);
+            // At rest, the row's header sits clear of the buttons, even under a six-line synopsis and the facts.
+            var header = page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == "More like this");
+            var button = page.LitElement!;
+            Assert.True(Top(header, page.View) > Bottom(button, page.View) + 12, $"header {Top(header, page.View)}, buttons end {Bottom(button, page.View)}");
+            page.OnAction(UiAction.Down, false);
+            for (var i = 0; i < 2; i++)
+            {
+                await Settle(700);
+                var lit = page.LitElement!;
+                Assert.IsType<Baird.NewUi.Controls.Card>(lit);
+                Assert.InRange(Top(lit, page.View), 0, 1080);
+                Assert.InRange(Bottom(lit, page.View), 0, 1080);
+                page.OnAction(UiAction.Right, false);
+            }
+            win.Close();
+        }
+
+        internal static double Top(Control c, Control root) => new Avalonia.Point(0, 0).Transform(c.TransformToVisual(root)!.Value).Y;
+        internal static double Bottom(Control c, Control root) => new Avalonia.Point(0, c.Bounds.Height).Transform(c.TransformToVisual(root)!.Value).Y;
+
+        internal static async Task Settle(int ms)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(ms);
+            while (DateTime.UtcNow < until) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); await Task.Delay(15); }
         }
     }
 }

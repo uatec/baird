@@ -133,8 +133,12 @@ namespace Baird.Tests.NewUi
                 : Task.FromResult(About.TryGetValue(tmdbId, out var a) ? a : null);
             /// <summary>How many times <see cref="GetRecommendationsAsync"/> was called.</summary>
             public int RecommendationsCalls;
+            /// <summary>When set, <see cref="GetRecommendationsAsync"/> answers only once it completes (a slow Seerr that does answer).</summary>
+            public TaskCompletionSource? RecommendationsGate;
             public Task<IReadOnlyList<JellyseerrSearchResult>> GetRecommendationsAsync(int tmdbId, string mediaType, CancellationToken ct = default) =>
-                Interlocked.Increment(ref RecommendationsCalls) > 0 ? Task.FromResult(Recommendations.TryGetValue(tmdbId, out var r) ? r : Array.Empty<JellyseerrSearchResult>()) : throw new InvalidOperationException();
+                Interlocked.Increment(ref RecommendationsCalls) > 0 && RecommendationsGate is { } gate
+                    ? gate.Task.ContinueWith(_ => Recommendations.TryGetValue(tmdbId, out var g) ? g : Array.Empty<JellyseerrSearchResult>(), TaskScheduler.Default)
+                    : Task.FromResult(Recommendations.TryGetValue(tmdbId, out var r) ? r : Array.Empty<JellyseerrSearchResult>());
             public readonly Dictionary<(int TmdbId, int Season), JellyseerrSeasonDetails> Seasons = new();
             /// <summary>Make <see cref="GetSeasonAsync"/> never answer.</summary>
             public bool HangSeason;

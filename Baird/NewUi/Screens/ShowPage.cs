@@ -26,7 +26,12 @@ namespace Baird.NewUi.Screens
     public sealed class ShowPage : IScreen
     {
         private const double EpStep = 384 + 36;
+        private const double MoreStep = 216 + 36;
         private const double LowerTop = 640;
+        /// <summary>On a film, the gap between the buttons and the More like this row.</summary>
+        private const double FilmMoreGap = 56;
+        /// <summary>Room left under the lit recommendation (it lifts as it's lit) when the page lifts to show it.</summary>
+        private const double MorePad = 40;
         /// <summary>When the lit episode is this close to the end of a season that has more pages, the next page is fetched.</summary>
         private const int LoadAhead = 8;
         private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
@@ -35,7 +40,7 @@ namespace Baird.NewUi.Screens
         public const int Rejoins = 3;
 
         private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run);
-        private enum RowKind { Buttons, Seasons, Episodes }
+        private enum RowKind { Buttons, Seasons, Episodes, More }
 
         private readonly NewUiContext _ctx;
         private CatalogueTitle _title;
@@ -54,6 +59,15 @@ namespace Baird.NewUi.Screens
         private readonly StackPanel _lower = new() { Spacing = 24, Margin = new Thickness(0, LowerTop, 0, 0), VerticalAlignment = VerticalAlignment.Top };
         private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal, Spacing = TabSpacing, Margin = new Thickness(T.SafeX, 0, 0, 0), Height = 72, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly StackPanel _epTrack = new() { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
+        private readonly Panel _epPanel = new();
+        /// <summary>"More like this": a header over a track of poster cards, the last part of <see cref="_lower"/>.</summary>
+        private readonly StackPanel _more = new() { Spacing = 24, IsVisible = false };
+        private readonly StackPanel _moreTrack = new() { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
+        public const string MoreHeader = "More like this";
+        private IReadOnlyList<HomeCard> _moreCards = Array.Empty<HomeCard>();
+        private IReadOnlyList<HomeCard>? _moreShown;
+        private List<Card> _moreEls = new();
+        private double? _moreLift;
         private List<ButtonDef> _buttons = new();
         private List<PillButton> _buttonEls = new();
         private List<SeasonTab> _tabEls = new();
@@ -97,13 +111,18 @@ namespace Baird.NewUi.Screens
         public int SeasonIndex => _season;
         /// <summary>Seerr's details of the title (genres, cast, score, trailer) settled: shown, or not there to show. Never faults.</summary>
         public Task AboutLoaded { get; }
+        /// <summary>More like this settled: shown, or nothing to show (none, slow, failed or the page closed). Never faults.</summary>
+        public Task MoreLoaded { get; }
+        /// <summary>The More like this row's cards, by label, in order (empty when there is no row).</summary>
+        public IReadOnlyList<string> MoreLikeThis => _moreCards.Select(c => c.Label).ToList();
         /// <summary>A film's facts lines as shown under where it streams (genres, director, cast).</summary>
         public IReadOnlyList<string> FactLines => _factLines;
         public Control? LitElement => _rows[_pos.Row] switch
         {
             RowKind.Buttons => _buttonEls.ElementAtOrDefault(_pos.Col),
             RowKind.Seasons => _tabEls.ElementAtOrDefault(_pos.Col),
-            _ => _epEls.ElementAtOrDefault(_pos.Col),
+            RowKind.Episodes => _epEls.ElementAtOrDefault(_pos.Col),
+            _ => _moreEls.ElementAtOrDefault(_pos.Col),
         };
 
         public ShowPage(NewUiContext ctx, CatalogueTitle title)
@@ -126,9 +145,14 @@ namespace Baird.NewUi.Screens
             _content.Children.Add(_body);
             _content.Children.Add(_lower);
             _lower.Children.Add(_tabs);
-            _lower.Children.Add(new Panel { Children = { _epTrack } });
+            _epPanel.Children.Add(_epTrack);
+            _lower.Children.Add(_epPanel);
+            _more.Children.Add(new TextBlock { Text = MoreHeader, FontSize = T.H3, FontWeight = FontWeight.SemiBold, Foreground = T.Text, Margin = new Thickness(T.SafeX, 0, 0, 0) });
+            _more.Children.Add(new Panel { Children = { _moreTrack } });
+            _lower.Children.Add(_more);
             Motion.Animate(_content, Motion.Med);
             Motion.Animate(_epTrack, Motion.Med);
+            Motion.Animate(_moreTrack, Motion.Med);
             Motion.Animate(_tabs, Motion.Med);
             _root.Children.Add(_content);
             if (_provider != null)
@@ -144,15 +168,16 @@ namespace Baird.NewUi.Screens
             Loaded = LoadAsync();
             OnTvLoaded = LoadOnTvAsync();
             AboutLoaded = LoadAboutAsync();
+            MoreLoaded = LoadMoreLikeThisAsync();
         }
 
         /// <summary>
         /// Seerr's details of the title, asked alongside the page and never waited on by it: when they come the page gains its facts and
-        /// Trailer button. A slow or failed answer shows nothing more.
+        /// Trailer button. A slow or failed answer shows nothing more. A series shows none of them, so doesn't ask.
         /// </summary>
         private async Task LoadAboutAsync()
         {
-            if (_ctx.About is not { } about || _title.Seerr is not { } seerr || _title.Kind == TitleKind.Episode) return;
+            if (_ctx.About is not { } about || _title.Seerr is not { } seerr || _title.Kind != TitleKind.Film) return;
             try
             {
                 var a = await about.AboutAsync(seerr, _life.Token);
@@ -166,6 +191,28 @@ namespace Baird.NewUi.Screens
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Console.WriteLine($"[ShowPage] {_title.Name}'s details failed: {ex.Message}"); }
+        }
+
+        /// <summary>
+        /// Titles like this one (films and series), asked alongside the page and never waited on by it: when they come the page gains
+        /// its More like this row. None, or a slow or failed answer: no row, and nothing said.
+        /// </summary>
+        private async Task LoadMoreLikeThisAsync()
+        {
+            if (_ctx.About is not { } about || _title.Seerr is not { } seerr || _title.Kind == TitleKind.Episode) return;
+            try
+            {
+                var cards = await about.MoreLikeThisAsync(seerr, _life.Token);
+                if (cards.Count == 0) return;
+                OnUi(() =>
+                {
+                    if (_life.IsCancellationRequested) return;
+                    _moreCards = cards;
+                    if (_details != null) Rebuild(); // else the page's first answer builds the row
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Console.WriteLine($"[ShowPage] More like {_title.Name} failed: {ex.Message}"); }
         }
 
         /// <summary>When the title next airs (from the guide), for the "On TV …" button.</summary>
@@ -304,32 +351,46 @@ namespace Baird.NewUi.Screens
                 if (next != null) _memory[2] = Math.Max(0, d.Seasons[_season].Episodes.ToList().IndexOf(next));
             }
             // Opened from an episode: land on its season and the episode itself, once the library has it.
+            var landed = false;
             if (_focusId != null && !_moved)
                 for (var si = 0; si < d.Seasons.Count; si++)
                 {
                     var ei = d.Seasons[si].Episodes.ToList().FindIndex(e => e.Source?.ItemId == _focusId);
                     if (ei < 0) continue;
-                    _season = si; _memory[1] = si; _memory[2] = ei; _pos = (2, ei); _focusId = null;
+                    _season = si; _memory[1] = si; _memory[2] = ei; _pos = (2, ei); _focusId = null; landed = true;
                     break;
                 }
-            Rebuild();
+            Rebuild(keepLit: !landed);
             _poll?.Dispose();
             var downloading = d.Seasons.Any(s => s.State == SeasonState.Requested || s.Episodes.Any(e => e.State == EpisodeState.Requested)) || d.FilmState == SeasonState.Requested;
             if (downloading) _poll = _ctx.Timers.After(Poll, () => { Loaded = LoadAsync(fresh: true); });
         }
 
         // ------------------------------------------------------------------ building
-        private void Rebuild()
+        /// <param name="keepLit">Keep the highlight on the same button, tab, episode or card wherever the rebuild puts it (false when
+        /// the caller has just placed it itself).</param>
+        private void Rebuild(bool keepLit = true)
         {
-            var lit = _pos.Row == 0 ? _buttons.ElementAtOrDefault(_pos.Col)?.Label : null;
+            // (The caller may have placed the highlight on a row the page is about to gain: it is kept as placed.)
+            RowKind? litKind = _pos.Row < _rows.Count ? _rows[_pos.Row] : null;
+            var lit = litKind != null ? KeyOf(LitElement) : null;
             _buttons = Buttons();
-            if (_pos.Row == 0) _pos = (0, Relocate(_buttons.Select(b => b.Label).ToList(), lit, _pos.Col));
             _rows = new() { RowKind.Buttons };
             if (_details is { Seasons.Count: > 0 }) { _rows.Add(RowKind.Seasons); _rows.Add(RowKind.Episodes); }
+            if (_moreCards.Count > 0) _rows.Add(RowKind.More);
             _season = Math.Clamp(_season, 0, Math.Max(0, (_details?.Seasons.Count ?? 1) - 1));
-            _pos = (Math.Min(_pos.Row, _rows.Count - 1), _pos.Col);
+            // The lit row by what it is (a row arriving moves none of the others), else as near as there is.
+            var row = litKind is { } kind ? _rows.IndexOf(kind) : -1;
+            _pos = (row >= 0 ? row : Math.Min(_pos.Row, _rows.Count - 1), _pos.Col);
             RenderBody();
             RenderLower();
+            if (keepLit && row >= 0)
+            {
+                var col = Relocate(Keys(_pos.Row), lit, _pos.Col);
+                // A season tab that moved takes its episodes with it.
+                if (litKind == RowKind.Seasons && col != _pos.Col && _season == _pos.Col) { _season = col; RenderEpisodes(); }
+                _pos = (_pos.Row, col);
+            }
             _pos = (_pos.Row, Math.Min(_pos.Col, Math.Max(0, RowCount(_pos.Row) - 1)));
             Draw();
         }
@@ -338,13 +399,30 @@ namespace Baird.NewUi.Screens
         /// Where the lit item went when its row was rebuilt (something arrived ahead of it, say): the column of the item with the
         /// same key, else the old column (the caller clamps it).
         /// </summary>
-        private static int Relocate(List<string> keys, string? lit, int col)
+        private static int Relocate(List<string?> keys, string? lit, int col)
         {
             var i = lit == null ? -1 : keys.IndexOf(lit);
             return i >= 0 ? i : col;
         }
 
-        private int RowCount(int row) => _rows[row] switch { RowKind.Buttons => _buttonEls.Count, RowKind.Seasons => _tabEls.Count, _ => _epEls.Count };
+        /// <summary>What an item on the page is, across rebuilds: a button's label, a tab's season, a card's id.</summary>
+        private static string? KeyOf(Control? c) => c switch
+        {
+            PillButton b => "button:" + b.Label,
+            SeasonTab t => "season:" + t.Number,
+            Card k => "card:" + k.Data.Id,
+            _ => null,
+        };
+
+        private List<string?> Keys(int row) => (_rows[row] switch
+        {
+            RowKind.Buttons => _buttonEls.Cast<Control>(),
+            RowKind.Seasons => _tabEls,
+            RowKind.Episodes => _epEls,
+            _ => _moreEls,
+        }).Select(KeyOf).ToList();
+
+        private int RowCount(int row) => _rows[row] switch { RowKind.Buttons => _buttonEls.Count, RowKind.Seasons => _tabEls.Count, RowKind.Episodes => _epEls.Count, _ => _moreEls.Count };
 
         private void RenderBody()
         {
@@ -384,7 +462,8 @@ namespace Baird.NewUi.Screens
                 Margin = new Thickness(0, 14, 0, 0),
                 Children = { new Icon(Icon.Series, 26, T.Text2) { VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = where, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, MaxWidth = 940 } },
             });
-            _factLines = about == null ? Array.Empty<string>() : new[]
+            // The facts join the page's own answer: never under its spinner or its failure.
+            _factLines = about == null || _details == null ? Array.Empty<string>() : new[]
             {
                 string.Join(" · ", about.Genres),
                 about.Directors.Count > 0 ? $"Directed by {string.Join(", ", about.Directors)}" : "",
@@ -407,7 +486,13 @@ namespace Baird.NewUi.Screens
         private void RenderLower()
         {
             _tabEls = new(); _epEls = new();
-            _lower.IsVisible = _details is { Seasons.Count: > 0 };
+            _moreLift = null;
+            var seasons = _details is { Seasons.Count: > 0 };
+            _tabs.IsVisible = _epPanel.IsVisible = seasons;
+            RenderMore();
+            _lower.IsVisible = seasons || _moreEls.Count > 0;
+            // A series' lower part starts where it always has; a film has only More like this, just below its buttons.
+            _lower.Margin = new Thickness(0, seasons ? LowerTop : FilmMoreTop(), 0, 0);
             if (_details is not { Seasons.Count: > 0 } d) return;
             _tabs.Children.Clear();
             _tabEls = d.Seasons.Select(s => new SeasonTab(Shown(s), Checking)).ToList();
@@ -415,8 +500,39 @@ namespace Baird.NewUi.Screens
             RenderEpisodes();
         }
 
+        /// <summary>The More like this cards, made once for the answer (a rebuild of the page keeps them).</summary>
+        private void RenderMore()
+        {
+            _more.IsVisible = _moreCards.Count > 0;
+            if (ReferenceEquals(_moreShown, _moreCards)) return;
+            _moreShown = _moreCards;
+            _moreTrack.Children.Clear();
+            _moreEls = _moreCards.Select(c => new Card(c, CardShape.Poster)).ToList();
+            foreach (var c in _moreEls) _moreTrack.Children.Add(c);
+        }
+
+        /// <summary>Where a film's More like this row starts: clear of the body above it (title, facts, synopsis up to six lines, buttons).</summary>
+        private double FilmMoreTop()
+        {
+            if (_moreEls.Count == 0) return LowerTop;
+            _body.Measure(new Size(T.W, double.PositiveInfinity));
+            return _body.DesiredSize.Height + FilmMoreGap; // its margin (the top of the page) included
+        }
+
+        /// <summary>How far the page lifts so the lit recommendation is wholly on screen: the bottom of the row comes up above the safe edge.
+        /// Measured once each time what's above it changes, not on every move along the row.</summary>
+        private double MoreLift()
+        {
+            if (_moreLift is { } kept) return kept;
+            _lower.Measure(new Size(T.W, double.PositiveInfinity));
+            var lift = Math.Max(0, _lower.DesiredSize.Height + MorePad - T.SafeBottom); // its top margin included
+            _moreLift = lift;
+            return lift;
+        }
+
         private void RenderEpisodes()
         {
+            _moreLift = null; // a season with no episodes listed is shorter
             _epTrack.Children.Clear();
             var s = _details!.Seasons[_season];
             _epEls = s.Episodes.Select(e => new Card(EpisodeCard(e), CardShape.Wide)).ToList();
@@ -643,8 +759,13 @@ namespace Baird.NewUi.Screens
             for (var i = 0; i < _epEls.Count; i++) { _epEls[i].Lit = onEps && i == _pos.Col; _epEls[i].Dimmed = onEps && i != _pos.Col; }
             var col = onEps ? _pos.Col : _memory.TryGetValue(2, out var m) ? m : 0;
             _epTrack.RenderTransform = TransformOperations.Parse($"translate({-Math.Max(0, col - 1) * EpStep}px, 0px)");
-            // The lit item is always wholly on screen: the episodes lift the page up.
-            _content.RenderTransform = TransformOperations.Parse($"translate(0px, {(onEps ? -150 : 0)}px)");
+            var onMore = _rows[_pos.Row] == RowKind.More;
+            for (var i = 0; i < _moreEls.Count; i++) { _moreEls[i].Lit = onMore && i == _pos.Col; _moreEls[i].Dimmed = onMore && i != _pos.Col; }
+            var moreCol = onMore ? _pos.Col : _memory.TryGetValue(_rows.IndexOf(RowKind.More), out var mm) ? mm : 0;
+            _moreTrack.RenderTransform = TransformOperations.Parse($"translate({-Math.Max(0, moreCol - 1) * MoreStep}px, 0px)");
+            // The lit item is always wholly on screen: the episodes lift the page up, More like this (past the episodes) further.
+            var lift = onEps ? 150 : onMore ? MoreLift() : 0;
+            _content.RenderTransform = TransformOperations.Parse($"translate(0px, {-lift}px)");
             if (_rows[_pos.Row] == RowKind.Seasons && _details != null) _ctx.Warm?.Season(_details, _season); // this season if it isn't loaded, then those either side
             if (onEps) LoadMore();
         }
@@ -702,6 +823,8 @@ namespace Baird.NewUi.Screens
                     _moved = true;
                     var before = _pos.Row;
                     var dir = a switch { UiAction.Up => Dir.Up, UiAction.Down => Dir.Down, UiAction.Left => Dir.Left, _ => Dir.Right };
+                    var moreRow = _rows.IndexOf(RowKind.More);
+                    if (moreRow >= 0) _memory.TryAdd(moreRow, 0); // More like this starts at its first card
                     _pos = FocusMath.MoveInRows(_rows.Select((_, i) => Math.Max(1, RowCount(i))).ToList(), _pos, dir, _memory);
                     // Season tabs are tabs: lighting one shows its episodes.
                     if (_rows[_pos.Row] == RowKind.Seasons && _pos.Col != _season && (a is UiAction.Left or UiAction.Right || before != _pos.Row))
@@ -710,7 +833,9 @@ namespace Baird.NewUi.Screens
                         _memory[2] = 0; // a new season starts at its first episode
                         RenderEpisodes();
                     }
-                    if (_rows[_pos.Row] == RowKind.Episodes && _epEls.Count == 0) _pos = (_pos.Row - 1, _season);
+                    // A season with no episodes listed: down passes on to More like this, else back to the tabs.
+                    if (_rows[_pos.Row] == RowKind.Episodes && _epEls.Count == 0)
+                        _pos = a == UiAction.Down && moreRow == _pos.Row + 1 ? (moreRow, Math.Min(_memory[moreRow], _moreEls.Count - 1)) : (_pos.Row - 1, _season);
                     Draw();
                     return true;
                 case UiAction.Ok or UiAction.PlayPause:
@@ -720,13 +845,18 @@ namespace Baird.NewUi.Screens
                         case RowKind.Seasons:
                             if (_epEls.Count > 0) { _pos = (2, _memory.TryGetValue(2, out var m) ? Math.Min(m, _epEls.Count - 1) : 0); Draw(); }
                             break;
-                        default: Episode(_details.Seasons[_season].Episodes[_pos.Col]); break;
+                        case RowKind.Episodes: Episode(_details.Seasons[_season].Episodes[_pos.Col]); break;
+                        case RowKind.More: if (_pos.Col < _moreCards.Count) _ctx.Activate(_moreCards[_pos.Col]); break;
                     }
                     return true;
                 case UiAction.HoldOk:
                     if (_rows[_pos.Row] == RowKind.Seasons) SeasonActions(_details.Seasons[_pos.Col]);
                     else if (_rows[_pos.Row] == RowKind.Episodes && _pos.Col < _details.Seasons[_season].Episodes.Count)
                         _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", EpisodeCard(_details.Seasons[_season].Episodes[_pos.Col])));
+                    else if (_rows[_pos.Row] == RowKind.More)
+                    {
+                        if (_pos.Col < _moreCards.Count) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", _moreCards[_pos.Col]));
+                    }
                     else if (_details.Title.Kind != TitleKind.Episode)
                         _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", Adapters.CatalogueSearch.CardOf(_details.Title)));
                     return true;
@@ -840,6 +970,8 @@ namespace Baird.NewUi.Screens
             Paint();
         }
 
+        /// <summary>The season's number (what the tab is, across rebuilds).</summary>
+        public int Number => _season.Number;
         public bool Lit { set { _lit = value; Paint(); } }
         public bool Current { set { _current = value; Paint(); } }
 
