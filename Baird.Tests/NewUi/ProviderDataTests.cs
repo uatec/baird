@@ -23,8 +23,12 @@ namespace Baird.Tests.NewUi
         private sealed class Fake : IJellyseerrService
         {
             public ConcurrentBag<(int Provider, string Type, string Sort, int? Genre, string? Cutoff)> Asked = new();
-            public int Calls, InFlight, MaxInFlight;
+            public int Calls, DiscoverCalls, InFlight, MaxInFlight;
             public bool Throw;
+            /// <summary>A genre with neither films nor series (how Seerr's refused or timed-out discover call looks).</summary>
+            public int? EmptyGenre;
+            /// <summary>Each call's wait; a cancelled wait answers empty, as Seerr's discover swallows cancellation.</summary>
+            public int DelayMs = 20;
             public Task<IEnumerable<JellyseerrSearchResult>> SearchAsync(string q, int p, CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
             public Task<IEnumerable<JellyseerrSearchResult>> GetTrendingAsync(int p, CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrSearchResult>());
             public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
@@ -37,11 +41,14 @@ namespace Baird.Tests.NewUi
             {
                 Interlocked.Increment(ref Calls);
                 Asked.Add((providerId, mediaType, sortBy, genreId, releasedOnOrBefore));
+                if (counted) Interlocked.Increment(ref DiscoverCalls);
                 var n = counted ? Interlocked.Increment(ref InFlight) : 0;
                 int seen; while ((seen = MaxInFlight) < n && Interlocked.CompareExchange(ref MaxInFlight, n, seen) != seen) { }
-                await Task.Delay(20, ct);
-                if (counted) Interlocked.Decrement(ref InFlight);
+                try { await Task.Delay(DelayMs, ct); }
+                catch (OperationCanceledException) { return Array.Empty<JellyseerrSearchResult>(); }
+                finally { if (counted) Interlocked.Decrement(ref InFlight); }
                 if (Throw) throw new InvalidOperationException("down");
+                if (genreId != null && genreId == EmptyGenre) return Array.Empty<JellyseerrSearchResult>();
                 return mediaType == "movie" ? new[] { R(1, "movie", "Alien") } : new[] { R(2, "tv", "Andor") };
             }
         }
@@ -144,6 +151,70 @@ namespace Baird.Tests.NewUi
             var first = fake.Calls;
             await s.RowsAsync(Netflix, default);
             Assert.True(fake.Calls > first);
+        }
+
+        [Fact]
+        public async Task A_row_with_neither_films_nor_series_is_retried_after_the_retry_wait()
+        {
+            // Seerr's discover answers empty (not an error) when it fails: a whole row empty is read as a failure.
+            var fake = new Fake { EmptyGenre = 35 };
+            var home = new HomeData(null!, null!, fake) { ServiceRetryLifetime = TimeSpan.Zero };
+            var s = new SeerrProviderSource(home, fake, () => Now);
+            var rows = await s.RowsAsync(Netflix, default);
+            Assert.Empty(rows.Single(r => r.Title == "Comedy").Cards);
+            var first = fake.DiscoverCalls;
+            await s.RowsAsync(Netflix, default);
+            Assert.True(fake.DiscoverCalls > first, "an empty row was kept for the full lifetime");
+
+            // Every row found something: kept for the full lifetime, even with the retry wait at nothing.
+            var full = new Fake();
+            var fullHome = new HomeData(null!, null!, full) { ServiceRetryLifetime = TimeSpan.Zero };
+            var kept = new SeerrProviderSource(fullHome, full, () => Now);
+            await kept.RowsAsync(Netflix, default);
+            var asked = full.DiscoverCalls;
+            await kept.RowsAsync(Netflix, default);
+            Assert.Equal(asked, full.DiscoverCalls);
+        }
+
+        [Fact]
+        public async Task A_load_that_runs_out_of_time_is_not_kept()
+        {
+            // The calls swallow the cancellation and answer empty (as JellyseerrService does); the retry wait is its full 2 minutes,
+            // so only a load that wasn't kept at all is asked again.
+            var fake = new Fake { DelayMs = 200 };
+            var home = new HomeData(null!, null!, fake);
+            var s = new SeerrProviderSource(home, fake, () => Now) { LoadTimeout = TimeSpan.FromMilliseconds(50) };
+            await s.RowsAsync(Netflix, default);
+            var first = fake.DiscoverCalls;
+            Assert.True(first > 0);
+            await s.RowsAsync(Netflix, default);
+            Assert.True(fake.DiscoverCalls > first, "a timed-out load was cached");
+        }
+
+        [Fact]
+        public async Task Two_loads_at_once_share_one_set_of_calls()
+        {
+            var (s, f) = Seerr();
+            var a = s.RowsAsync(Netflix, default);
+            var b = s.RowsAsync(Netflix, default);
+            var rows = await Task.WhenAll(a, b);
+            Assert.Equal(14, f.DiscoverCalls); // seven rows, a film call and a series call each: once, not twice
+            Assert.Equal(rows[0].Select(r => r.Title), rows[1].Select(r => r.Title));
+            Assert.Equal(8, rows[1].Count);
+        }
+
+        [Fact]
+        public async Task A_page_giving_up_does_not_cancel_the_load_another_joined()
+        {
+            var (s, f) = Seerr();
+            using var gaveUp = new CancellationTokenSource();
+            var first = s.RowsAsync(Netflix, gaveUp.Token);
+            var second = s.RowsAsync(Netflix, default);
+            gaveUp.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            var rows = await second;
+            Assert.All(rows, r => Assert.NotEmpty(r.Cards));
+            Assert.Equal(14, f.DiscoverCalls);
         }
 
         [Fact]

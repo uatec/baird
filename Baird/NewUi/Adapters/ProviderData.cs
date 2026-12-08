@@ -40,20 +40,48 @@ namespace Baird.NewUi.Adapters
 
         private readonly SemaphoreSlim _gate = new(4);
         private readonly ConcurrentDictionary<string, (DateTime At, TimeSpan Keep, IReadOnlyList<ProviderRow> Rows)> _cache = new();
+        private readonly Dictionary<string, Task<IReadOnlyList<ProviderRow>>> _loading = new();
 
-        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
+        /// <summary>
+        /// How long one load may take in all. A load belongs to no single page: a page that gives up (or a second page that
+        /// joins it) doesn't cancel it, so a slow Seerr still fills the cache for the next visit.
+        /// </summary>
+        public TimeSpan LoadTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The provider's rows, from the cache while fresh. Loads are shared: asking again while a load is under way (Back and
+        /// straight back in) waits for that load rather than queueing a second one behind it on the gate.
+        /// </summary>
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
         {
-            if (seerr == null) return Array.Empty<ProviderRow>();
-            if (_cache.TryGetValue(p.Key, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return hit.Rows;
+            if (seerr == null) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+            if (_cache.TryGetValue(p.Key, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Rows);
+            Task<IReadOnlyList<ProviderRow>> load;
+            lock (_loading)
+            {
+                if (!_loading.TryGetValue(p.Key, out load!))
+                {
+                    load = Task.Run(() => LoadAsync(p, seerr));
+                    _loading[p.Key] = load;
+                    _ = load.ContinueWith(t => { lock (_loading) { if (_loading.TryGetValue(p.Key, out var cur) && cur == t) _loading.Remove(p.Key); } }, TaskScheduler.Default);
+                }
+            }
+            return load.WaitAsync(ct);
+        }
 
+        private async Task<IReadOnlyList<ProviderRow>> LoadAsync(Provider p, IJellyseerrService seerr)
+        {
+            using var cts = new CancellationTokenSource(LoadTimeout);
+            var ct = cts.Token;
             var failed = false;
             var cutoff = now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
+            // Seerr's discover answers empty for a refused or timed-out call rather than throwing, so emptiness is read as failure below.
             async Task<List<JellyseerrSearchResult>> Ask(string type, string sort, int? genre, string? before)
             {
-                await _gate.WaitAsync(ct).ConfigureAwait(false);
+                try { await _gate.WaitAsync(ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { failed = true; return new(); }
                 try { return (await seerr.GetProviderDiscoverAsync(p.TmdbId, type, sort, genre, before, ct).ConfigureAwait(false)).ToList(); }
-                catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { failed = true; Console.WriteLine($"[ProviderData] {p.Name} {type} {sort} {genre}: {ex.Message}"); return new(); }
                 finally { _gate.Release(); }
             }
@@ -62,6 +90,8 @@ namespace Baird.NewUi.Adapters
                 var movies = Ask("movie", movieSort, movieGenre, before);
                 var tv = Ask("tv", tvSort, tvGenre, before);
                 await Task.WhenAll(movies, tv).ConfigureAwait(false);
+                // Neither films nor series for a whole row is far likelier a Seerr hiccup than a genre the provider lacks.
+                if (movies.Result.Count == 0 && tv.Result.Count == 0) failed = true;
                 return new ProviderRow(title, HomeData.Interleave(movies.Result, tv.Result, RowCards).Select(HomeData.SeerrCard).ToList());
             }
 
@@ -74,7 +104,9 @@ namespace Baird.NewUi.Adapters
 
             var rows = new List<ProviderRow> { new($"Trending on {p.Name}", trendingCards) };
             rows.AddRange(rest);
-            // A complete answer (nothing failed, something found) is kept for the full lifetime; anything less is retried soon.
+            // A load that ran out of time isn't kept at all (its empties are the timeout's, not Seerr's answer). A complete
+            // answer (nothing failed or came back empty, something found) is kept for the full lifetime; anything less is retried soon.
+            if (ct.IsCancellationRequested) return rows;
             var complete = !failed && trendingCards.Count > 0 && rows.Any(r => r.Cards.Count > 0);
             _cache[p.Key] = (DateTime.UtcNow, complete ? home.ServiceCacheLifetime : home.ServiceRetryLifetime, rows);
             return rows;
