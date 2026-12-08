@@ -248,6 +248,41 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_downloading_films_refresh_never_takes_its_buttons_back_to_checking()
+        {
+            var rig = HomeScreenTests.Context();
+            var w = CatalogueTests.Build();
+            rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows; rig.Ctx.Timers = rig.Timers;
+            rig.Ctx.About = new AboutData(w.Seerr);
+            rig.Ctx.Deleter = new Deletion(w.Data, w.Seerr, w.Search);
+            w.Seerr.About[999] = AlienAbout(trailer: "LjLamj-b0I8");
+            w.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), new[] { new JellyseerrDownload(null, null, 100, 25) });
+            var page = new ShowPage(rig.Ctx, ShowData.FromCard(SeerrFilm(999, "The Simpsons Movie", year: "2007")));
+            await page.Loaded;
+            await page.AboutLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(ShowDetails.Checking, page.ButtonLabels);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("Trailer", ((PillButton)page.LitElement!).Label);
+
+            // The 30 s refresh of a download searches the providers again and reports "still checking" before they answer: what's
+            // on screen has settled, so that report is never shown (it took the buttons back to "–" and the highlight with them).
+            var seen = new System.Collections.Generic.List<string>();
+            rig.Timers.Advance(TimeSpan.FromSeconds(30));
+            for (var k = 0; k < 20; k++)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                seen.AddRange(page.ButtonLabels);
+                await Task.Delay(15);
+            }
+            await page.Loaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(ShowDetails.Checking, seen);
+            Assert.Equal("Trailer", ((PillButton)page.LitElement!).Label);
+            page.Destroy();
+        }
+
+        [AvaloniaFact]
         public async Task Loaded_does_not_wait_for_the_details()
         {
             var (page, _, w) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.HangAbout = true);

@@ -277,13 +277,18 @@ namespace Baird.NewUi.Screens
         }
 
         // ------------------------------------------------------------------ data
-        /// <param name="again">Asked again by the page itself (news of its title, or still "–"): what is on screen is never taken back to
-        /// "–" by it (the kept record it reports first, or an answer that fell back to it).</param>
-        private async Task LoadAsync(bool fresh = false, bool again = false)
+        /// <remarks>
+        /// Once the page has a settled answer, no load takes it back to "–": not a load asked again (news of its title, or still "–"),
+        /// whose kept record or fallback answer is still checking, nor a fresh one (a download's refresh, the library changed), whose
+        /// search reports "still checking" before the providers answer. Every settled answer has <see cref="ShowDetails.CheckingLibrary"/>
+        /// false (a compute ends so; the budget's fallback clears it once anything live was reported), so the only "checking" answers
+        /// are early reports or the kept record, never news.
+        /// </remarks>
+        private async Task LoadAsync(bool fresh = false)
         {
             if (_ctx.Shows == null) return;
             if (fresh && _details == null) OnUi(() => { _failure = null; RenderBody(); });
-            bool Backwards(ShowDetails x) => again && x.CheckingLibrary && _details is { CheckingLibrary: false };
+            bool Backwards(ShowDetails x) => x.CheckingLibrary && _details is { CheckingLibrary: false };
             try
             {
                 // What Seerr knows shows at once; each library source that has it fills in as it answers.
@@ -297,7 +302,7 @@ namespace Baird.NewUi.Screens
                     _rejoin?.Dispose();
                     _rejoin = null;
                     if (Checking && _rejoined < Rejoins && !_life.IsCancellationRequested)
-                        _rejoin = _ctx.Timers.After(RejoinAfter, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(again: true); });
+                        _rejoin = _ctx.Timers.After(RejoinAfter, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(); });
                     // Loaded: warm its seasons (the opening one first) and the pages beside it, once.
                     if (_warmed || _life.IsCancellationRequested) return;
                     _warmed = true;
@@ -347,7 +352,7 @@ namespace Baird.NewUi.Screens
 
         private async Task ReloadAsync()
         {
-            try { await LoadAsync(again: true); }
+            try { await LoadAsync(); }
             finally
             {
                 OnUi(() =>
