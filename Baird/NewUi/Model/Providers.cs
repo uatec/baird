@@ -18,7 +18,7 @@ namespace Baird.NewUi.Model
             new Provider("netflix", "Netflix", "Netflix", 8, Color.Parse("#000000"), Color.Parse("#141414"), Color.Parse("#E50914"), "N", Color.Parse("#E50914")),
             new Provider("disney", "Disney+", "Disney+", 337, Color.Parse("#1A3A8F"), Color.Parse("#040714"), Color.Parse("#0063E5"), "Disney+", Color.Parse("#FFFFFF")),
             new Provider("iplayer", "BBC iPlayer", "BBC iPlayer", 38, Color.Parse("#1B0B2E"), Color.Parse("#0A0A0A"), Color.Parse("#FF4C98"), "iPlayer", Color.Parse("#FFFFFF")),
-            new Provider("itvx", "ITVX", "ITVX", 54, Color.Parse("#101828"), Color.Parse("#05070C"), Color.Parse("#DEEB52"), "ITVX", Color.Parse("#DEEB52")),
+            new Provider("itvx", "ITVX", "ITVX", 41, Color.Parse("#101828"), Color.Parse("#05070C"), Color.Parse("#DEEB52"), "ITVX", Color.Parse("#DEEB52")),
             new Provider("channel4", "Channel 4", "Channel 4", 103, Color.Parse("#1E1E1E"), Color.Parse("#0A0A0A"), Color.Parse("#AAFF89"), "4", Color.Parse("#FFFFFF")),
         };
 

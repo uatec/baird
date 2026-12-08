@@ -16,7 +16,7 @@ namespace Baird.Tests.NewUi
 
         [Fact]
         public void Tmdb_ids_match_the_watch_providers() =>
-            Assert.Equal(new[] { 8, 337, 38, 54, 103 }, Providers.All.Select(p => p.TmdbId));
+            Assert.Equal(new[] { 8, 337, 38, 41, 103 }, Providers.All.Select(p => p.TmdbId));
 
         [Theory]
         [InlineData("Netflix", "netflix")]
