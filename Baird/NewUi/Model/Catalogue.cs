@@ -146,7 +146,9 @@ namespace Baird.NewUi.Model
         /// seasons on Disney+", "Seasons 1–14 on Disney+ · 3 partly · 15–33 to request", "Seasons 1–5 on Jellyfin ·
         /// 6–8 downloading". The details (how many episodes, which service) are on the season tabs.
         /// </summary>
-        public static string SeriesSummary(IReadOnlyList<Season> seasons)
+        /// <param name="missing">What a missing season is called ("to request"; "not streaming" where nothing can be requested).</param>
+        /// <param name="nothing">The line when no season streams and none is on its way.</param>
+        public static string SeriesSummary(IReadOnlyList<Season> seasons, string missing = "to request", string nothing = "Not available to stream")
         {
             var real = seasons.Where(s => s.Number > 0).ToList(); // specials don't count towards "all"
             if (real.Count == 0) real = seasons.ToList();
@@ -162,9 +164,9 @@ namespace Baird.NewUi.Model
             if (partly.Count > 0) clauses.Add((4, Ranges(partly), "partly"));
             var coming = real.Where(s => s.State == SeasonState.Requested).Select(s => s.Number).ToList();
             if (coming.Count > 0) clauses.Add((1, Ranges(coming), "downloading"));
-            var missing = real.Where(s => s.State == SeasonState.Missing).Select(s => s.Number).ToList();
-            if (missing.Count > 0)
-                clauses.Add(watchable.Count == 0 && coming.Count == 0 ? (2, null, "Not available to stream") : (2, Ranges(missing), "to request"));
+            var absent = real.Where(s => s.State == SeasonState.Missing).Select(s => s.Number).ToList();
+            if (absent.Count > 0)
+                clauses.Add(watchable.Count == 0 && coming.Count == 0 ? (2, null, nothing) : (2, Ranges(absent), missing));
             // At most three: the main service, what's coming and what can be requested first; "partly" and other services drop off first.
             var kept = clauses.OrderBy(c => c.Rank).Take(3).ToHashSet();
             var shown = clauses.Where(kept.Contains).ToList(); // in reading order: available, partly, downloading, to request

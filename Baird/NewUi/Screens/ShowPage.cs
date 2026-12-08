@@ -329,7 +329,7 @@ namespace Baird.NewUi.Screens
             }
             else if (_failure != null)
                 _body.Children.Add(new TextBlock { Text = _failure, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, MaxWidth = 940, Margin = new Thickness(0, 24, 0, 0) });
-            var where = _details?.Summary ?? (t.Sources.Count == 0 && t.Kind != TitleKind.Episode ? ShowDetails.Checking : t.Where);
+            var where = (_details is { } shown && _provider is { } inside ? ProviderSummary(shown, inside) : _details?.Summary) ?? (t.Sources.Count == 0 && t.Kind != TitleKind.Episode ? ShowDetails.Checking : t.Where);
             if (_details != null || (_failure == null && _ctx.Shows == null)) _body.Children.Add(new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -354,7 +354,7 @@ namespace Baird.NewUi.Screens
             _lower.IsVisible = _details is { Seasons.Count: > 0 };
             if (_details is not { Seasons.Count: > 0 } d) return;
             _tabs.Children.Clear();
-            _tabEls = d.Seasons.Select(s => new SeasonTab(s, Checking)).ToList();
+            _tabEls = d.Seasons.Select(s => new SeasonTab(Shown(s), Checking)).ToList();
             foreach (var tab in _tabEls) _tabs.Children.Add(tab);
             RenderEpisodes();
         }
@@ -381,6 +381,27 @@ namespace Baird.NewUi.Screens
             var card = Adapters.ShowActions.EpisodeCard(_details!, e);
             // Inside a provider, nothing is requested or downloaded: no badge says so.
             return _provider != null && card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal)) ? card with { Badge = null } : card;
+        }
+
+        /// <summary>
+        /// A season as this page shows it: inside a provider nothing is requested or downloading, so such a season reads as not
+        /// streaming ("Not streaming", never "Downloading 40%" or "Requested"). Otherwise the season as it is.
+        /// </summary>
+        private Season Shown(Season s) => _provider != null ? NotOnItsWay(s) : s;
+
+        private static Season NotOnItsWay(Season s) => s.State == SeasonState.Requested ? s with { State = SeasonState.Missing, Download = null } : s;
+
+        /// <summary>
+        /// The line under the title inside a provider: where it streams, never library or download status ("Requested",
+        /// "In your library", "3 downloading", "to request"). Nothing streaming: "Not on Netflix right now".
+        /// </summary>
+        public static string ProviderSummary(ShowDetails d, Provider p)
+        {
+            var t = d.Title;
+            if (d.CheckingLibrary && (t.Sources.Count == 0 || t.Kind == TitleKind.Series)) return ShowDetails.Checking;
+            var none = $"Not on {p.Name} right now";
+            if (t.Kind != TitleKind.Series || d.Seasons.Count == 0) return t.Sources.Count > 0 ? t.Where : none;
+            return ShowDetails.SeriesSummary(d.Seasons.Select(NotOnItsWay).ToList(), "not streaming", none);
         }
 
         /// <summary>Seerr can take a request for this title from this page (never inside a provider).</summary>
@@ -656,8 +677,9 @@ namespace Baird.NewUi.Screens
                 choices.Add(_ctx.Shows.InWatchlist(d.Title)
                     ? new($"Remove {d.Title.Name} from watchlist", "The whole show", ToggleWatchlist)
                     : new($"Add {d.Title.Name} to watchlist", "The whole show (Baird's watchlist holds shows and films, not seasons)", ToggleWatchlist));
-            if (choices.Count == 0) { _ctx.Toast($"{s.Label}: {s.StateLabel}."); return; }
-            _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"{d.Title.Name}, {s.Label.ToLowerInvariant()}", s.StateLabel, choices)));
+            var state = Shown(s).StateLabel;
+            if (choices.Count == 0) { _ctx.Toast($"{s.Label}: {state}."); return; }
+            _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"{d.Title.Name}, {s.Label.ToLowerInvariant()}", state, choices)));
         }
 
         private void Episode(Episode e)

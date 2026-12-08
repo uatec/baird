@@ -94,6 +94,14 @@ namespace Baird.Tests.NewUi
             return page;
         }
 
+        /// <summary>Every piece of text on the page.</summary>
+        private static List<string> Texts(ShowPage page) =>
+            page.View.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").Where(t => t.Length > 0).ToList();
+
+        /// <summary>Words of library or download status, which a page inside a provider never shows.</summary>
+        private static bool Status(string text) =>
+            new[] { "equest", "ownload", "In your library", "Not in your library" }.Any(w => text.Contains(w, StringComparison.Ordinal));
+
         [Fact]
         public async Task Details_for_the_same_title_with_and_without_a_preference_are_cached_separately()
         {
@@ -142,10 +150,13 @@ namespace Baird.Tests.NewUi
             var severance = await Open(rig, SeerrCard("tmdb:tv:95396", "Severance", CardKind.Series, "get") with { PreferService = "Netflix" });
             Assert.DoesNotContain("Request…", severance.ButtonLabels);
             Assert.Equal("Not on Netflix right now", severance.ButtonLabels[^1]);
+            Assert.DoesNotContain(Texts(severance), Status);
 
             var requested = await Open(rig, SeerrCard("tmdb:movie:999", "The Simpsons Movie", CardKind.Film) with { PreferService = "Netflix" });
             Assert.DoesNotContain(requested.ButtonLabels, l => l.StartsWith("Requested", StringComparison.Ordinal) || l == "In your library");
             Assert.Equal("Not on Netflix right now", requested.ButtonLabels[^1]);
+            Assert.DoesNotContain(Texts(requested), Status);              // the line under the title says so too, not "Requested"
+            Assert.Equal(2, Texts(requested).Count(x => x == "Not on Netflix right now"));
         }
 
         [AvaloniaFact]
@@ -160,6 +171,13 @@ namespace Baird.Tests.NewUi
             var badges = page.View.GetLogicalDescendants().OfType<Card>().Select(c => c.Data.Badge).ToList();
             Assert.NotEmpty(badges);
             Assert.DoesNotContain(badges, b => b != null && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal)));
+            // Nor the line under the title, the season tabs, or a season's Hold-OK sheet: season 3 (downloading) is just not streaming.
+            Assert.DoesNotContain(Texts(page), Status);
+            Assert.Contains("Not streaming", Texts(page));
+            page.SeasonActions(page.Details!.Seasons[2]);
+            var sheet = rig.Ctx.Nav.State.Overlay?.Params as ChoiceList;
+            Assert.Equal("Not streaming", sheet?.Subtitle ?? rig.Home.Toasts.Last());
+            Assert.DoesNotContain(sheet?.Choices.Select(c => c.Label) ?? Array.Empty<string>(), Status);
         }
 
         [AvaloniaFact]
@@ -179,6 +197,8 @@ namespace Baird.Tests.NewUi
             while (simpsons.SeasonIndex < 2) simpsons.OnAction(UiAction.Right, false);
             Dispatcher.UIThread.RunJobs();
             Assert.Contains(simpsons.View.GetLogicalDescendants().OfType<Card>(), c => c.Data.Badge?.StartsWith("dl:", StringComparison.Ordinal) == true);
+            Assert.Contains(Texts(simpsons), x => x.StartsWith("Downloading", StringComparison.Ordinal));   // season 3's tab
+            Assert.Contains(Texts(simpsons), x => x.Contains("downloading", StringComparison.Ordinal));     // the line under the title
         }
     }
 }
