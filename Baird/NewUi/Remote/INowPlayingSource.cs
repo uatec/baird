@@ -58,5 +58,8 @@ namespace Baird.NewUi.Remote
 
         /// <summary>Home's watchlist row as last loaded, or null when Home hasn't loaded it.</summary>
         IReadOnlyList<HomeCard>? HeldWatchlist { get; }
+
+        /// <summary>Whether Up next plays by itself when what plays ends (Settings' autoplay).</summary>
+        bool Autoplay { get; }
     }
 }

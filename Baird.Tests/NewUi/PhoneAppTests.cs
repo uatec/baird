@@ -470,6 +470,7 @@ namespace Baird.Tests.NewUi
             public string? AudioLabel { get; set; }
             public TimeSpan? Remaining { get; set; }
             public TimeSpan BehindLive { get; set; }
+            public bool Autoplay { get; set; } = true;
             public int Reads;
             /// <summary>Runs after each read of the snapshot (the TV moving on between two reads).</summary>
             public Action? AfterRead;
@@ -573,6 +574,9 @@ namespace Baird.Tests.NewUi
             Assert.Null(offered.SubtitlesOn);       // not offered for this source
             src.Remaining = null;
             Assert.Null(rig.App.NowPlayingOf()!.EndsAt); // length not known
+            Assert.True(offered.Autoplay);          // Up next plays by itself, as Settings say
+            src.Autoplay = false;
+            Assert.False(rig.App.NowPlayingOf()!.Autoplay);
 
             var ch4 = CatalogueTests.Channels[1];
             var end = DateTimeOffset.UtcNow.AddMinutes(20);
@@ -590,6 +594,8 @@ namespace Baird.Tests.NewUi
             Assert.True(rig.App.NowPlayingOf()!.CanJumpToLive);
             src.BehindLive = TimeSpan.FromSeconds(20);  // the TV calls that live too
             Assert.False(rig.App.NowPlayingOf()!.CanJumpToLive);
+            src.Autoplay = true;
+            Assert.False(rig.App.NowPlayingOf()!.Autoplay); // live has no Up next
         }
 
         [Fact]

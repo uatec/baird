@@ -54,6 +54,7 @@ namespace Baird.NewUi.Remote
         public NowPlayingSnapshot? Snapshot => _snapshot;
         public IReadOnlyList<HomeCard>? HeldUpNext => _ctx.Home.LastUpNext;
         public IReadOnlyList<HomeCard>? HeldWatchlist => _ctx.Home.LastWatchlist;
+        public bool Autoplay => _ctx.Autoplay;
 
         /// <summary>Now playing's buttons, as the TV's info bar and hold-OK menu do them (call on the UI thread).</summary>
         public NowPlayingControls Controls { get; }

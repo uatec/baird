@@ -378,7 +378,8 @@ namespace Baird.NewUi.Remote
             var episode = EpisodeOf(show, card);
             var youTube = IsYouTube(card);
             return new NowPlayingInfo(youTube ? "youtube" : "vod", PlayingRef(card, show, episode), SubtitleOf(card, show, episode, youTube, now),
-                s.Remaining is { } left ? Clock(now + left) : null, s.SubtitlesOn, audio, CanStartOver: true, CanJumpToLive: false, null);
+                s.Remaining is { } left ? Clock(now + left) : null, s.SubtitlesOn, audio, CanStartOver: true, CanJumpToLive: false, null,
+                Autoplay: _nowPlaying.Autoplay);
         }
 
         /// <summary>

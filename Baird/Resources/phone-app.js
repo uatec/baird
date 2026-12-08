@@ -1018,6 +1018,10 @@
     $("np-stop").hidden = !shown;
     $("np-buttons").hidden = !Array.from($("np-buttons").children).some(b => !b.hidden);
 
+    // Up next says "plays automatically" as Settings' autoplay is: redrawn when it's switched on the TV.
+    const autoplay = !!shown && !!shown.autoplay;
+    if (np.autoplay !== autoplay) { np.autoplay = autoplay; if (np.lists) renderLists(); }
+
     if (!starting && np.listsFor !== (shown ? shown.ref : null)) requestLists();
   }
 
@@ -1098,7 +1102,7 @@
       return;
     }
     if (L.upNext) {
-      section(root, "Up next", "plays automatically");
+      section(root, "Up next", np.autoplay ? "plays automatically" : null);
       const card = el("div", "np-next");
       card.appendChild(art("wide", L.upNext.ref, L.upNext.art, ""));
       const meta = el("div", "meta");

@@ -206,12 +206,14 @@ namespace Baird.Tests.Services
             Assert.False(n.GetProperty("canStartOver").GetBoolean());
             Assert.True(n.GetProperty("canJumpToLive").GetBoolean());
             Assert.Equal("Channel 4", n.GetProperty("channel").GetString());
+            Assert.False(n.GetProperty("autoplay").GetBoolean());
 
-            var offered = new NowPlayingInfo("vod", null, null, null, null, "English", true, false, null);
+            var offered = new NowPlayingInfo("vod", null, null, null, null, "English", true, false, null, Autoplay: true);
             using var vod = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("Loki", null, false, null, NowPlaying: offered)));
             var v = vod.RootElement.GetProperty("nowPlaying");
             Assert.Equal(JsonValueKind.Null, v.GetProperty("subtitlesOn").ValueKind); // not offered
             Assert.Equal("English", v.GetProperty("audio").GetString());
+            Assert.True(v.GetProperty("autoplay").GetBoolean());
 
             using var none = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState(null, null, false, null)));
             Assert.Equal(JsonValueKind.Null, none.RootElement.GetProperty("nowPlaying").ValueKind);

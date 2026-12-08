@@ -83,10 +83,11 @@ namespace Baird.Services.Remote
     /// What Now playing on the phone shows beyond the title and bar, and which of its buttons the TV offers for this playback.
     /// <paramref name="Kind"/>: "vod", "live" or "youtube". <paramref name="Ref"/>: what is playing, for its page and to tell when a
     /// play from the phone has started. <paramref name="EndsAt"/>: "HH:mm". <paramref name="SubtitlesOn"/> and <paramref name="Audio"/>
-    /// (the track's label): null when not offered. <paramref name="Channel"/>: the live channel's name.
+    /// (the track's label): null when not offered. <paramref name="Channel"/>: the live channel's name. <paramref name="Autoplay"/>:
+    /// on demand, whether Up next plays by itself (Settings' autoplay).
     /// </summary>
     public sealed record NowPlayingInfo(string Kind, string? Ref, string? Subtitle, string? EndsAt, bool? SubtitlesOn, string? Audio, bool CanStartOver,
-        bool CanJumpToLive, string? Channel);
+        bool CanJumpToLive, string? Channel, bool Autoplay = false);
 
     /// <summary>
     /// What the phone shows: what is playing, its scrub bar (null when nothing is playing), the TV's current input, if any, and Now
@@ -289,6 +290,7 @@ namespace Baird.Services.Remote
                     w.WriteBoolean("canStartOver", n.CanStartOver);
                     w.WriteBoolean("canJumpToLive", n.CanJumpToLive);
                     w.WriteString("channel", n.Channel);
+                    w.WriteBoolean("autoplay", n.Autoplay);
                     w.WriteEndObject();
                 }
                 else w.WriteNull("nowPlaying");
