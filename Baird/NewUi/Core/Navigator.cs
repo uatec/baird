@@ -13,7 +13,9 @@ namespace Baird.NewUi.Core
         public string Label => Title ?? Name;
     }
     public sealed record OverlayRef(string Name, object? Params = null);
-    public sealed record VideoRef(string Kind, object Ref);
+    /// <param name="BackToPage">Back from it returns to the page it was started from (a trailer: you were deciding about that title),
+    /// playing on behind, as a video started inside a provider's page does; otherwise Back goes Home.</param>
+    public sealed record VideoRef(string Kind, object Ref, bool BackToPage = false);
 
     public sealed record NavState(VideoRef? Video, bool AtVideo, IReadOnlyList<PageRef> Pages, OverlayRef? Overlay,
         IReadOnlyList<PageRef> OriginPages, Place Place);
@@ -87,8 +89,9 @@ namespace Baird.NewUi.Core
         {
             if (_overlay != null) _overlay = null;
             else if (_pages.Count > 0) _pages.RemoveAt(_pages.Count - 1);
-            // A video started inside a provider's page returns to it (and any page over it), playing on behind; any other goes Home.
-            else if (_video != null && _atVideo && _originPages.Count > 0 && _originPages[0].Name == ProviderPage) { _atVideo = false; _pages = _originPages; _originPages = new(); }
+            // A video started inside a provider's page, or a trailer, returns to its page (and any page under it), playing on behind;
+            // any other goes Home.
+            else if (_video != null && _atVideo && _originPages.Count > 0 && (_originPages[0].Name == ProviderPage || _video.BackToPage)) { _atVideo = false; _pages = _originPages; _originPages = new(); }
             else if (_video != null && _atVideo) { _atVideo = false; _place = Place.Home; _originPages = new(); }
             else if (_place != Place.Home) _place = Place.Home;
             else if (_video != null) _atVideo = true;

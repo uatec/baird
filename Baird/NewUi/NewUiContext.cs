@@ -221,7 +221,7 @@ namespace Baird.NewUi
             _nowPlaying = card.AsEpisodeOfItsShow() with { Badge = "playing", Progress = null };
             if (card.Kind == CardKind.Episode && !Following.Any(c => c.Id == card.Id) && FindFollowing != null) _ = FindFollowingAsync(card);
             Starting?.Invoke(card);
-            Nav.Play(new VideoRef("vod", card.Id));
+            Nav.Play(new VideoRef("vod", card.Id, BackToPage: card.Id.StartsWith(HistoryWriter.TrailerItemPrefix, StringComparison.Ordinal)));
             FlashBackChip(from);
         }
 

@@ -220,6 +220,7 @@ namespace Baird.Tests.NewUi
             page.OnAction(UiAction.Right, false);
             page.OnAction(UiAction.Ok, false);
             Assert.StartsWith("trailer:", rig.Ctx.Playback.Current!.ItemId);
+            Assert.True(rig.Ctx.Nav.State.Video!.BackToPage); // Back returns to this page, not Home
         }
 
         [AvaloniaFact]
