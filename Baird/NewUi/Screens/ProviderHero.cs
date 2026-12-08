@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -188,7 +189,7 @@ namespace Baird.NewUi.Screens
             if (synopsis && !string.IsNullOrEmpty(h.Synopsis))
                 stack.Children.Add(new TextBlock { Name = "heroSynopsis", Text = h.Synopsis, FontFamily = body, FontSize = T.Body, Foreground = Synopsis, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, MaxWidth = Math.Min(maxWidth, 820), HorizontalAlignment = HorizontalAlignment.Left });
             // No buttons over a brand tile or a category pill: OK there opens a page or changes the rows, it plays nothing.
-            if (card is { Kind: not (CardKind.Brand or CardKind.Category) } && Pills(skin, body, onWatchlist) is { } pills) { pills.Margin = new Thickness(0, 24, 0, 0); stack.Children.Add(pills); }
+            if (card is { Kind: not (CardKind.Brand or CardKind.Category) } && Pills(skin, body, onWatchlist, channel: card.Kind == CardKind.Channel) is { } pills) { pills.Margin = new Thickness(0, 24, 0, 0); stack.Children.Add(pills); }
             return stack;
         }
 
@@ -265,8 +266,9 @@ namespace Baird.NewUi.Screens
             return row.Children.Count > 0 ? row : null;
         }
 
-        /// <summary>The service's buttons, in its words and shapes (none for Disney+): Play, and More info or the watchlist where it has them.</summary>
-        private static Control? Pills(ProviderSkin skin, FontFamily body, bool onWatchlist)
+        /// <summary>The service's buttons, in its words and shapes (none for Disney+): Play, and More info or the watchlist where it
+        /// has them (a live channel: only Play, it has no page or watchlist).</summary>
+        private static Control? Pills(ProviderSkin skin, FontFamily body, bool onWatchlist, bool channel)
         {
             var white = Colors.White;
             var watchlist = WatchlistLabel(skin, onWatchlist);
@@ -280,6 +282,7 @@ namespace Baird.NewUi.Screens
                 "disney" => Array.Empty<Control>(),
                 _ => new[] { Pill(HeroButton.Play, "▶ Play", B(white), Colors.Black, 8, body) },
             };
+            if (channel) pills = pills.Where(p => p.Tag is PillTag { Kind: HeroButton.Play }).ToArray();
             if (pills.Length == 0) return null;
             var row = new StackPanel { Name = "heroPills", Orientation = Orientation.Horizontal, Spacing = 16 };
             foreach (var p in pills) row.Children.Add(p);

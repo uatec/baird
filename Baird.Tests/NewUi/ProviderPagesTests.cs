@@ -877,6 +877,22 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_live_channels_hero_offers_only_play()
+        {
+            var rig = HomeScreenTests.Context();
+            var ch = new Channel("c1", "101", "BBC One", null, "http://tvh/1");
+            var live = new ProviderRow("Live channels", new[] { new HomeCard(CardKind.Channel, "c1", "101  BBC One", "News", null, 0.5, "live", "TV", PlayVia.Mpv, "http://tvh/1", Channel: ch) }, ProviderRowKind.LiveChannels);
+            var page = await PageOf(Providers.ByKey("iplayer")!, rig.Ctx, new FakeRows(live));
+            Assert.Equal(CardKind.Channel, ((Card)page.LitElement!).Data.Kind);
+            page.OnAction(UiAction.Up, false);
+            Assert.Equal("▶ Play", Words(page.LitElement));
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("▶ Play", Words(page.LitElement)); // no "+ Add" for a channel
+            page.OnAction(UiAction.Ok, false);
+            Assert.Equal("c1", rig.Tuned.Single().Id);
+        }
+
+        [AvaloniaFact]
         public async Task Moving_up_and_down_does_not_rebuild_the_hero()
         {
             static TextBlock HeroTitle(ProviderPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Name == "heroTitle" && t.IsEffectivelyVisible);
