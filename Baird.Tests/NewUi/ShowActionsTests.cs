@@ -46,6 +46,25 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Play_from_gives_no_hint_for_a_resume_point_under_a_minute()
+        {
+            var jf = new TitleSource("Jellyfin", "heat-jf", PlayVia.Mpv, Resume: TimeSpan.FromSeconds(40));
+            Assert.Null(ShowActions.PlayFrom(Film(null, jf), null)[0].Hint);
+            var minute = jf with { Resume = TimeSpan.FromSeconds(60) };
+            Assert.Equal("Resume from 1 min", ShowActions.PlayFrom(Film(null, minute), null)[0].Hint);
+        }
+
+        [Fact]
+        public void Where_something_plays_inside_a_provider_is_an_adapter_rule()
+        {
+            var netflix = Providers.All.First(p => p.Key == "netflix");
+            Assert.Equal("From your library", ShowActions.SourceNote("Jellyfin", netflix));
+            Assert.Equal("On BBC iPlayer", ShowActions.SourceNote("BBC iPlayer", netflix));
+            Assert.Null(ShowActions.SourceNote("Netflix", netflix));
+            Assert.Null(ShowActions.SourceNote("Jellyfin", null));
+        }
+
+        [Fact]
         public void Inside_a_provider_its_own_copy_comes_first_and_others_say_where()
         {
             var netflix = Providers.All.First(p => p.Key == "netflix");

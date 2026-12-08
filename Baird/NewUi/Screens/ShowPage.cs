@@ -39,7 +39,8 @@ namespace Baird.NewUi.Screens
         public static readonly TimeSpan RejoinAfter = TimeSpan.FromSeconds(5);
         public const int Rejoins = 3;
 
-        private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run, Adapters.TitleActionKind Kind = Adapters.TitleActionKind.NotAvailable);
+        /// <summary>A button as drawn: <see cref="Kind"/> is what <see cref="Adapters.ShowActions"/> decided it is (set for every button it lists).</summary>
+        private sealed record ButtonDef(string Label, string? Icon, bool Primary, Action Run, Adapters.TitleActionKind? Kind = null);
         private enum RowKind { Buttons, Seasons, Episodes, More }
 
         private readonly NewUiContext _ctx;
@@ -602,14 +603,8 @@ namespace Baird.NewUi.Screens
                 : card;
         }
 
-        /// <summary>
-        /// Where something plays, inside a provider, when it isn't the provider ("From your library", "On BBC iPlayer"); null when it
-        /// is the provider's own (or there's no provider or source). The same rule as <see cref="PlayLabel"/>.
-        /// </summary>
-        public static string? SourceNote(string? service, Provider? provider) =>
-            provider == null || service is null or "" || service == provider.Service ? null
-            : service == "Jellyfin" ? "From your library"
-            : $"On {service}";
+        /// <summary>Where something plays inside a provider when it isn't the provider's own: <see cref="Adapters.ShowActions.SourceNote"/>.</summary>
+        public static string? SourceNote(string? service, Provider? provider) => Adapters.ShowActions.SourceNote(service, provider);
 
         /// <summary>
         /// A season as this page shows it: inside a provider nothing is requested or downloading, so such a season reads as not
@@ -659,7 +654,7 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// The buttons inside a provider: a play button says where it plays when that isn't the provider; nothing requested, downloading
-        /// or waiting in the library is offered, nor deleting or discarding anything; and when nothing can play, the last button says it isn't on the provider.
+        /// or waiting in the library is offered, nor deleting or discarding anything; and when nothing can play, the first button says it isn't on the provider (before a Trailer, as outside).
         /// </summary>
         private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p)
         {
@@ -671,7 +666,7 @@ namespace Baird.NewUi.Screens
                     : a)
                 .ToList();
             if (!list.Any(a => a.Kind is Adapters.TitleActionKind.Play or Adapters.TitleActionKind.Checking))
-                list.Add(new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0));
+                list.Insert(0, new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0)); // first, as "Not available" is outside
             return list;
         }
 

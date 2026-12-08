@@ -119,12 +119,23 @@ namespace Baird.NewUi.Adapters
         public static IReadOnlyList<PlayFromEntry> PlayFrom(CatalogueTitle t, Provider? provider) =>
             t.Sources.Select(s => new PlayFromEntry(
                 provider != null
-                    ? Screens.ShowPage.SourceNote(s.Service, provider) ?? provider.Name
+                    ? SourceNote(s.Service, provider) ?? provider.Name
                     : s.Service == "Jellyfin" ? "Your library" : s.Service,
-                s.Resume > TimeSpan.Zero ? ResumeHint(s.Resume) : null, s)).ToList();
+                ResumeHint(s.Resume), s)).ToList();
 
-        private static string ResumeHint(TimeSpan r) =>
-            r.TotalMinutes >= 60 ? $"Resume from {(int)r.TotalHours} h {r.Minutes} min" : $"Resume from {(int)r.TotalMinutes} min";
+        /// <summary>
+        /// Where something plays, inside a provider, when it isn't the provider ("From your library", "On BBC iPlayer"); null when it
+        /// is the provider's own (or there's no provider or source). The same rule as the show page's play labels.
+        /// </summary>
+        public static string? SourceNote(string? service, Provider? provider) =>
+            provider == null || service is null or "" || service == provider.Service ? null
+            : service == "Jellyfin" ? "From your library"
+            : $"On {service}";
+
+        /// <summary>"Resume from 42 min"; none under a minute in (never "Resume from 0 min").</summary>
+        private static string? ResumeHint(TimeSpan r) =>
+            r.TotalMinutes < 1 ? null
+            : r.TotalMinutes >= 60 ? $"Resume from {(int)r.TotalHours} h {r.Minutes} min" : $"Resume from {(int)r.TotalMinutes} min";
 
         /// <summary>A film's source as a card to play.</summary>
         public static HomeCard FilmCard(CatalogueTitle title, TitleSource b) =>

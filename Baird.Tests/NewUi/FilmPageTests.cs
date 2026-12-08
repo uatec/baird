@@ -222,6 +222,21 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task Inside_a_provider_a_film_it_lacks_says_so_before_its_trailer()
+        {
+            var rig = HomeScreenTests.Context();
+            var w = CatalogueTests.Build();
+            rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
+            rig.Ctx.About = new AboutData(w.Seerr);
+            w.Seerr.About[999] = AlienAbout(trailer: "LjLamj-b0I8");
+            var page = new ShowPage(rig.Ctx, ShowData.FromCard(SeerrFilm(999, "The Simpsons Movie", year: "2007")) with { PreferService = "Netflix" });
+            await page.Loaded;
+            await page.AboutLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Not on Netflix right now", "Trailer" }, page.ButtonLabels);
+        }
+
+        [AvaloniaFact]
         public async Task No_trailer_no_button()
         {
             var (page, _, _) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.About[348] = AlienAbout(trailer: null));
@@ -384,7 +399,8 @@ namespace Baird.Tests.NewUi
         private static JellyseerrSearchResult Rec(int id, string title, string type = "movie", int status = 1) =>
             new() { Id = id, MediaType = type, Title = title, ReleaseDate = "1986-07-18", MediaInfoStatus = status };
 
-        private static bool HeaderShown(ShowPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ShowPage.MoreHeader)
+        /// <summary>The row's header, as the viewer reads it, is on screen (it and everything around it visible).</summary>
+        private static bool HeaderShown(ShowPage page) => page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == "More like this")
             .GetSelfAndLogicalAncestors().OfType<Control>().All(c => c.IsVisible);
 
         private static readonly JellyseerrSearchResult[] AlienLike = { Rec(679, "Aliens"), Rec(8077, "Alien 3"), Rec(126889, "Alien: Covenant") };
@@ -399,7 +415,6 @@ namespace Baird.Tests.NewUi
             await page.MoreLoaded;
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.Equal(new[] { "Aliens", "Alien 3", "Alien: Covenant" }, page.MoreLikeThis);
-            Assert.Equal("More like this", ShowPage.MoreHeader);
             Assert.True(HeaderShown(page));
             Assert.IsType<PillButton>(page.LitElement);
             page.OnAction(UiAction.Down, false);
@@ -449,6 +464,26 @@ namespace Baird.Tests.NewUi
             page.OnAction(UiAction.Down, false);
             page.OnAction(UiAction.Down, false);
             Assert.Equal("Like Severance 5", ((Baird.NewUi.Controls.Card)page.LitElement!).Data.Label);
+        }
+
+        [AvaloniaFact]
+        public async Task Down_from_a_season_with_no_episodes_listed_reaches_more_like_this_and_up_returns_to_the_tabs()
+        {
+            var (page, _, _) = await Open(new HomeCard(CardKind.Series, "tmdb:tv:95396", "Severance", "2022", null, null, "get", "Seerr", PlayVia.None), setup: w =>
+            {
+                w.Seerr.Status[95396] = SeveranceSeasons(0, 10);
+                w.Seerr.Seasons.Remove((95396, 1)); // nothing lists season 1's episodes
+                w.Seerr.Recommendations[95396] = SeveranceLike;
+            });
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Empty(page.Details!.Seasons[0].Episodes);
+            page.OnAction(UiAction.Down, false);
+            Assert.Equal(1, Assert.IsType<SeasonTab>(page.LitElement).Number);
+            page.OnAction(UiAction.Down, false);
+            Assert.Equal("Like Severance 1", Assert.IsType<Baird.NewUi.Controls.Card>(page.LitElement).Data.Label);
+            page.OnAction(UiAction.Up, false);
+            Assert.Equal(1, Assert.IsType<SeasonTab>(page.LitElement).Number);
         }
 
         [AvaloniaFact]

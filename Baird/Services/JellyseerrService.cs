@@ -16,13 +16,16 @@ namespace Baird.Services
         private readonly string _baseUrl;
         private readonly string _apiKey;
 
-        public JellyseerrService(IConfiguration config)
+        public JellyseerrService(IConfiguration config) : this(config, null) { }
+
+        /// <param name="handler">What sends the requests (tests stub it); null for the network.</param>
+        public JellyseerrService(IConfiguration config, HttpMessageHandler? handler)
         {
             _baseUrl = config["JELLYSEERR_URL"]?.TrimEnd('/') ?? "http://localhost:5055";
             _apiKey = config["JELLYSEERR_API_KEY"] ?? "";
             SecretRedactor.Register("JELLYSEERR_API_KEY", _apiKey);
 
-            _httpClient = new HttpClient();
+            _httpClient = handler == null ? new HttpClient() : new HttpClient(handler);
             _httpClient.BaseAddress = new Uri(_baseUrl + "/");
 
             if (!string.IsNullOrEmpty(_apiKey))

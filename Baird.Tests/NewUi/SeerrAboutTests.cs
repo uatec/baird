@@ -1,4 +1,11 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using Baird.Services;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace Baird.Tests.NewUi
@@ -63,6 +70,57 @@ namespace Baird.Tests.NewUi
             Assert.Empty(a.Directors);
             Assert.Empty(a.Cast);
             Assert.Null(a.TrailerKey);
+        }
+
+        /// <summary>Answers each path from a table (404 for anything else) and records what was asked.</summary>
+        private sealed class Stub : HttpMessageHandler
+        {
+            public readonly Dictionary<string, string> Answers = new();
+            public readonly List<string> Asked = new();
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                var path = request.RequestUri!.PathAndQuery;
+                Asked.Add(path);
+                return Task.FromResult(Answers.TryGetValue(path, out var json)
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+        }
+
+        private static JellyseerrService Service(Stub stub) =>
+            new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["JELLYSEERR_URL"] = "http://seerr" }).Build(), stub);
+
+        private const string Similar = @"{""results"":[{""id"":679,""title"":""Aliens"",""releaseDate"":""1986-07-18""}]}";
+
+        [Fact]
+        public async Task Recommendations_fall_back_to_similar_when_tmdb_has_none()
+        {
+            var stub = new Stub();
+            stub.Answers["/api/v1/movie/348/recommendations?page=1"] = @"{""results"":[]}";
+            stub.Answers["/api/v1/movie/348/similar?page=1"] = Similar;
+            var r = await Service(stub).GetRecommendationsAsync(348, "movie");
+            Assert.Equal(new[] { "Aliens" }, r.Select(x => x.Title));
+            Assert.Equal("movie", r[0].MediaType);
+            Assert.Equal(new[] { "/api/v1/movie/348/recommendations?page=1", "/api/v1/movie/348/similar?page=1" }, stub.Asked);
+        }
+
+        [Fact]
+        public async Task Recommendations_fall_back_to_similar_when_recommendations_fail()
+        {
+            var stub = new Stub();
+            stub.Answers["/api/v1/tv/95396/similar?page=1"] = @"{""results"":[{""id"":1,""name"":""Mr. Robot"",""firstAirDate"":""2015-06-24""}]}";
+            var r = await Service(stub).GetRecommendationsAsync(95396, "tv");
+            Assert.Equal(new[] { "Mr. Robot" }, r.Select(x => x.Title));
+            Assert.Equal("tv", r[0].MediaType);
+        }
+
+        [Fact]
+        public async Task Similar_is_not_asked_when_there_are_recommendations()
+        {
+            var stub = new Stub();
+            stub.Answers["/api/v1/movie/348/recommendations?page=1"] = Similar;
+            Assert.Single(await Service(stub).GetRecommendationsAsync(348, "movie"));
+            Assert.Single(stub.Asked);
         }
     }
 }
