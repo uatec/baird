@@ -48,11 +48,11 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Providers_row_has_the_five_in_order()
+        public async Task Providers_row_has_the_six_in_order()
         {
             var (home, _) = await Shown(FullSeerr());
             var row = home.CurrentRows().Single(r => r.Title == "Providers");
-            Assert.Equal(new[] { "provider:netflix", "provider:disney", "provider:iplayer", "provider:itvx", "provider:channel4" }, row.Cards.Select(c => c.Id));
+            Assert.Equal(new[] { "provider:netflix", "provider:disney", "provider:iplayer", "provider:itvx", "provider:channel4", "provider:prime" }, row.Cards.Select(c => c.Id));
             Assert.Equal(CardShape.Circle, row.Shape);
             Assert.Equal("Apps", row.Eyebrow);
         }
@@ -67,7 +67,7 @@ namespace Baird.Tests.NewUi
             var home = new HomeScreen(ctx);
             await home.LoadAsync();
             Dispatcher.UIThread.RunJobs();
-            Assert.Contains(home.CurrentRows(), r => r.Title == "Providers" && r.Cards.Count == 5);
+            Assert.Contains(home.CurrentRows(), r => r.Title == "Providers" && r.Cards.Count == 6);
         }
 
         [AvaloniaFact]

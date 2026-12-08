@@ -20,6 +20,7 @@ namespace Baird.NewUi.Model
             new Provider("iplayer", "BBC iPlayer", "BBC iPlayer", 38, Color.Parse("#1B0B2E"), Color.Parse("#0A0A0A"), Color.Parse("#FF4C98"), "iPlayer", Color.Parse("#FFFFFF")),
             new Provider("itvx", "ITVX", "ITVX", 41, Color.Parse("#101828"), Color.Parse("#05070C"), Color.Parse("#DEEB52"), "ITVX", Color.Parse("#DEEB52")),
             new Provider("channel4", "Channel 4", "Channel 4", 103, Color.Parse("#1E1E1E"), Color.Parse("#0A0A0A"), Color.Parse("#AAFF89"), "4", Color.Parse("#FFFFFF")),
+            new Provider("prime", "Prime Video", "Prime Video", 9, Color.Parse("#0F171E"), Color.Parse("#0F171E"), Color.Parse("#1A98FF"), "prime", Color.Parse("#1A98FF")),
         };
 
         public static Provider? ByKey(string key) => All.FirstOrDefault(p => p.Key == key);
