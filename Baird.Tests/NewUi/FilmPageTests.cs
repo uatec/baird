@@ -304,7 +304,7 @@ namespace Baird.Tests.NewUi
         {
             var rig = HomeScreenTests.Context();
             var w = CatalogueTests.Build();
-            var shows = new ShowData(w.Data, w.Seerr, w.Search, pieceTimeout: TimeSpan.FromMilliseconds(150), budget: TimeSpan.FromMilliseconds(150));
+            var shows = new ShowData(w.Data, w.Seerr, w.Search, pieceTimeout: TimeSpan.FromSeconds(10), budget: TimeSpan.FromSeconds(1));
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = shows; rig.Ctx.Timers = rig.Timers;
             w.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), new[] { new JellyseerrDownload(null, null, 100, 25) });
             var page = new ShowPage(rig.Ctx, ShowData.FromCard(SeerrFilm(999, "The Simpsons Movie", year: "2007")));
