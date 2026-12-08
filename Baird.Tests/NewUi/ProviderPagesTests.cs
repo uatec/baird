@@ -889,6 +889,78 @@ namespace Baird.Tests.NewUi
             Assert.Empty(rig.Toasts);
         }
 
+        /// <summary>Runs the UI until <paramref name="done"/> holds (or fails the test after <paramref name="ms"/>).</summary>
+        private static async Task Until(Func<bool> done, int ms = 3000)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(ms);
+            while (!done())
+            {
+                Assert.True(DateTime.UtcNow < until, "timed out waiting");
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+        }
+
+        [AvaloniaFact]
+        public async Task Add_on_a_seerr_title_already_on_the_watchlist_keeps_it_there()
+        {
+            var watchlist = new HomeDataTests.Watchlist();
+            await watchlist.AddAsync("ip-simp"); // iPlayer's copy is on the watchlist already, but Seerr's card doesn't know it
+            var w = CatalogueTests.BuildWith(watchlist);
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Shows = w.Shows;
+            var simpsons = new HomeCard(CardKind.Series, "tmdb:tv:456", "The Simpsons", "1989", null, null, null, "Seerr", PlayVia.None);
+            var page = await PageOf(Providers.ByKey("iplayer")!, rig.Ctx, new FakeRows(new ProviderRow("Trending on BBC iPlayer", new[] { simpsons }, ProviderRowKind.Trending)));
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Right, false);
+            Assert.Equal("+ Add", Words(page.LitElement));
+            page.OnAction(UiAction.Ok, false);
+            Assert.Equal("…", Words(page.LitElement)); // the press shows while the title is looked up
+            await Until(() => Words(page.LitElement) != "…");
+            Assert.True(w.Data.IsOnWatchlist("ip-simp")); // not taken off
+            Assert.Equal("✓ Added", Words(page.LitElement));
+            Assert.Empty(rig.Toasts);
+            page.OnAction(UiAction.Ok, false); // now it says so, a press takes it off
+            await Until(() => !w.Data.IsOnWatchlist("ip-simp"));
+            await Until(() => Words(page.LitElement) == "+ Add");
+        }
+
+        [AvaloniaFact]
+        public async Task A_seerr_title_with_no_copy_restores_the_add_label()
+        {
+            var w = CatalogueTests.BuildWith(new HomeDataTests.Watchlist());
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Shows = w.Shows;
+            var nowhere = new HomeCard(CardKind.Series, "tmdb:tv:95396", "Severance", "2022", null, null, null, "Seerr", PlayVia.None);
+            var page = await PageOf(Providers.ByKey("iplayer")!, rig.Ctx, new FakeRows(new ProviderRow("Trending on BBC iPlayer", new[] { nowhere }, ProviderRowKind.Trending)));
+            page.OnAction(UiAction.Up, false);
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.Ok, false);
+            Assert.Equal("…", Words(page.LitElement));
+            await Until(() => rig.Toasts.Count > 0);
+            Assert.Equal("+ Add", Words(page.LitElement));
+        }
+
+        [AvaloniaFact]
+        public async Task Play_pause_on_a_lit_button_or_menu_word_does_what_ok_does()
+        {
+            var rig = HomeScreenTests.Context();
+            var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
+            page.OnAction(UiAction.Right, false); // cw2
+            page.OnAction(UiAction.Up, false);
+            Assert.True(page.OnAction(UiAction.PlayPause, false));
+            Assert.Equal("http://stream/cw2", rig.Engine.Plays.Single().Url);
+
+            var rig2 = HomeScreenTests.Context();
+            var page2 = await Page(rig2.Ctx, new FakeRows(NetflixRows()));
+            page2.OnAction(UiAction.Up, false);
+            page2.OnAction(UiAction.Up, false);
+            page2.OnAction(UiAction.Right, false);
+            Assert.Equal("TV Shows", Words(page2.LitElement));
+            Assert.True(page2.OnAction(UiAction.PlayPause, false));
+            Assert.Equal("TV Shows", rig2.Ctx.Nav.State.Pages[^1].Title);
+        }
+
         [AvaloniaFact]
         public async Task Buttons_left_with_none_after_the_rows_change_give_way_to_the_rows()
         {
@@ -995,6 +1067,28 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_live_page_with_nothing_says_nothing_on_live_right_now()
+        {
+            var itvx = Providers.ByKey("itvx")!;
+            var route = new PageRef(NewUiContext.ProviderPage, new ProviderPageParams("itvx", ProviderScope.For(MenuTarget.Live, itvx)), "Live");
+            var page = await Opened(HomeScreenTests.Context().Ctx, route, new ScopedRows(new()));
+            Assert.Contains(page.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Nothing on live right now" && t.IsEffectivelyVisible);
+        }
+
+        [AvaloniaFact]
+        public async Task A_my_list_page_left_empty_says_so_when_shown_again()
+        {
+            var scope = ProviderScope.For(MenuTarget.Watchlist, Netflix);
+            var rows = new Dictionary<string, ProviderRow[]> { [scope.Key] = new[] { new ProviderRow("My List", new[] { Playable("w1") }, ProviderRowKind.Genre) } };
+            var route = new PageRef(NewUiContext.ProviderPage, new ProviderPageParams("netflix", scope), "My List");
+            var page = await Opened(HomeScreenTests.Context().Ctx, route, new ScopedRows(rows));
+            Assert.Equal(new[] { "My List" }, page.RowTitles);
+            rows.Remove(scope.Key); // the last title taken off (on its page, then Back)
+            page.OnShow();
+            await Until(() => page.View.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "Nothing in My List yet" && t.IsEffectivelyVisible));
+        }
+
+        [AvaloniaFact]
         public async Task A_categories_page_keeps_its_pills_where_the_skin_lists_none()
         {
             var itvx = Providers.ByKey("itvx")!;
@@ -1037,6 +1131,38 @@ namespace Baird.Tests.NewUi
             Assert.Equal(2, made.Count); // the space was kept, not made again
             Assert.Equal(ProviderFocus.Menu, space.Focus);
             Assert.Equal("Films", Words(space.LitElement));
+        }
+
+        [AvaloniaFact]
+        public async Task Back_from_search_inside_a_space_lights_the_search_word()
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new FakeRows(NetflixRows()) });
+            var nav = rig.Ctx.Nav;
+            var made = new List<ProviderPage>();
+            var shell = new Baird.NewUi.Shell.Shell(new Baird.NewUi.Shell.ShellDeps(new Border(), nav, p => new FakeScreen(),
+                pr => ProviderPage.For(rig.Ctx, pr) is { } pp ? Remember(pp) : new FakeScreen(), o => new FakeScreen(), (_, _) => true, () => "x"));
+            IScreen Remember(ProviderPage pp) { made.Add(pp); return pp; }
+            new Window { Width = 1920, Height = 1080, Content = shell }.Show();
+            nav.OpenPage(new PageRef(NewUiContext.ProviderPage, "disney", "Disney+"));
+            Dispatcher.UIThread.RunJobs();
+            var space = made.Single();
+            await space.Loaded;
+            await Wait(200);
+            space.OnAction(UiAction.Back, false); // past the opening (if it plays)
+            space.OnAction(UiAction.Up, false);
+            space.OnAction(UiAction.Up, false);
+            space.OnAction(UiAction.Right, false);
+            Assert.Equal("SEARCH", Words(space.LitElement));
+            space.OnAction(UiAction.Ok, false);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(NewUiContext.ProviderSearchPage, nav.State.Pages[^1].Name);
+            nav.Back();
+            await Until(() => nav.State.Pages.Count == 1);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(made); // the space was kept, not made again
+            Assert.Equal(ProviderFocus.Menu, space.Focus);
+            Assert.Equal("SEARCH", Words(space.LitElement));
         }
 
         [AvaloniaFact]

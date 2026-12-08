@@ -155,7 +155,12 @@ namespace Baird.NewUi.Screens
             _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {
-                Text = scope?.Kind is { } kind && kind != MenuTarget.Home ? $"Nothing in {scopeName} yet" : $"Nothing to show from {p.Name} yet",
+                Text = scope?.Kind switch
+                {
+                    MenuTarget.Live => "Nothing on live right now",
+                    { } kind when kind != MenuTarget.Home => $"Nothing in {scopeName} yet",
+                    _ => $"Nothing to show from {p.Name} yet",
+                },
                 FontSize = T.Body,
                 Foreground = T.Text2,
                 IsVisible = false,
@@ -394,7 +399,11 @@ namespace Baird.NewUi.Screens
             _browser.View.IsVisible = !none;
         }
 
-        /// <summary>Shown again (back from a show page or the video): Continue watching may have moved on; the lit card stays lit.</summary>
+        /// <summary>
+        /// Shown again (back from a show page or the video): Continue watching may have moved on; the lit card stays lit. An empty
+        /// answer keeps what's shown rather than blank the page, except on the watchlist's page, where it means the last title
+        /// was taken off.
+        /// </summary>
         private async Task RefreshAsync()
         {
             if (_ctx.Providers is not { } data) return;
@@ -403,7 +412,7 @@ namespace Baird.NewUi.Screens
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} refresh failed: {ex.Message}"); return; }
             Dispatcher.UIThread.Post(() =>
             {
-                if (rows.Count == 0) return; // keep what's shown rather than blank the page
+                if (rows.Count == 0 && _scope?.Kind != MenuTarget.Watchlist) return;
                 Show(rows);
                 ShowEmpty();
             });
@@ -455,7 +464,7 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>A key with the hero's buttons or the menu lit: ◂ ▸ along them, ▴ up to the menu, ▾ back down (through the
-        /// buttons, if the hero has any), Back to the rows, OK does what the lit one says.</summary>
+        /// buttons, if the hero has any), Back to the rows, OK (or Play/Pause) does what the lit one says.</summary>
         private bool OnHeaderAction(UiAction a)
         {
             var inMenu = _focus == ProviderFocus.Menu;
@@ -476,7 +485,7 @@ namespace Baird.NewUi.Screens
                 case UiAction.Back:
                     FocusOn(ProviderFocus.Rows); // the card that was lit, lit again
                     return true;
-                case UiAction.Ok:
+                case UiAction.Ok or UiAction.PlayPause:
                     if (inMenu) OpenMenu(_menu[_menuAt].Item);
                     else if (Buttons() is { Count: > 0 } b) Press(b[Math.Min(_button, b.Count - 1)]);
                     return true;
@@ -533,8 +542,10 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// Adds the card's title to the watchlist, or takes it off, and relabels the button. A title Seerr found (no copy of its own
-        /// to add) is looked up first, as its page would be inside this provider (the provider's copy first); that's kept for the
-        /// card, so its hero says "✓ Added" when drawn again. A press while one is still going is ignored.
+        /// to add) is looked up first, as its page would be inside this provider (the provider's copy first), the button reading
+        /// "…" meanwhile; that's kept for the card, so its hero says "✓ Added" when drawn again. The press means "make it what the
+        /// button didn't say": if the title already is (a Seerr card's "+ Add" over a copy that's on the watchlist), it's only
+        /// relabelled, never toggled back. A press while one is still going is ignored.
         /// </summary>
         private async Task ToggleWatchlistAsync(HomeCard card)
         {
@@ -543,8 +554,10 @@ namespace Baird.NewUi.Screens
             try
             {
                 var title = TitleOf(card);
+                var showedOn = WatchlistButtonSays() is { } words ? words == ProviderHero.WatchlistLabel(_skin, true) : OnWatchlist(card);
                 if (title.Best == null)
                 {
+                    RelabelWatchlist(card, Resolving);
                     try
                     {
                         var details = await shows.DetailsAsync(title with { PreferService = _p.Service });
@@ -553,20 +566,50 @@ namespace Baird.NewUi.Screens
                     }
                     catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} failed: {ex.Message}"); }
                 }
-                if (title.Best == null) { _ctx.Toast($"Baird can't find a copy of {card.Label} to add to the watchlist."); return; }
+                if (title.Best == null)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        RelabelWatchlist(card, ProviderHero.WatchlistLabel(_skin, showedOn));
+                        _ctx.Toast($"Baird can't find a copy of {card.Label} to add to the watchlist.");
+                    });
+                    return;
+                }
                 var was = shows.InWatchlist(title);
+                if (was != showedOn)
+                {
+                    // Already what the press asked for (the button spoke for the card before its copy was known): say so, change nothing.
+                    await Dispatcher.UIThread.InvokeAsync(() => RelabelWatchlist(card, ProviderHero.WatchlistLabel(_skin, was)));
+                    return;
+                }
                 bool now;
                 try { now = await shows.ToggleWatchlistAsync(title); }
                 catch (Exception ex) { Console.WriteLine($"[Provider] watchlist {card.Label} failed: {ex.Message}"); now = was; }
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (now == was) { _ctx.Toast(was ? $"Baird couldn't take {card.Label} off the watchlist." : $"Baird can't add {card.Label} to the watchlist."); return; }
-                    if (_browser.LitCard?.Id != card.Id) return; // moved on meanwhile: the next hero reads it afresh
-                    if (ProviderHero.WatchlistLabel(_skin, now) is not { } label) return;
-                    foreach (var b in Buttons()) if (b.Kind == HeroButton.Watchlist) ProviderHero.Relabel(b.View, label);
+                    RelabelWatchlist(card, ProviderHero.WatchlistLabel(_skin, now));
+                    if (now == was) _ctx.Toast(was ? $"Baird couldn't take {card.Label} off the watchlist." : $"Baird can't add {card.Label} to the watchlist.");
                 });
             }
             finally { _toggling = false; }
+        }
+
+        /// <summary>What the watchlist button reads while a Seerr title is looked up.</summary>
+        internal const string Resolving = "…";
+
+        /// <summary>The words on the hero's watchlist button now; null if it has none.</summary>
+        private string? WatchlistButtonSays()
+        {
+            foreach (var b in Buttons())
+                if (b.Kind == HeroButton.Watchlist && b.View is Border { Child: TextBlock words }) return words.Text;
+            return null;
+        }
+
+        /// <summary>Relabels the hero's watchlist button, if the card it's for is still lit (else the next hero reads it afresh).</summary>
+        private void RelabelWatchlist(HomeCard card, string? label)
+        {
+            if (label == null || _browser.LitCard?.Id != card.Id) return;
+            foreach (var b in Buttons()) if (b.Kind == HeroButton.Watchlist) ProviderHero.Relabel(b.View, label);
         }
 
         /// <summary>
