@@ -573,9 +573,23 @@ namespace Baird.Tests.NewUi
             var home = new HomeData(null!, null!, fake);
             var rows = await MenuData(home, fake).RowsAsync(Itvx, ProviderScope.For(MenuTarget.Categories, Itvx));
             Assert.Equal(ProviderRowKind.CategoryPills, rows[0].Kind);
-            Assert.Equal(CategoryPillsSource.Categories.Select(c => c.Label), rows[0].Cards.Select(c => c.Label));
+            Assert.Equal(new[] { "Featured", "Drama", "Comedy", "Documentaries", "Films", "Kids" }, rows[0].Cards.Select(c => c.Label)); // no BBC brands
+            var kids = ProviderScope.Of(rows[0].Cards.Single(c => c.Label == "Kids"))!;
+            Assert.Equal(("category:kids", (int?)10751), (kids.Key, kids.Genre));
             Assert.Equal(new[] { "Trending on ITVX", "New on ITVX" }, rows.Skip(1).Take(2).Select(r => r.Title)); // then Featured: the space's own rows
             Assert.Empty(await new CategoryPillsSource().RowsAsync(Netflix, ProviderScope.For(MenuTarget.Categories, Netflix), default)); // no Categories in its menu
+
+            var c4 = Assert.Single(await new CategoryPillsSource().RowsAsync(Channel4, ProviderScope.For(MenuTarget.Categories, Channel4), default));
+            Assert.Contains(c4.Cards, c => c.Label == "Kids");
+            Assert.DoesNotContain(c4.Cards, c => c.Label is "CBBC" or "CBeebies");
+            var iplayer = Assert.Single(await new CategoryPillsSource().RowsAsync(IPlayer, default)); // iPlayer keeps its own
+            Assert.Contains(iplayer.Cards, c => c.Label == "CBBC");
+            Assert.DoesNotContain(iplayer.Cards, c => c.Label == "Kids");
+
+            // A Kids page asks for the series genre for series, as the other kids pills do.
+            var (s, f) = Seerr();
+            Assert.NotEmpty(await s.RowsAsync(Channel4, kids, default));
+            Assert.All(f.Asked, a => Assert.Equal(a.Type == "tv" ? 10762 : 10751, a.Genre));
         }
     }
 }

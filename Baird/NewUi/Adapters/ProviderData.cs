@@ -53,7 +53,7 @@ namespace Baird.NewUi.Adapters
         public static ProviderScope? Of(HomeCard card) => card.Kind switch
         {
             CardKind.Brand => BrandTilesSource.Brands.FirstOrDefault(b => b.Scope.Key == card.Id).Scope,
-            CardKind.Category => CategoryPillsSource.Categories.FirstOrDefault(c => c.Id == card.Id).Scope,
+            CardKind.Category => CategoryPillsSource.Categories.Append(CategoryPillsSource.Kids).FirstOrDefault(c => c.Id == card.Id).Scope,
             _ => null,
         };
     }
@@ -139,7 +139,8 @@ namespace Baird.NewUi.Adapters
     }
 
     /// <summary>
-    /// iPlayer's category pills (no network needed), and the same pills atop the Categories page of any space whose menu has one.
+    /// iPlayer's category pills (no network needed), and the same pills (Kids for CBBC and CBeebies) atop the Categories page of
+    /// any space whose menu has one.
     /// Featured is the whole page; the others are a TMDB genre (CBBC and CBeebies the Kids & family one), Films is films only.
     /// (No Sport: TMDB has no sport genre to choose it by.)
     /// </summary>
@@ -157,6 +158,13 @@ namespace Baird.NewUi.Adapters
             ("category:cbeebies", "CBeebies", new("category:cbeebies", KidsGenre, null, null)),
         };
 
+        /// <summary>Other spaces' one pill in place of CBBC and CBeebies (the BBC's own brands): the Kids & family genre.</summary>
+        public static (string Id, string Label, ProviderScope? Scope) Kids { get; } = ("category:kids", "Kids", new("category:kids", KidsGenre, null, null));
+
+        /// <summary>The pills a space shows: iPlayer's own, or for any other the same with Kids for CBBC and CBeebies.</summary>
+        public static IReadOnlyList<(string Id, string Label, ProviderScope? Scope)> For(Provider p) => p.Key == "iplayer" ? Categories
+            : Categories.Where(c => c.Id is not ("category:cbbc" or "category:cbeebies")).Append(Kids).ToList();
+
         public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) =>
             Task.FromResult(p.Key != "iplayer" ? Array.Empty<ProviderRow>() : Pills(p));
 
@@ -166,7 +174,7 @@ namespace Baird.NewUi.Adapters
 
         private static IReadOnlyList<ProviderRow> Pills(Provider p) => new[]
         {
-            new ProviderRow("Categories", Categories.Select(c => new HomeCard(CardKind.Category, c.Id, c.Label, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.CategoryPills),
+            new ProviderRow("Categories", For(p).Select(c => new HomeCard(CardKind.Category, c.Id, c.Label, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.CategoryPills),
         };
     }
 
