@@ -342,6 +342,63 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { 4 }, asked.Seasons);
         }
 
+        /// <summary>A show on ITVX (listed a season at a time) with three seasons: only the first is listed when the page opens.</summary>
+        private static async Task<(Rig Rig, string Ref, CatalogueTests.Library Browser)> LazyShowAsync()
+        {
+            var browser = new CatalogueTests.Library(ItvxProvider.SourceName);
+            browser.Items.Add(CatalogueTests.Item("show", "Lazy Show", source: ItvxProvider.SourceName, type: MediaType.Brand));
+            browser.Children["show"] = Enumerable.Range(1, 3).Select(n => CatalogueTests.Item($"show-s{n}", $"Season {n}", source: ItvxProvider.SourceName, type: MediaType.Brand)).ToList();
+            for (var n = 1; n <= 3; n++)
+                browser.Children[$"show-s{n}"] = new() { CatalogueTests.Item($"s{n}e1", $"Episode {n}.1", source: ItvxProvider.SourceName), CatalogueTests.Item($"s{n}e2", $"Episode {n}.2", source: ItvxProvider.SourceName) };
+            var rig = Build(null, browser);
+            var results = await SearchAsync(rig, 1, "lazy show");
+            return (rig, RefOf(results, "Lazy Show"), browser);
+        }
+
+        [Fact]
+        public async Task Season_request_lists_then_resends_the_page()
+        {
+            var (rig, @ref, browser) = await LazyShowAsync();
+            var before = await ShowAsync(rig, 2, @ref);
+            var seasons = before.GetProperty("seasons").EnumerateArray().ToList();
+            Assert.False(seasons[0].GetProperty("pending").GetBoolean());
+            Assert.True(seasons[2].GetProperty("pending").GetBoolean());
+            Assert.Empty(seasons[2].GetProperty("episodes").EnumerateArray());
+
+            await rig.App.HandleAsync(rig.Link, new SeasonRequest(3, @ref, 3));
+            var after = rig.Link.Last("show", 3);
+            Assert.True(after.GetProperty("done").GetBoolean());
+            Assert.Equal(@ref, after.GetProperty("ref").GetString());           // the same page
+            var filled = after.GetProperty("seasons").EnumerateArray().Single(x => x.GetProperty("number").GetInt32() == 3);
+            Assert.False(filled.GetProperty("pending").GetBoolean());
+            Assert.Equal(2, filled.GetProperty("episodes").GetArrayLength());
+            Assert.True(after.GetProperty("seasons").EnumerateArray().Single(x => x.GetProperty("number").GetInt32() == 2).GetProperty("pending").GetBoolean()); // only the one asked for
+        }
+
+        [Fact]
+        public async Task Season_request_is_idempotent()
+        {
+            var (rig, @ref, browser) = await LazyShowAsync();
+            await ShowAsync(rig, 2, @ref);
+            await rig.App.HandleAsync(rig.Link, new SeasonRequest(3, @ref, 3));
+            var calls = browser.ChildrenCalls;
+            await rig.App.HandleAsync(rig.Link, new SeasonRequest(4, @ref, 3));
+            var again = rig.Link.Last("show", 4);
+            Assert.True(again.GetProperty("done").GetBoolean());
+            Assert.Equal(2, again.GetProperty("seasons")[2].GetProperty("episodes").GetArrayLength());
+            Assert.Empty(rig.Link.Of("done", 4));                                // not an error
+            Assert.Equal(calls, browser.ChildrenCalls);
+        }
+
+        [Fact]
+        public async Task Unknown_ref_is_out_of_date()
+        {
+            var rig = Build();
+            var done = await DoneAsync(rig, new SeasonRequest(1, "nonexistent", 2), 1);
+            Assert.False(done.GetProperty("ok").GetBoolean());
+            Assert.Equal(PhoneApp.OutOfDate, done.GetProperty("message").GetString());
+        }
+
         [Fact]
         public async Task Watchlist_says_the_same_from_a_show_and_an_episode()
         {
@@ -375,7 +432,7 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public async Task Unknown_ref_is_out_of_date()
+        public async Task Season_request_with_an_unknown_ref_is_out_of_date()
         {
             var rig = Build();
             foreach (var (request, id) in new (RemoteCommand, int)[]

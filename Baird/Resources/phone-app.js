@@ -344,6 +344,13 @@
     if (!page.id && !page.show) page.error = "Not connected to Baird — reconnecting…";
   }
 
+  /** A season chip that reads "–": asks Baird to list it; the page comes back whole (same ref, same chip and scroll). */
+  function loadSeason(ref, number) {
+    page.done = false;
+    page.id = request({ t: "season", ref: ref, number: number }, { kind: "show" }, true);
+    if (!page.id) { page.done = true; toast("Not connected to Baird — try again in a moment."); }
+  }
+
   /** Back to the results as they were (results and scroll kept). */
   function closePage() {
     page = null;
@@ -519,13 +526,18 @@
       for (const x of seasons) {
         const chip = el("button", (x.number === page.season ? "on" : "") + (x.missing ? " missing" : ""), x.label);
         chip.type = "button";
-        chip.addEventListener("click", () => { page.season = x.number; renderPage(); });
+        chip.addEventListener("click", () => {
+          page.season = x.number;
+          if (x.pending && page.done) loadSeason(s.ref, x.number);
+          renderPage();
+        });
         chips.appendChild(chip);
       }
       body.appendChild(chips);
       requestAnimationFrame(() => { const on = chips.querySelector(".on"); if (on) chips.scrollLeft = on.offsetLeft - 16; });
     }
-    body.appendChild(el("div", "season-state", seasons.length > 1 ? season.state : season.label + " · " + season.state));
+    const state = season.pending && !page.done ? "Loading…" : season.state;
+    body.appendChild(el("div", "season-state", seasons.length > 1 ? state : season.label + " · " + state));
     // A missing season can be requested from here too, when the page offers Request.
     const req = (s.actions || []).find(a => a.id === "request" && a.enabled);
     if (season.missing && req) {

@@ -79,6 +79,7 @@ namespace Baird.NewUi.Remote
                 {
                     case SearchRequest s: await SearchAsync(link, s).ConfigureAwait(false); break;
                     case ShowRequest s: await ShowAsync(link, s).ConfigureAwait(false); break;
+                    case SeasonRequest n: await SeasonAsync(link, n).ConfigureAwait(false); break;
                     case PlayRequest p: Send(link, p.Id, await PlayAsync(p.Ref).ConfigureAwait(false)); break;
                     case ActionRequest a: Send(link, a.Id, await ActAsync(a).ConfigureAwait(false)); break;
                 }
@@ -96,6 +97,7 @@ namespace Baird.NewUi.Remote
             SearchRequest s => s.Id,
             ShowRequest s => s.Id,
             PlayRequest p => p.Id,
+            SeasonRequest n => n.Id,
             ActionRequest a => a.Id,
             _ => 0,
         };
@@ -193,6 +195,18 @@ namespace Baird.NewUi.Remote
             else Send(link, r.Id, new Outcome(false, OutOfDate));
         }
 
+        /// <summary>A season chip that reads "–": lists that season (if it isn't yet), then sends the page again under the same ref and id.</summary>
+        private async Task SeasonAsync(IPhoneLink link, SeasonRequest r)
+        {
+            if (!_refs.TryGet<TitleRef>(r.Ref, out var t) || t.Title.Kind == TitleKind.Episode)
+            {
+                Send(link, r.Id, new Outcome(false, OutOfDate));
+                return;
+            }
+            await _shows.EnsureSeasonListedAsync(t.Title, r.Number).ConfigureAwait(false);
+            await PageAsync(link, r.Id, r.Ref, t.Title, null).ConfigureAwait(false);
+        }
+
         /// <summary>The ref of a series' page reached from one of its episodes (kept apart from the search result's, which may know more).</summary>
         private string PageRef(CatalogueTitle series) =>
             _refs.Add(new TitleRef(series, CatalogueSearch.CardOf(series)), $"page:{CatalogueSearch.IdentityOf(series)}");
@@ -222,7 +236,7 @@ namespace Baird.NewUi.Remote
                 if (focused == null && focus?.Invoke(e) == true) focused = @ref;
                 return new PhoneEpisode(@ref, e.Number, e.Label, card.Sublabel, card.Progress, e.Watched, StateOf(e, card),
                     CardActionsOf(card).Select(Wire).OfType<PhoneAction>().ToList());
-            }).ToList())).ToList();
+            }).ToList(), s.Pending)).ToList();
             return new PhoneShow(pageRef, t.Name, t.Year, d.Summary, t.Synopsis, t.ImageUrl != null,
                 ShowActionsOf(d).Select(Wire).OfType<PhoneAction>().ToList(), seasons, focused, d.MissingSeasons.ToList());
         }

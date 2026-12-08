@@ -88,6 +88,10 @@ namespace Baird.Tests.Services
             var bare = Assert.IsType<ActionRequest>(RemoteProtocol.Parse("""{"t":"action","id":9,"ref":"r","action":"watchlist"}"""));
             Assert.False(bare.Confirmed); // not confirmed unless it says so
             Assert.Null(bare.Seasons);
+            Assert.Equal(new SeasonRequest(10, "r", 4), RemoteProtocol.Parse("""{"t":"season","id":10,"ref":"r","number":4}"""));
+            Assert.Null(RemoteProtocol.Parse("""{"t":"season","id":10,"ref":"r"}"""));            // no number
+            Assert.Null(RemoteProtocol.Parse("""{"t":"season","id":10,"ref":"r","number":-1}""")); // not a season
+            Assert.Null(RemoteProtocol.Parse("""{"t":"season","id":10,"ref":"r","number":"4"}""")); // not a number
         }
 
         [Theory]

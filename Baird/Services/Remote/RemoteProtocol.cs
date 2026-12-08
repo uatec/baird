@@ -37,6 +37,9 @@ namespace Baird.Services.Remote
     /// <summary>Play what a ref stands for on the TV.</summary>
     public sealed record PlayRequest(int Id, string Ref) : RemoteCommand;
 
+    /// <summary>List one season of a show page that reads "–" (a service that lists a season at a time); the page is sent again once it is.</summary>
+    public sealed record SeasonRequest(int Id, string Ref, int Number) : RemoteCommand;
+
     /// <summary>
     /// One of a title's actions ("watchlist", "request", "delete", ...). Destructive ones only happen when
     /// <paramref name="Confirmed"/>; <paramref name="Seasons"/> are the seasons a request asks for (null: all missing).
@@ -124,6 +127,10 @@ namespace Baird.Services.Remote
                         return TryId(root, out var shid) && TryRef(root, out var shref) ? new ShowRequest(shid, shref) : null;
                     case "play":
                         return TryId(root, out var pid) && TryRef(root, out var pref) ? new PlayRequest(pid, pref) : null;
+                    case "season":
+                        return TryId(root, out var seid) && TryRef(root, out var seref) && root.TryGetProperty("number", out var sen)
+                            && sen.ValueKind == JsonValueKind.Number && sen.TryGetInt32(out var senum) && senum >= 0
+                            ? new SeasonRequest(seid, seref, senum) : null;
                     case "action":
                         return ParseAction(root);
                     default:

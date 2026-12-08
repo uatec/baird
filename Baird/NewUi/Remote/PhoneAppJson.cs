@@ -18,7 +18,7 @@ namespace Baird.NewUi.Remote
 
     public sealed record PhoneEpisode(string Ref, int Number, string Label, string? Sub, double? Progress, bool Watched, string State, IReadOnlyList<PhoneAction> Actions);
 
-    public sealed record PhoneSeason(int Number, string Label, string State, bool Missing, IReadOnlyList<PhoneEpisode> Episodes);
+    public sealed record PhoneSeason(int Number, string Label, string State, bool Missing, IReadOnlyList<PhoneEpisode> Episodes, bool Pending = false);
 
     /// <summary>A show page. <paramref name="Ref"/> is the page's own title, for its actions (an episode result opens its series' page).</summary>
     public sealed record PhoneShow(string Ref, string Title, int? Year, string? Service, string? Synopsis, bool Art, IReadOnlyList<PhoneAction> Actions,
@@ -63,6 +63,7 @@ namespace Baird.NewUi.Remote
                 w.WriteString("label", season.Label);
                 w.WriteString("state", season.State);
                 w.WriteBoolean("missing", season.Missing);
+                w.WriteBoolean("pending", season.Pending);
                 w.WriteStartArray("episodes");
                 foreach (var e in season.Episodes)
                 {
