@@ -46,7 +46,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal("From the card.", d.Title.Synopsis);
         }
 
-        private static async Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> Open(HomeCard card, bool withDeleter = true, Action<CatalogueTests.World>? setup = null, bool awaitLoaded = true)
+        private static async Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> Open(HomeCard card, bool withDeleter = true, Action<CatalogueTests.World>? setup = null, bool awaitLoaded = true, string? prefer = null)
         {
             var rig = HomeScreenTests.Context();
             var w = CatalogueTests.Build();
@@ -54,7 +54,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.About = new AboutData(w.Seerr);
             setup?.Invoke(w);
             if (withDeleter) rig.Ctx.Deleter = new Deletion(w.Data, w.Seerr, w.Search);
-            var page = new ShowPage(rig.Ctx, ShowData.FromCard(card));
+            var page = new ShowPage(rig.Ctx, ShowData.FromCard(card) with { PreferService = prefer });
             if (awaitLoaded) await page.Loaded;
             return (page, rig, w);
         }
@@ -537,6 +537,56 @@ namespace Baird.Tests.NewUi
             var opened = rig.Ctx.Nav.State.Pages.Last();
             Assert.Equal("show", opened.Name);
             Assert.Equal("Alien 3", ((CatalogueTitle)opened.Params!).Name);
+        }
+
+        // ---- More like this inside a provider ----
+        private static Task<(ShowPage Page, HomeScreenTests.Rig Rig, CatalogueTests.World World)> OpenAlienInside(string service) =>
+            Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.Recommendations[348] = AlienLike, prefer: service);
+
+        [AvaloniaFact]
+        public async Task Inside_a_provider_recommendations_offer_nothing_to_request()
+        {
+            // Seerr's "not in your library" isn't "not on Disney+": inside a provider its suggestions never say Request.
+            var (page, _, _) = await OpenAlienInside("Disney+");
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(3, page.MoreLikeThis.Count);
+            Assert.DoesNotContain(Texts(page), t => t.Contains("Request"));
+        }
+
+        [AvaloniaFact]
+        public async Task Inside_a_provider_ok_on_a_recommendation_opens_it_inside_the_provider()
+        {
+            var (page, rig, _) = await OpenAlienInside("Disney+");
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Right, false);
+            page.OnAction(UiAction.Ok, false);
+            var opened = (CatalogueTitle)rig.Ctx.Nav.State.Pages.Last().Params!;
+            Assert.Equal("Alien 3", opened.Name);
+            Assert.Equal("Disney+", opened.PreferService);
+        }
+
+        [AvaloniaFact]
+        public async Task Inside_a_provider_hold_ok_on_a_recommendation_offers_no_request()
+        {
+            var (page, rig, _) = await OpenAlienInside("Disney+");
+            await page.MoreLoaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.HoldOk, false);
+            var card = Assert.IsType<HomeCard>(rig.Ctx.Nav.State.Overlay!.Params);
+            Assert.NotEqual("get", card.Badge);
+        }
+
+        [AvaloniaFact]
+        public async Task Inside_a_provider_its_icon_sits_below_the_clock_and_debug_line()
+        {
+            // The shell draws the clock at the top right (46 px down) and the debug line under it (86 px down).
+            var (page, _, _) = await OpenAlienInside("Disney+");
+            var icon = page.View.GetLogicalDescendants().OfType<Control>().Single(c => c.Name == "provider-icon:disney");
+            Assert.True(icon.Margin.Top >= 130, $"icon top {icon.Margin.Top} overlaps the clock/debug line");
         }
 
         // ---- Hold OK on Play ----

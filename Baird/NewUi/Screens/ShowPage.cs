@@ -70,6 +70,8 @@ namespace Baird.NewUi.Screens
         private readonly StackPanel _more = new() { Spacing = 24, IsVisible = false };
         private readonly StackPanel _moreTrack = new() { Orientation = Orientation.Horizontal, Spacing = 36, Margin = new Thickness(T.SafeX, 0, 0, 0) };
         public const string MoreHeader = "More like this";
+        /// <summary>Where a provider's icon sits on its show pages: below the shell's clock (46 px down) and debug line (86 px down).</summary>
+        private const double IconTop = 132;
         private IReadOnlyList<HomeCard> _moreCards = Array.Empty<HomeCard>();
         private IReadOnlyList<HomeCard>? _moreShown;
         private List<Card> _moreEls = new();
@@ -189,7 +191,7 @@ namespace Baird.NewUi.Screens
                 var icon = ProviderIcon.Create(_provider, 72);
                 icon.HorizontalAlignment = HorizontalAlignment.Right;
                 icon.VerticalAlignment = VerticalAlignment.Top;
-                icon.Margin = new Thickness(0, 56, T.SafeX, 0);
+                icon.Margin = new Thickness(0, IconTop, T.SafeX, 0); // under the shell's clock and debug line, not over them
                 _root.Children.Add(icon);
             }
             SetArt(title.ImageUrl);
@@ -580,13 +582,26 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>The More like this cards, made once for the answer (a rebuild of the page keeps them).</summary>
+        /// <summary>
+        /// A recommendation as shown inside a provider: Seerr's "not in your library" ("get") isn't "not on Disney+", and nothing is
+        /// requested inside a provider, so it carries no Request badge there. Outside a provider it's unchanged.
+        /// </summary>
+        private HomeCard Inside(HomeCard c) => _provider != null && c.Badge == "get" ? c with { Badge = null } : c;
+
+        /// <summary>OK on a recommendation: its page, inside the same provider when this page is in one.</summary>
+        private void OpenMore(HomeCard c)
+        {
+            if (_provider == null || _ctx.Shows == null) { _ctx.Activate(c); return; }
+            _ctx.OpenShow(Adapters.ShowData.FromCard(c) with { PreferService = _title.PreferService });
+        }
+
         private void RenderMore()
         {
             _more.IsVisible = _moreCards.Count > 0;
             if (ReferenceEquals(_moreShown, _moreCards)) return;
             _moreShown = _moreCards;
             _moreTrack.Children.Clear();
-            _moreEls = _moreCards.Select(c => new Card(c, CardShape.Poster)).ToList();
+            _moreEls = _moreCards.Select(c => new Card(Inside(c), CardShape.Poster)).ToList();
             foreach (var c in _moreEls) _moreTrack.Children.Add(c);
         }
 
@@ -921,7 +936,7 @@ namespace Baird.NewUi.Screens
                             if (_epEls.Count > 0) { _pos = (2, _memory.TryGetValue(RowKind.Episodes, out var m) ? Math.Min(m, _epEls.Count - 1) : 0); Draw(); }
                             break;
                         case RowKind.Episodes: Episode(_details.Seasons[_season].Episodes[_pos.Col]); break;
-                        case RowKind.More: if (_pos.Col < _moreCards.Count) _ctx.Activate(_moreCards[_pos.Col]); break;
+                        case RowKind.More: if (_pos.Col < _moreCards.Count) OpenMore(_moreCards[_pos.Col]); break;
                     }
                     return true;
                 case UiAction.HoldOk:
@@ -930,7 +945,7 @@ namespace Baird.NewUi.Screens
                         _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", EpisodeCard(_details.Seasons[_season].Episodes[_pos.Col])));
                     else if (_rows[_pos.Row] == RowKind.More)
                     {
-                        if (_pos.Col < _moreCards.Count) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", _moreCards[_pos.Col]));
+                        if (_pos.Col < _moreCards.Count) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", Inside(_moreCards[_pos.Col])));
                     }
                     else if (_details.Title.Kind == TitleKind.Film && _rows[_pos.Row] == RowKind.Buttons && _pos.Col < _buttons.Count
                         && _buttons[_pos.Col].Kind == Adapters.TitleActionKind.Play && _details.Title.Sources.Count > 0)
