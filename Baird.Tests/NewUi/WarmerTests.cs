@@ -215,6 +215,7 @@ namespace Baird.Tests.NewUi
             // A show page warms its seasons and its siblings, but not the siblings' seasons.
             var d = await rig.Shows.DetailsAsync(simpsons);
             rig.Warmer.From(new[] { severance, simpsons });
+            rig.Clock.Now += ShowData.AvailabilityFresh; // the sibling has something to learn again (a fresh one isn't queued at all)
             var before = rig.Queued.Count;
             rig.Warmer.ShowPageOpened(d);
             await rig.Queue.Idle.WaitAsync(Wait);
@@ -694,7 +695,7 @@ namespace Baird.Tests.NewUi
             screen.Ctx.Shows = shows;
             var severance = ShowData.FromCard(FromSeerr("tmdb:tv:95396"));
             Assert.True(await shows.EnsureFreshFromSeerrAsync(severance)); // Seerr's status learnt a minute ago (by warming)
-            rig.Clock.Now += TimeSpan.FromSeconds(61);
+            rig.Clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
 
             var page = new ShowPage(screen.Ctx, severance);
             await Settle(page);
@@ -822,6 +823,52 @@ namespace Baird.Tests.NewUi
             var later = await rig.Shows.DetailsAsync(severance, fresh: false);
             Assert.Contains(later.Title.Sources, s => s.Service == ItvxProvider.SourceName);
             Assert.Equal(searched, rig.Browser.SearchCalls);
+        }
+
+        [Fact]
+        public async Task Home_shown_again_queues_only_what_has_gone_stale_since()
+        {
+            using var rig = new Rig(costlyLane: true);
+            rig.Browser!.Items.Add(CatalogueTests.Item("itvx-sev", "Severance", source: ItvxProvider.SourceName, type: MediaType.Brand));
+            var severance = new CatalogueTitle("tmdb:tv:95396", TitleKind.Series, "Severance", null, null, null, Array.Empty<TitleSource>(), new SeerrRef(95396, "tv", 1));
+            var simpsons = ShowData.FromCard(FromSeerr("tmdb:tv:456"));
+            var home = new[] { severance, simpsons };
+
+            rig.Warmer.PageOpened("home", home, Array.Empty<CatalogueTitle>());
+            await rig.Queue.Idle.WaitAsync(Wait);
+            await rig.Costly!.Idle.WaitAsync(Wait);
+            var queued = rig.Queued.Count;
+
+            rig.Clock.Now += TimeSpan.FromMinutes(5);
+            rig.Warmer.PageOpened("home", home, Array.Empty<CatalogueTitle>()); // Home shown again, nothing new on it
+            Assert.Equal(queued, rig.Queued.Count);                     // nothing queued: the counter doesn't go back up
+            Assert.Equal(0, rig.Queue.Pending + rig.Costly.Pending);
+
+            rig.Clock.Now += ShowData.AvailabilityFresh;                 // half an hour on: availability is stale again, and is warmed again
+            rig.Warmer.PageOpened("home", home, Array.Empty<CatalogueTitle>());
+            Assert.Contains(rig.Keys.Skip(queued), k => k == "costly:" + Warmer.KeyOf(severance));
+            Assert.Contains(rig.Keys.Skip(queued), k => k == Warmer.KeyOf(severance));
+        }
+
+        [Fact]
+        public async Task A_title_on_a_browser_service_with_a_fresh_record_still_has_its_availability_warmed()
+        {
+            using var rig = new Rig(costlyLane: true);
+            rig.Browser!.Children["itvx-sev"] = new() { CatalogueTests.Item("itvx-sev-s1", "Series 1", source: ItvxProvider.SourceName, type: MediaType.Brand) };
+            rig.Browser.Children["itvx-sev-s1"] = new() { CatalogueTests.Item("itvx-sev-e1", "Good News About Hell", source: ItvxProvider.SourceName) };
+            var hit = new CatalogueTitle("Series:itvx-sev", TitleKind.Series, "Severance", null, null, null,
+                new[] { new TitleSource(ItvxProvider.SourceName, "itvx-sev", PlayVia.Browser) });   // a search hit on the service
+            rig.KeepFresh(hit, 1);
+
+            rig.Warmer.PageOpened("search", new[] { hit }, Array.Empty<CatalogueTitle>());
+            await rig.Queue.Idle.WaitAsync(Wait);
+            await rig.Costly!.Idle.WaitAsync(Wait);
+            var listed = rig.Browser.ChildrenCalls;
+            Assert.True(listed > 0);                                   // its seasons were listed by the warming
+
+            var d = await rig.Shows.DetailsAsync(hit);                 // so the page has them without asking the browser
+            Assert.Equal(listed, rig.Browser.ChildrenCalls);
+            Assert.Contains(d.Seasons, s => s.State is SeasonState.Available or SeasonState.Partial && s.Service == ItvxProvider.SourceName);
         }
 
         [Fact]

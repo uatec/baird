@@ -60,7 +60,7 @@ namespace Baird.Tests.NewUi
             var (w, shows, title, clock, queue, _, _) = await Setup(WarmMode.Run);
             using var _q = queue;
             await shows.LibrarySeasonsAsync(title);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             w.Jellyfin.Children["simp-s2"].Add(CatalogueTests.Item("s2e2", "Another"));
             var calls = w.Jellyfin.ChildrenCalls;
 
@@ -81,7 +81,7 @@ namespace Baird.Tests.NewUi
             var (w, shows, title, clock, queue, gate, timers) = await Setup(WarmMode.Run);
             using var _q = queue;
             await shows.LibrarySeasonsAsync(title);
-            clock.Now += TimeSpan.FromSeconds(61);
+            clock.Now += ShowData.AvailabilityFresh + TimeSpan.FromSeconds(1);
             w.Jellyfin.Children["simp-s2"].Add(CatalogueTests.Item("s2e2", "Another"));
             gate.Value = WarmMode.Paused;
             var calls = w.Jellyfin.ChildrenCalls;

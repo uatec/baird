@@ -32,8 +32,14 @@ namespace Baird.NewUi.Adapters
         /// <summary>How long a page may take to learn everything before it settles for what it has.</summary>
         public TimeSpan Budget { get; }
 
-        /// <summary>How long what was learnt of availability (Seerr status, a source's seasons) is fresh; after it, it is still served while it is refreshed.</summary>
-        public static readonly TimeSpan AvailabilityFresh = TimeSpan.FromSeconds(60);
+        /// <summary>
+        /// How long what was learnt of availability (Seerr status, a source's seasons, what a provider's search found) is fresh; after
+        /// it, it is still served while it is refreshed. Which services carry a title changes rarely, and a page being opened rechecks
+        /// anything older than <see cref="RevalidateAfter"/> anyway (<see cref="RevalidateAsync"/>).
+        /// </summary>
+        public static readonly TimeSpan AvailabilityFresh = TimeSpan.FromMinutes(30);
+        /// <summary>A page being opened rechecks, behind what it shows, what was learnt longer ago than this.</summary>
+        public static readonly TimeSpan RevalidateAfter = TimeSpan.FromSeconds(60);
         private readonly StaleCache<JellyseerrMediaStatus?> _statusCache;
         private readonly StaleCache<IReadOnlyList<LibrarySeason>> _seasonCache;
         /// <summary>The sources a search of one lane's providers found for a title (key: title|lane): so a page needn't search, and shows what was found at once.</summary>
@@ -200,6 +206,25 @@ namespace Baird.NewUi.Adapters
             var sink = RefreshSink;
             if (sink != null) sink(key, Run);
             else _ = Task.Run(() => Run(CancellationToken.None));
+        }
+
+        /// <summary>
+        /// For a page that has just opened: everything it shows that was learnt more than <see cref="RevalidateAfter"/> ago (Seerr's
+        /// status, its sources' seasons, each provider's search for it) is asked again in the background, through the
+        /// <see cref="RefreshSink"/>; each answer that lands raises <see cref="Changed"/>, so something that has become available turns
+        /// up on the page. Nothing is waited on but what isn't known at all. Never throws but for cancellation.
+        /// </summary>
+        public async Task RevalidateAsync(CatalogueTitle title, CancellationToken ct = default)
+        {
+            try
+            {
+                using (Recheck.Older(RevalidateAfter))
+                    await ComputeAsync(title, null, false, ct, new Outcome(), searchUnknown: false).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Console.WriteLine($"[ShowData] Rechecking {title.Name} failed: {ex.Message}");
+            }
         }
 
         /// <summary>Has this title's page already been worked out (or is it being)? (tests)</summary>
@@ -634,7 +659,7 @@ namespace Baird.NewUi.Adapters
             service == YouTubeService.SourceName ? WarmLane.YouTube : HomeData.ViaOf(service) == PlayVia.Browser ? WarmLane.Costly : WarmLane.Cheap;
 
         /// <summary>How old a provider's answer about a title may be before the warming asks that provider again.</summary>
-        public static readonly TimeSpan WarmFoundFor = TimeSpan.FromMinutes(10);
+        public static readonly TimeSpan WarmFoundFor = AvailabilityFresh;
 
         private static string FoundKey(CatalogueTitle t, string provider) => $"found:{t.Key}|{provider}";
 
@@ -729,7 +754,28 @@ namespace Baird.NewUi.Adapters
             }
         }
 
-        private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null)
+        /// <summary>
+        /// For the warmer, before queuing a title: is there anything for one lane's warming to learn? True when its kept record is missing
+        /// or stale (and the lane is the one that refreshes it), or what the lane says of where it can be watched (Seerr's status in the
+        /// cheap lane; its own sources' seasons, or each provider's search for a title with none) is missing or older than
+        /// <see cref="WarmFoundFor"/>. YouTube is never warmed. Reads only what is kept: no network.
+        /// </summary>
+        public bool NeedsWarming(CatalogueTitle t, WarmLane lane)
+        {
+            var kept = Kept(t);
+            var costlyOwn = t.Sources.Any(s => IsCostly(s.Service));
+            var refreshesRecord = lane == WarmLane.Cheap ? t.Sources.Count == 0 || !costlyOwn : t.Sources.Count > 0 && t.Sources.Any(s => LaneOf(s.Service) == WarmLane.Costly);
+            if (refreshesRecord && _store != null && (kept == null || !IsFresh(kept, t.Key))) return true;
+            if (t.Kind == TitleKind.Episode) return false;
+            bool Known<T>(StaleCache<T> cache, string key) => cache.TryGetAge(key, out _, out var age) && age < WarmFoundFor;
+            if (lane == WarmLane.Cheap && _seerr != null && (t.Seerr ?? kept?.Title.Seerr) is { } r && !Known(_statusCache, $"{r.MediaType}:{r.TmdbId}")) return true;
+            if (t.Sources.Count == 0)
+                return _data.Providers.Select(p => p.Name).Where(n => LaneOf(n) == lane).Any(n => !Known(_foundCache, FoundKey(t, n)));
+            return t.Kind == TitleKind.Series && t.Sources.Where(src => LaneOf(src.Service) == lane).Any(src => !Known(_seasonCache, KeyOf(src)));
+        }
+
+        /// <param name="searchUnknown">False (a recheck): providers with no kept answer for the title are not searched now.</param>
+        private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null, bool searchUnknown = true)
         {
             // Opened inside a provider: its sources first, here and again whenever sources are added, so Best, the season each source
             // wins (LibrarySeasonsAsync: the first source wins) and Merge's service all follow the provider.
@@ -753,7 +799,7 @@ namespace Baird.NewUi.Adapters
                             Refresh(key, async c => { if (await AskProviderAsync(owner, provider, c).ConfigureAwait(false) is not null) RaiseChanged(owner.Key, ShowChange.Availability); });
                         }
                     }
-                    else missing.Add(name);
+                    else if (searchUnknown) missing.Add(name);
                 }
                 if (kept.Count > 0) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).ToList() }).Preferring();
             }

@@ -472,7 +472,9 @@ namespace Baird.NewUi
             new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMinutes(1), DispatcherPriority.Background, (_, _) => guard.Check()).Start();
             if (bool.TryParse(config["BAIRD_FPS_PROBE"], out var fpsProbe) && fpsProbe)
                 AttachedToVisualTree += (_, e) => Diagnostics.FrameProbe.ForResourcesLog(TopLevel.GetTopLevel(this)!, crumbs).Start();   // opt-in: UI fps every 5 s with the keys/screens and busiest threads, once on screen
-            if (queueOverlay) _shell!.ShowDebug(() => $"⇣ {(_ctx.Work?.Pending ?? 0) + (_ctx.WorkCostly?.Pending ?? 0)}");   // BAIRD_QUEUE_OVERLAY=true: how many background jobs are queued
+            // BAIRD_QUEUE_OVERLAY=true: background jobs waiting or running. "media": titles' details, art and seasons, with what Seerr,
+            // Jellyfin and iPlayer say of them (one job per title); "availability": the browser services' searches and listings.
+            if (queueOverlay) _shell!.ShowDebug(() => $"media {_ctx.Work?.Pending ?? 0} · availability {_ctx.WorkCostly?.Pending ?? 0}");
             _cec = services.Cec;
             _life = new TvLifecycle(services.Cec, new PlaybackPausable(playback), saver, timers, () => DateTime.UtcNow, a => Dispatcher.UIThread.Post(a),
                 inputLock: bool.TryParse(config["BAIRD_ENABLE_INPUT_LOCK"], out var lockOn) && lockOn, stillWatching, new FileIdleState());

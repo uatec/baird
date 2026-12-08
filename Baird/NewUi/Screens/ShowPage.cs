@@ -69,6 +69,8 @@ namespace Baird.NewUi.Screens
         private IDisposable? _poll;
         private IDisposable? _rejoin;
         private int _rejoined;
+        /// <summary>The title as the page was opened with (before what was learnt of it): what a recheck searches for.</summary>
+        private readonly CatalogueTitle _opened;
         private readonly Adapters.ShowData? _shows;
         private readonly Action<string, Adapters.ShowData.ShowChange>? _onChanged;
         private bool _reloading, _reloadAgain;
@@ -103,7 +105,7 @@ namespace Baird.NewUi.Screens
 
         public ShowPage(NewUiContext ctx, CatalogueTitle title)
         {
-            _ctx = ctx; _title = title; _focusId = title.FocusItemId;
+            _ctx = ctx; _title = _opened = title; _focusId = title.FocusItemId;
             _provider = Providers.ForService(title.PreferService);
             if (_provider != null) _root.Background = Providers.BackgroundBrush(_provider);
             _onLibraryChanged = () => OnUi(() => { if (!_life.IsCancellationRequested) Loaded = LoadAsync(fresh: true); });
@@ -192,10 +194,13 @@ namespace Baird.NewUi.Screens
                         var gap = TimeSpan.FromTicks(Math.Min(RejoinMax.Ticks, RejoinAfter.Ticks << Math.Min(_rejoined, 8)));
                         _rejoin = _ctx.Timers.After(gap, () => { _rejoin = null; _rejoined++; Loaded = LoadAsync(again: true); });
                     }
-                    // Loaded: warm its seasons (the opening one first) and the pages beside it, once.
+                    // Loaded: warm its seasons (the opening one first) and the pages beside it, once; and recheck, behind what it shows,
+                    // whatever it showed that was learnt over a minute ago (what lands reaches the page through ShowData.Changed).
                     if (_warmed || _life.IsCancellationRequested) return;
                     _warmed = true;
                     _ctx.Warm?.ShowPageOpened(d);
+                    var opened = _opened with { Seerr = _opened.Seerr ?? d.Title.Seerr };
+                    _ = Task.Run(() => _ctx.Shows!.RevalidateAsync(opened, _life.Token));
                 });
             }
             catch (OperationCanceledException) { }
