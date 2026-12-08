@@ -167,6 +167,22 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Up_next_on_the_tv_says_a_videos_age_not_a_season()
+        {
+            // A YouTube channel's videos have no seasons to speak of: the TV's Up next card says how old the next one is.
+            var rig = new Rig();
+            var now = DateTimeOffset.UtcNow;
+            var videos = new[] { 1, 3 }.Select(n => new Episode(1, n, $"Video {n}", null, null, EpisodeState.Available,
+                new TitleSource("YouTube", $"yt{n}", PlayVia.Mpv, $"http://yt/{n}", Duration: TimeSpan.FromMinutes(12)), Published: now.AddDays(-n).AddHours(-1))).ToArray();
+            var title = new CatalogueTitle("Series:tomscott", TitleKind.Series, "Tom Scott", null, null, null, new[] { new TitleSource("YouTube", "tomscott", PlayVia.None) });
+            rig.Ctx.Follow(new ShowDetails(title, new[] { new Season(1, "All videos", SeasonState.Available, "YouTube", videos) }), "Tom Scott");
+            Assert.Equal(("Video 3", "3 days ago · 12 min"), rig.Ctx.FollowingInfo["yt3"]);
+
+            rig.Ctx.Follow(Show, "The Simpsons"); // a series' episode is still told by its season
+            Assert.Equal(("Episode 2", "Season 1, episode 2"), rig.Ctx.FollowingInfo["s1e2"]);
+        }
+
+        [Fact]
         public async Task Up_next_found_after_starting_is_taken_at_once()
         {
             var rig = new Rig();

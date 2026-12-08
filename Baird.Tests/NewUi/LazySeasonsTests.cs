@@ -144,6 +144,9 @@ namespace Baird.Tests.NewUi
             Assert.Same(card.Title, now.Title);
             var film = new HomeCard(CardKind.Film, "f", "Alien", "1979", null, null, null, "Jellyfin", PlayVia.Mpv);
             Assert.Same(film, film.AsEpisodeOfItsShow());                         // anything else is left as it is
+            // A YouTube video has no season or number to speak of: its channel, with its title (as it is) under it.
+            var video = new HomeCard(CardKind.Episode, "yt5", "1984. A year", "3 days ago · 12 min", null, null, null, "YouTube", PlayVia.Mpv, Show: "Tom Scott", Code: "S1 E5");
+            Assert.Equal(("Tom Scott", "1984. A year"), (video.AsEpisodeOfItsShow().Label, video.AsEpisodeOfItsShow().Sublabel));
         }
 
         [Fact]

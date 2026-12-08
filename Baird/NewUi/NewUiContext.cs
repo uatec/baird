@@ -35,7 +35,7 @@ namespace Baird.NewUi
         /// <summary>The episodes of the show being watched, in order (set by the show page), for "Up next".</summary>
         public IReadOnlyList<HomeCard> Following { get; set; } = Array.Empty<HomeCard>();
         /// <summary>The show those episodes belong to ("Up next in …", "Back to …"), and each episode's title and
-        /// "Season 1, episode 2 · 45 min" by card id.</summary>
+        /// "Season 1, episode 2 · 45 min" (a YouTube video: "3 days ago · 12 min") by card id.</summary>
         public string? FollowingShow { get; set; }
         /// <summary>Finds an episode's show and its episodes in order (for Up next when it wasn't started from the show page).</summary>
         public Func<HomeCard, System.Threading.Tasks.Task<(IReadOnlyList<HomeCard> Episodes, string Show)?>>? FindFollowing { get; set; }
@@ -63,19 +63,25 @@ namespace Baird.NewUi
         /// <summary>An episode of this show is about to play: its playable episodes, in order, become what Up next offers.</summary>
         public void Follow(ShowDetails details, string show)
         {
+            var now = Now();
             var playable = details.Seasons.SelectMany(s => s.Episodes).Where(x => x.State == EpisodeState.Available && x.Source != null).ToList();
             Following = playable.Select(e => ShowActions.EpisodeCard(details, e)).ToList();
             FollowingShow = show;
             FollowingDetails = details;
-            FollowingInfo = playable.Zip(Following).GroupBy(x => x.Second.Id).ToDictionary(g => g.Key, g => (EpisodeTitle(g.First().First), EpisodeMeta(g.First().First)));
+            FollowingInfo = playable.Zip(Following).GroupBy(x => x.Second.Id).ToDictionary(g => g.Key, g => (EpisodeTitle(g.First().First), EpisodeMeta(g.First().First, now)));
         }
 
         /// <summary>"The Variant" (the label without its number).</summary>
         private static string EpisodeTitle(Episode e) => e.Label.StartsWith($"{e.Number}. ", StringComparison.Ordinal) ? e.Label[$"{e.Number}. ".Length..] : e.Label;
 
-        /// <summary>"Season 1, episode 2 · 45 min".</summary>
-        private static string EpisodeMeta(Episode e) =>
-            $"Season {e.Season}, episode {e.Number}{(e.Source?.Duration is { TotalMinutes: >= 1 } d ? $" · {d.TotalMinutes:0} min" : "")}";
+        /// <summary>"Season 1, episode 2 · 45 min"; a YouTube video, which has no season to speak of, by its age: "3 days ago · 12 min".</summary>
+        private static string EpisodeMeta(Episode e, DateTimeOffset now)
+        {
+            var length = e.Source?.Duration is { TotalMinutes: >= 1 } d ? $" · {d.TotalMinutes:0} min" : "";
+            if (e.Source?.Service == Baird.Services.YouTubeService.SourceName)
+                return RelativeAge.Of(e.Published, now) is { } age ? age + length : length.TrimStart(' ', '·', ' ');
+            return $"Season {e.Season}, episode {e.Number}{length}";
+        }
 
         public HomeCard? NextEpisode()
         {

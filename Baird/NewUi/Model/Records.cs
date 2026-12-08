@@ -35,12 +35,17 @@ namespace Baird.NewUi.Model
 
         /// <summary>
         /// The card as Home shows an episode that is playing or was played: headed by its show, with "S1 E3 · Title" under it (the order
-        /// Continue watching uses), where a show page's card is the episode's own "3. Title". Other cards as they are.
+        /// Continue watching uses), where a show page's card is the episode's own "3. Title". A YouTube video (no season or number to
+        /// speak of) has just its title under its channel. Other cards as they are.
         /// </summary>
-        public HomeCard AsEpisodeOfItsShow() =>
-            Kind == CardKind.Episode && Show is { Length: > 0 } show && Code is { Length: > 0 } code
-                ? this with { Label = show, Sublabel = $"{code} \u00B7 {System.Text.RegularExpressions.Regex.Replace(Label, @"^\d+\.\s*", "")}" }
-                : this;
+        public HomeCard AsEpisodeOfItsShow()
+        {
+            if (Kind != CardKind.Episode || Show is not { Length: > 0 } show || Code is not { Length: > 0 } code) return this;
+            var title = Source == Baird.Services.YouTubeService.SourceName
+                ? Label
+                : $"{code} \u00B7 {System.Text.RegularExpressions.Regex.Replace(Label, @"^\d+\.\s*", "")}";
+            return this with { Label = show, Sublabel = title };
+        }
 
         /// <summary>The line under <see cref="Heading"/>: the episode's own title, when the heading is the show's.</summary>
         public string? Subheading => Heading != Label ? Label : null;
