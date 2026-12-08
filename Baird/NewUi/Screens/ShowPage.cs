@@ -39,6 +39,11 @@ namespace Baird.NewUi.Screens
 
         private readonly NewUiContext _ctx;
         private CatalogueTitle _title;
+        /// <summary>
+        /// The provider the page was opened inside (<see cref="CatalogueTitle.PreferService"/>), else null: its theme, its copy plays first,
+        /// a button that plays from elsewhere says where, and Seerr's requests and downloads are not offered.
+        /// </summary>
+        private readonly Provider? _provider;
         private bool _warmed;
         private ShowDetails? _details;
         private readonly Panel _root = new() { Background = Brushes.Black };
@@ -96,6 +101,8 @@ namespace Baird.NewUi.Screens
         public ShowPage(NewUiContext ctx, CatalogueTitle title)
         {
             _ctx = ctx; _title = title; _focusId = title.FocusItemId;
+            _provider = Providers.ForService(title.PreferService);
+            if (_provider != null) _root.Background = Providers.BackgroundBrush(_provider);
             _onLibraryChanged = () => OnUi(() => { if (!_life.IsCancellationRequested) Loaded = LoadAsync(fresh: true); });
             _ctx.LibraryChanged += _onLibraryChanged; // an episode deleted: its card goes
             // Warming or a background refresh learnt something new of this title: what's on screen catches up.
@@ -116,6 +123,14 @@ namespace Baird.NewUi.Screens
             Motion.Animate(_epTrack, Motion.Med);
             Motion.Animate(_tabs, Motion.Med);
             _root.Children.Add(_content);
+            if (_provider != null)
+            {
+                var icon = ProviderIcon.Create(_provider, 72);
+                icon.HorizontalAlignment = HorizontalAlignment.Right;
+                icon.VerticalAlignment = VerticalAlignment.Top;
+                icon.Margin = new Thickness(0, 56, T.SafeX, 0);
+                _root.Children.Add(icon);
+            }
             SetArt(title.ImageUrl);
             RenderBody();
             Loaded = LoadAsync();
@@ -361,7 +376,24 @@ namespace Baird.NewUi.Screens
             _ctx.Activate(EpisodeCard(e));
         }
 
-        private HomeCard EpisodeCard(Episode e) => Adapters.ShowActions.EpisodeCard(_details!, e);
+        private HomeCard EpisodeCard(Episode e)
+        {
+            var card = Adapters.ShowActions.EpisodeCard(_details!, e);
+            // Inside a provider, nothing is requested or downloaded: no badge says so.
+            return _provider != null && card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal)) ? card with { Badge = null } : card;
+        }
+
+        /// <summary>Seerr can take a request for this title from this page (never inside a provider).</summary>
+        private bool CanRequest => _provider == null && _ctx.Shows?.CanRequest == true && _title.Seerr != null;
+
+        /// <summary>
+        /// A play button's label inside a provider: as it is when it plays the provider's copy (or there is no provider), else where it
+        /// plays ("Play from your library", "Resume on BBC iPlayer").
+        /// </summary>
+        public static string PlayLabel(string label, string? bestService, Provider? provider) =>
+            provider == null || bestService == null || bestService == provider.Service ? label
+            : bestService == "Jellyfin" ? $"{label} from your library"
+            : $"{label} on {bestService}";
 
         /// <summary>The show's buttons (<see cref="Adapters.ShowActions"/> decides them) with what each does on the TV.</summary>
         private List<ButtonDef> Buttons()
@@ -369,10 +401,28 @@ namespace Baird.NewUi.Screens
             var d = _details;
             if (d == null) return new();
             var t = d.Title;
-            var canRequest = _ctx.Shows?.CanRequest == true && t.Seerr != null;
+            var canRequest = CanRequest && t.Seerr != null;
             var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
-            return Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now())
-                .Select(a => Button(a, d, inWatchlist == true)).ToList();
+            var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now());
+            if (_provider != null) actions = Inside(actions, t, _provider);
+            return actions.Select(a => Button(a, d, inWatchlist == true)).ToList();
+        }
+
+        /// <summary>
+        /// The buttons inside a provider: a play button says where it plays when that isn't the provider; nothing requested, downloading
+        /// or waiting in the library is offered; and when nothing can play, the last button says it isn't on the provider.
+        /// </summary>
+        private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p)
+        {
+            var list = actions
+                .Where(a => a.Kind is not (Adapters.TitleActionKind.Requested or Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard or Adapters.TitleActionKind.NotAvailable))
+                .Select(a => a.Kind == Adapters.TitleActionKind.Play
+                    ? a with { Label = PlayLabel(a.Label, a.Episode?.Source?.Service ?? a.Card?.Source ?? t.Best?.Service, p) }
+                    : a)
+                .ToList();
+            if (!list.Any(a => a.Kind is Adapters.TitleActionKind.Play or Adapters.TitleActionKind.Checking))
+                list.Add(new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0));
+            return list;
         }
 
         private ButtonDef Button(Adapters.TitleAction a, ShowDetails d, bool inWatchlist)
@@ -397,6 +447,7 @@ namespace Baird.NewUi.Screens
                 Adapters.TitleActionKind.Watchlist => new(a.Label, inWatchlist ? Icon.Check : Icon.Plus, a.Primary, ToggleWatchlist),
                 Adapters.TitleActionKind.Delete => new(a.Label, null, a.Primary, () => ItemActions.ConfirmDelete(_ctx, deleter!, a.Card!)),
                 Adapters.TitleActionKind.Discard => new(a.Label, null, a.Primary, () => ItemActions.ConfirmDiscard(_ctx, deleter!, a.Card!)),
+                _ when _provider is { } p => new(a.Label, null, a.Primary, () => _ctx.Toast($"{t.Name} isn't streaming on {p.Name} or anywhere else Baird knows.")),
                 _ => new(a.Label, null, a.Primary, () => _ctx.Toast($"{t.Name} isn't streaming anywhere Baird knows, and Seerr doesn't know it.")),
             };
         }
@@ -597,7 +648,7 @@ namespace Baird.NewUi.Screens
             var choices = new List<Choice>();
             var first = s.Episodes.FirstOrDefault(e => e.State == EpisodeState.Available && e.Source != null);
             if (first != null) choices.Add(new($"Play {s.Label.ToLowerInvariant()} from the start", first.Code, () => PlayEpisode(first)));
-            var canRequest = _ctx.Shows?.CanRequest == true && d.Title.Seerr != null && !Checking;
+            var canRequest = CanRequest && d.Title.Seerr != null && !Checking;
             if (canRequest && s.State == SeasonState.Missing) choices.Add(new($"Request {s.Label.ToLowerInvariant()}", $"{s.EpisodeCount} episodes", () => Request(new[] { s.Number })));
             var missing = d.MissingSeasons.ToList();
             if (canRequest && missing.Count > 1) choices.Add(new("Request all missing seasons", ShowDetails.Label(missing), () => Request(missing)));
@@ -615,12 +666,16 @@ namespace Baird.NewUi.Screens
             {
                 case EpisodeState.Available when e.Source != null: PlayEpisode(e); break;
                 case EpisodeState.Available: _ctx.Toast($"Seerr says {e.Code} is in your library, but Baird can't find it to play yet."); break;
+                case EpisodeState.Requested when _provider != null:
+                    _ctx.Toast($"{e.Code} isn't on {_provider.Name} right now.");
+                    break;
                 case EpisodeState.Requested:
                     _ctx.Toast(e.Download is { } d ? $"{e.Code} is downloading ({d * 100:0}%). It appears in Up next when it's ready." : $"{e.Code} is requested. It appears in Up next when it's ready.");
                     break;
                 default:
                     if (Checking) _ctx.Toast($"Still looking for {_title.Name} in your library…");
-                    else if (_ctx.Shows?.CanRequest == true && _title.Seerr != null) OpenRequest(e.Season, e.Number);
+                    else if (CanRequest) OpenRequest(e.Season, e.Number);
+                    else if (_provider != null) _ctx.Toast($"{e.Code} isn't on {_provider.Name} right now.");
                     else _ctx.Toast($"{e.Code} isn't streaming, and Baird can't find {_title.Name} in Seerr to request it.");
                     break;
             }

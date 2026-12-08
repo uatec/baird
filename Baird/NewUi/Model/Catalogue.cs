@@ -21,10 +21,22 @@ namespace Baird.NewUi.Model
     /// <summary>
     /// One show or film, whatever services carry it (results are grouped by title, not by provider).
     /// <see cref="Sources"/> is ordered best first: your own Jellyfin copy, then other players, then the browser services.
+    /// <see cref="PreferService"/>: opened inside that provider's page, whose copy comes first (<see cref="Preferring"/>).
     /// </summary>
     public sealed record CatalogueTitle(string Key, TitleKind Kind, string Name, int? Year, string? ImageUrl, string? Synopsis,
-        IReadOnlyList<TitleSource> Sources, SeerrRef? Seerr = null, string? Subtitle = null, string? FocusItemId = null)
+        IReadOnlyList<TitleSource> Sources, SeerrRef? Seerr = null, string? Subtitle = null, string? FocusItemId = null, string? PreferService = null)
     {
+        /// <summary>
+        /// Opened inside a provider's page (<see cref="PreferService"/>): a copy with that service's sources first, the rest in their
+        /// order, so <see cref="Best"/> (and the season a source wins) is the provider's whenever it has the title. Otherwise this title.
+        /// </summary>
+        public CatalogueTitle Preferring()
+        {
+            if (PreferService is not { } p) return this;
+            var ordered = Sources.Where(s => s.Service == p).Concat(Sources.Where(s => s.Service != p)).ToList();
+            return ordered.SequenceEqual(Sources) ? this : this with { Sources = ordered };
+        }
+
         public Availability Availability =>
             Sources.Count > 0 ? (Seerr?.Status == 4 && Kind == TitleKind.Series ? Availability.Partial : Availability.Play)
             : Seerr == null ? Availability.None
