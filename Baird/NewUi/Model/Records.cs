@@ -15,7 +15,7 @@ namespace Baird.NewUi.Model
             End <= Start ? 0 : Math.Clamp((now - Start).TotalSeconds / (End - Start).TotalSeconds, 0, 1);
     }
 
-    public enum CardKind { Episode, Film, Series, Channel, Provider }
+    public enum CardKind { Episode, Film, Series, Channel, Provider, Brand, Category }
 
     /// <summary>Where an item plays: in mpv (TvHeadend, Jellyfin, iPlayer, YouTube) or in the browser (Netflix, Disney+).</summary>
     public enum PlayVia { Mpv, Browser, None }

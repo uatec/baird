@@ -148,7 +148,7 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>
-        /// The rows as the space shows them: in its order (kinds it doesn't list go last, as they came), under its names (genre
+        /// The rows as the space shows them: in its order (kinds it doesn't list are left out), under its names (genre
         /// rows keep theirs), as wide 16:9 tiles (Top 10 as posters until it gets its own shape).
         /// </summary>
         private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
@@ -156,7 +156,7 @@ namespace Baird.NewUi.Screens
             int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
             _kindOf.Clear();
             var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
-            foreach (var r in rows.OrderBy(r => Rank(r.Kind))) // a stable sort: same-kind rows (genres) keep their order
+            foreach (var r in rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind))) // a stable sort: same-kind rows (genres) keep their order
             {
                 var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
                 if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first

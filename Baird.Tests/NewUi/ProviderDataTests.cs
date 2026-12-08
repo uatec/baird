@@ -23,7 +23,9 @@ namespace Baird.Tests.NewUi
 
         private sealed class Fake : IJellyseerrService
         {
-            public ConcurrentBag<(int Provider, string Type, string Sort, int? Genre, string? Cutoff)> Asked = new();
+            public ConcurrentBag<(int Provider, string Type, string Sort, int? Genre, string? Cutoff, int? Company)> Asked = new();
+            /// <summary>How many series each call finds (one, "Andor", unless set).</summary>
+            public int Series = 1;
             public int Calls, DiscoverCalls, InFlight, MaxInFlight;
             public bool Throw;
             /// <summary>A genre with neither films nor series (how Seerr's refused or timed-out discover call looks).</summary>
@@ -35,13 +37,13 @@ namespace Baird.Tests.NewUi
             public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
             public Task<IEnumerable<JellyseerrRequest>> GetRequestsAsync(CancellationToken ct = default) => Task.FromResult(Enumerable.Empty<JellyseerrRequest>());
             public Task<IEnumerable<JellyseerrSearchResult>> GetProviderTrendingAsync(int providerId, string mediaType, CancellationToken ct = default) =>
-                Ask(providerId, mediaType, "popularity.desc", null, null, false, ct);
-            public Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, CancellationToken ct = default) =>
-                Ask(providerId, mediaType, sortBy, genreId, releasedOnOrBefore, true, ct);
-            private async Task<IEnumerable<JellyseerrSearchResult>> Ask(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, bool counted, CancellationToken ct)
+                Ask(providerId, mediaType, "popularity.desc", null, null, null, false, ct);
+            public Task<IEnumerable<JellyseerrSearchResult>> GetProviderDiscoverAsync(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, int? companyId = null, CancellationToken ct = default) =>
+                Ask(providerId, mediaType, sortBy, genreId, releasedOnOrBefore, companyId, true, ct);
+            private async Task<IEnumerable<JellyseerrSearchResult>> Ask(int providerId, string mediaType, string sortBy, int? genreId, string? releasedOnOrBefore, int? companyId, bool counted, CancellationToken ct)
             {
                 Interlocked.Increment(ref Calls);
-                Asked.Add((providerId, mediaType, sortBy, genreId, releasedOnOrBefore));
+                Asked.Add((providerId, mediaType, sortBy, genreId, releasedOnOrBefore, companyId));
                 if (counted) Interlocked.Increment(ref DiscoverCalls);
                 var n = counted ? Interlocked.Increment(ref InFlight) : 0;
                 int seen; while ((seen = MaxInFlight) < n && Interlocked.CompareExchange(ref MaxInFlight, n, seen) != seen) { }
@@ -50,7 +52,7 @@ namespace Baird.Tests.NewUi
                 finally { if (counted) Interlocked.Decrement(ref InFlight); }
                 if (Throw) throw new InvalidOperationException("down");
                 if (genreId != null && genreId == EmptyGenre) return Array.Empty<JellyseerrSearchResult>();
-                return mediaType == "movie" ? new[] { R(1, "movie", "Alien") } : new[] { R(2, "tv", "Andor") };
+                return mediaType == "movie" ? new[] { R(1, "movie", "Alien") } : Series == 1 ? new[] { R(2, "tv", "Andor") } : Enumerable.Range(1, Series).Select(i => R(100 + i, "tv", $"Show {i}")).ToArray();
             }
         }
 
@@ -271,6 +273,145 @@ namespace Baird.Tests.NewUi
         {
             var data = new ProviderData(new IProviderRowSource[] { new Throws(), new Row(("Good", 1)) });
             Assert.Equal(new[] { "Good" }, (await data.RowsAsync(Netflix)).Select(r => r.Title));
+        }
+
+        private static readonly Provider Prime = Providers.ByKey("prime")!;
+        private static readonly Provider IPlayer = Providers.ByKey("iplayer")!;
+        private static readonly Provider Itvx = Providers.ByKey("itvx")!;
+        private static readonly Provider Channel4 = Providers.ByKey("channel4")!;
+
+        [Fact]
+        public async Task Netflix_top10_is_the_first_ten_trending_series()
+        {
+            var fake = new Fake { Series = 12 };
+            var home = new HomeData(null!, null!, fake);
+            var row = Assert.Single(await new Top10Source(home, fake).RowsAsync(Netflix, default));
+            Assert.Equal(ProviderRowKind.Top10, row.Kind);
+            Assert.Equal(Enumerable.Range(1, 10).Select(i => $"tmdb:tv:{100 + i}"), row.Cards.Select(c => c.Id)); // rank order
+            Assert.Contains(fake.Asked, a => a.Provider == Netflix.TmdbId && a.Type == "tv");
+            Assert.DoesNotContain(fake.Asked, a => a.Type == "movie");
+            Assert.Empty(await new Top10Source(home, fake).RowsAsync(Disney, default)); // only Netflix and Prime have one
+            var prime = Assert.Single(await new Top10Source(home, fake).RowsAsync(Prime, default));
+            Assert.Equal(10, prime.Cards.Count);
+            Assert.Contains(prime.Cards, c => c.Kind == CardKind.Film); // Prime's is films and series
+        }
+
+        private static HomeData WithChannels(params string[] names)
+        {
+            var items = names.Select((n, i) => new MediaItemData
+            {
+                Id = $"ch{i}",
+                Name = n,
+                IsLive = true,
+                ChannelNumber = $"{i + 1}",
+                StreamUrl = $"http://stream/ch{i}",
+                Source = "TV",
+                Type = MediaType.Video,
+                Synopsis = "",
+                Subtitle = "",
+                Details = "",
+                ImageUrl = "",
+            }).ToList();
+            var data = new DataService(new List<IMediaProvider> { new Baird.Tests.Mocks.MockMediaProvider("TV", items) }, new HomeDataTests.History(),
+                new HomeDataTests.Watchlist(), new MediaItemCache(), new Baird.Tests.Mocks.MockMediaDataCache());
+            return new HomeData(data, new Baird.Tests.Mocks.MockEpgService(), null);
+        }
+
+        [Fact]
+        public async Task Live_channels_match_the_providers_channels()
+        {
+            var source = new LiveChannelsSource(WithChannels("BBC One", "ITV1", "Channel 4", "Dave"));
+            async Task<string[]> Names(Provider p) => (await source.RowsAsync(p, default)).SelectMany(r => r.Cards).Select(c => c.Channel!.Name).ToArray();
+            Assert.Equal(new[] { "BBC One" }, await Names(IPlayer));
+            Assert.Equal(new[] { "ITV1" }, await Names(Itvx));
+            Assert.Equal(new[] { "Channel 4" }, await Names(Channel4));
+            Assert.Empty(await Names(Netflix));
+            var row = Assert.Single(await source.RowsAsync(IPlayer, default));
+            Assert.Equal(ProviderRowKind.LiveChannels, row.Kind);
+            Assert.All(row.Cards, c => Assert.Equal(CardKind.Channel, c.Kind));
+        }
+
+        [Fact]
+        public async Task No_matching_channels_means_no_live_row()
+        {
+            var source = new LiveChannelsSource(WithChannels("Dave", "Sky News"));
+            Assert.Empty(await source.RowsAsync(IPlayer, default));
+            Assert.Empty(await source.RowsAsync(Channel4, default));
+        }
+
+        [Fact]
+        public async Task Brand_tiles_are_disney_s_and_category_pills_iplayer_s()
+        {
+            var brands = Assert.Single(await new BrandTilesSource().RowsAsync(Disney, default));
+            Assert.Equal(ProviderRowKind.BrandTiles, brands.Kind);
+            Assert.Equal(new[] { "Disney", "Pixar", "Marvel", "Star Wars", "National Geographic", "Star" }, brands.Cards.Select(c => c.Label));
+            Assert.All(brands.Cards, c => { Assert.Equal(CardKind.Brand, c.Kind); Assert.StartsWith("brand:", c.Id); Assert.NotNull(ProviderScope.Of(c)); });
+            Assert.Empty(await new BrandTilesSource().RowsAsync(Netflix, default));
+
+            var pills = Assert.Single(await new CategoryPillsSource().RowsAsync(IPlayer, default));
+            Assert.Equal(ProviderRowKind.CategoryPills, pills.Kind);
+            Assert.Equal(new[] { "Featured", "Drama", "Comedy", "Documentaries", "Films", "Sport", "CBBC", "CBeebies" }, pills.Cards.Select(c => c.Label));
+            Assert.All(pills.Cards, c => { Assert.Equal(CardKind.Category, c.Kind); Assert.StartsWith("category:", c.Id); });
+            Assert.Null(ProviderScope.Of(pills.Cards[0])); // Featured is the unscoped page
+            Assert.Equal(10751, ProviderScope.Of(pills.Cards.Single(c => c.Label == "CBeebies"))!.Genre);
+            Assert.Empty(await new CategoryPillsSource().RowsAsync(Disney, default));
+        }
+
+        [Fact]
+        public async Task Brand_scope_loads_films_and_series_for_that_company()
+        {
+            var (s, f) = Seerr();
+            var data = new ProviderData(new IProviderRowSource[] { s, new Row(("Continue watching", 1)), new BrandTilesSource() });
+            var rows = await data.RowsAsync(Disney, new ProviderScope("brand:test", null, 420, 2739));
+            Assert.Equal(new[] { "Films", "Series" }, rows.Select(r => r.Title));
+            Assert.Contains(f.Asked, a => a.Provider == Disney.TmdbId && a.Type == "movie" && a.Company == 420);
+            Assert.Contains(f.Asked, a => a.Provider == Disney.TmdbId && a.Type == "tv" && a.Company == 2739);
+            Assert.All(f.Asked, a => Assert.NotNull(a.Company)); // nothing unscoped asked for
+
+            // A brand with films only has no Series row (not every Disney+ series).
+            var (s2, f2) = Seerr();
+            Assert.Equal(new[] { "Films" }, (await new ProviderData(new IProviderRowSource[] { s2 }).RowsAsync(Disney, new ProviderScope("brand:films", null, 3, null))).Select(r => r.Title));
+            Assert.DoesNotContain(f2.Asked, a => a.Type == "tv");
+        }
+
+        [Fact]
+        public async Task Category_scope_loads_that_genre_s_rows()
+        {
+            var (s, f) = Seerr();
+            var rows = await s.RowsAsync(IPlayer, new ProviderScope("category:cbeebies", 10751, null, null), default);
+            Assert.NotEmpty(rows);
+            Assert.All(rows, r => Assert.NotEmpty(r.Cards));
+            Assert.All(f.Asked, a => Assert.Equal(a.Type == "tv" ? 10762 : 10751, a.Genre));
+        }
+
+        [Fact]
+        public async Task Scoped_loads_are_cached_separately()
+        {
+            var (s, f) = Seerr();
+            var marvel = new ProviderScope("brand:marvel", null, 420, null);
+            var pixar = new ProviderScope("brand:pixar", null, 3, null);
+            await s.RowsAsync(Disney, default);
+            var calls = f.Calls;
+            await s.RowsAsync(Disney, marvel, default);
+            Assert.True(f.Calls > calls, "the brand page was answered from the unscoped cache");
+            calls = f.Calls;
+            await s.RowsAsync(Disney, pixar, default);
+            Assert.True(f.Calls > calls, "one brand was answered from another's cache");
+            calls = f.Calls;
+            await s.RowsAsync(Disney, marvel, default);
+            await s.RowsAsync(Disney, default);
+            Assert.Equal(calls, f.Calls);
+        }
+
+        [Fact]
+        public async Task Without_seerr_signature_rows_that_need_it_are_left_out()
+        {
+            var home = new HomeData(null!, null!, null);
+            Assert.Empty(await new Top10Source(home, null).RowsAsync(Netflix, default));
+            Assert.Empty(await new Top10Source(home, null).RowsAsync(Prime, default));
+            var data = new ProviderData(new IProviderRowSource[] { new SeerrProviderSource(home, null, () => Now), new Top10Source(home, null), new BrandTilesSource() });
+            Assert.Equal(new[] { ProviderRowKind.BrandTiles }, (await data.RowsAsync(Disney)).Select(r => r.Kind)); // the local tiles still show
+            Assert.Empty(await data.RowsAsync(Disney, new ProviderScope("brand:pixar", null, 3, null))); // the brand page shows its empty message
         }
 
         [Fact]

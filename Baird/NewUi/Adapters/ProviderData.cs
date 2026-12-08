@@ -13,10 +13,136 @@ namespace Baird.NewUi.Adapters
     /// <summary>One titled row on a provider page; <paramref name="Kind"/> is what it is, which the space orders and names it by.</summary>
     public sealed record ProviderRow(string Title, IReadOnlyList<HomeCard> Cards, ProviderRowKind Kind);
 
+    /// <summary>
+    /// Part of a provider's catalogue a page shows instead of the whole: a brand (Disney+'s Pixar: films from a TMDB studio, series
+    /// from a TMDB network) or a category (iPlayer's Drama: a TMDB genre, given as the film genre; the series genre follows).
+    /// <see cref="Key"/> names it (the brand tile's or category pill's card id) and keeps its cached rows apart.
+    /// </summary>
+    public sealed record ProviderScope(string Key, int? Genre, int? MovieCompany, int? TvCompany)
+    {
+        /// <summary>"movie" or "tv" for a scope of one kind only (iPlayer's Films); null for both.</summary>
+        public string? MediaType { get; init; }
+
+        /// <summary>The scope a brand tile or category pill opens; null for any other card, and for Featured (the whole page).</summary>
+        public static ProviderScope? Of(HomeCard card) => card.Kind switch
+        {
+            CardKind.Brand => BrandTilesSource.Brands.FirstOrDefault(b => b.Scope.Key == card.Id).Scope,
+            CardKind.Category => CategoryPillsSource.Categories.FirstOrDefault(c => c.Id == card.Id).Scope,
+            _ => null,
+        };
+    }
+
     /// <summary>Somewhere a provider page's rows come from.</summary>
     public interface IProviderRowSource
     {
         Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct);
+
+        /// <summary>The rows for part of the catalogue (null: the whole page). A source with nothing to say about a scope has no rows for it.</summary>
+        Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct) =>
+            scope == null ? RowsAsync(p, ct) : Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+    }
+
+    /// <summary>
+    /// Netflix's "Top 10 TV Shows" (its trending series, first ten) and Prime's "Top 10" (its trending films and series, first ten),
+    /// in rank order. Other providers have none, and nobody has one without Seerr.
+    /// </summary>
+    public sealed class Top10Source(HomeData home, IJellyseerrService? seerr) : IProviderRowSource
+    {
+        private const int Count = 10;
+        private readonly ConcurrentDictionary<string, (DateTime At, IReadOnlyList<HomeCard> Cards)> _cache = new();
+
+        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
+        {
+            if (seerr == null) return Array.Empty<ProviderRow>();
+            IReadOnlyList<HomeCard> cards = p.Key switch
+            {
+                "netflix" => await SeriesAsync(p, seerr, ct).ConfigureAwait(false),
+                "prime" => (await home.ServiceTrendingAsync(p.TmdbId).ConfigureAwait(false)).Take(Count).ToList(),
+                _ => Array.Empty<HomeCard>(),
+            };
+            return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Top 10", cards, ProviderRowKind.Top10) };
+        }
+
+        /// <summary>The provider's trending series, first ten; kept as long as the other Seerr rows when Seerr answered.</summary>
+        private async Task<IReadOnlyList<HomeCard>> SeriesAsync(Provider p, IJellyseerrService seerr, CancellationToken ct)
+        {
+            if (_cache.TryGetValue(p.Key, out var hit) && DateTime.UtcNow - hit.At < home.ServiceCacheLifetime) return hit.Cards;
+            IReadOnlyList<HomeCard> cards = (await seerr.GetProviderTrendingAsync(p.TmdbId, "tv", ct).ConfigureAwait(false))
+                .Take(Count).Select(HomeData.SeerrCard).ToList();
+            if (cards.Count > 0) _cache[p.Key] = (DateTime.UtcNow, cards);
+            return cards;
+        }
+    }
+
+    /// <summary>
+    /// The provider's own live channels from TvHeadend, as On now shows them (what's on, its progress; OK plays the channel):
+    /// BBC ones on iPlayer, ITV ones on ITVX, Channel 4's on Channel 4. No row when none of them are tuned.
+    /// </summary>
+    public sealed class LiveChannelsSource(HomeData home) : IProviderRowSource
+    {
+        private static readonly Dictionary<string, System.Text.RegularExpressions.Regex> Names = new()
+        {
+            ["iplayer"] = new(@"^(BBC|CBBC|CBeebies)", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            ["itvx"] = new(@"^ITV", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            ["channel4"] = new(@"^(Channel 4|E4|More4|Film4|4seven)", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+        };
+
+        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
+        {
+            if (!Names.TryGetValue(p.Key, out var name)) return Array.Empty<ProviderRow>();
+            var cards = (await home.OnNowAsync(DateTimeOffset.Now).ConfigureAwait(false)).Where(c => c.Channel is { } ch && name.IsMatch(ch.Name)).ToList();
+            return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Live channels", cards, ProviderRowKind.LiveChannels) };
+        }
+    }
+
+    /// <summary>
+    /// Disney+'s brand tiles (no network needed): each opens a page of that brand's titles on Disney+, films by TMDB studio and
+    /// series by TMDB network (checked on the owner's Seerr, GB, 2026-12-08: each has titles on Disney+). A brand with no network
+    /// of its own (Pixar, Marvel, Star Wars) has films only.
+    /// </summary>
+    public sealed class BrandTilesSource : IProviderRowSource
+    {
+        public static IReadOnlyList<(string Name, ProviderScope Scope)> Brands { get; } = new (string, ProviderScope)[]
+        {
+            ("Disney", new("brand:disney", null, 2, 54)),                     // Walt Disney Pictures; Disney Channel
+            ("Pixar", new("brand:pixar", null, 3, null)),                     // Pixar
+            ("Marvel", new("brand:marvel", null, 420, null)),                 // Marvel Studios
+            ("Star Wars", new("brand:starwars", null, 1, null)),              // Lucasfilm Ltd.
+            ("National Geographic", new("brand:natgeo", null, 7521, 43)),     // National Geographic (studio; network)
+            ("Star", new("brand:star", null, 25, 453)),                       // 20th Century Fox; Hulu
+        };
+
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ProviderRow>>(p.Key != "disney" ? Array.Empty<ProviderRow>() : new[]
+            {
+                new ProviderRow("Brands", Brands.Select(b => new HomeCard(CardKind.Brand, b.Scope.Key, b.Name, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.BrandTiles),
+            });
+    }
+
+    /// <summary>
+    /// iPlayer's category pills (no network needed). Featured is the whole page; the others are a TMDB genre (CBBC and CBeebies the
+    /// Kids & family one), Films is films only. TMDB has no sport genre, so Sport's page is empty.
+    /// </summary>
+    public sealed class CategoryPillsSource : IProviderRowSource
+    {
+        private const int KidsGenre = 10751;
+        public static IReadOnlyList<(string Id, string Label, ProviderScope? Scope)> Categories { get; } = new (string, string, ProviderScope?)[]
+        {
+            ("category:featured", "Featured", null),
+            ("category:drama", "Drama", new("category:drama", 18, null, null)),
+            ("category:comedy", "Comedy", new("category:comedy", 35, null, null)),
+            ("category:documentaries", "Documentaries", new("category:documentaries", 99, null, null)),
+            ("category:films", "Films", new("category:films", null, null, null) { MediaType = "movie" }),
+            ("category:sport", "Sport", new("category:sport", null, null, null)),
+            ("category:cbbc", "CBBC", new("category:cbbc", KidsGenre, null, null)),
+            ("category:cbeebies", "CBeebies", new("category:cbeebies", KidsGenre, null, null)),
+        };
+
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ProviderRow>>(p.Key != "iplayer" ? Array.Empty<ProviderRow>() : new[]
+            {
+                new ProviderRow("Categories", Categories.Select(c => new HomeCard(CardKind.Category, c.Id, c.Label, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.CategoryPills),
+            });
     }
 
     /// <summary>Continue watching, limited to this provider's own items. Not cached: it follows history.</summary>
@@ -49,28 +175,34 @@ namespace Baird.NewUi.Adapters
         /// </summary>
         public TimeSpan LoadTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) => RowsAsync(p, null, ct);
+
         /// <summary>
-        /// The provider's rows, from the cache while fresh. Loads are shared: asking again while a load is under way (Back and
-        /// straight back in) waits for that load rather than queueing a second one behind it on the gate.
+        /// The provider's rows (or a scope's), from the cache while fresh; each scope is cached apart. Loads are shared: asking
+        /// again while a load is under way (Back and straight back in) waits for that load rather than queueing a second one behind it on the gate.
         /// </summary>
-        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct)
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct)
         {
             if (seerr == null) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
-            if (_cache.TryGetValue(p.Key, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Rows);
+            var key = scope == null ? p.Key : $"{p.Key}|{scope.Key}";
+            if (_cache.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Rows);
             Task<IReadOnlyList<ProviderRow>> load;
             lock (_loading)
             {
-                if (!_loading.TryGetValue(p.Key, out load!))
+                if (!_loading.TryGetValue(key, out load!))
                 {
-                    load = Task.Run(() => LoadAsync(p, seerr));
-                    _loading[p.Key] = load;
-                    _ = load.ContinueWith(t => { lock (_loading) { if (_loading.TryGetValue(p.Key, out var cur) && cur == t) _loading.Remove(p.Key); } }, TaskScheduler.Default);
+                    load = Task.Run(() => LoadAsync(p, scope, key, seerr));
+                    _loading[key] = load;
+                    _ = load.ContinueWith(t => { lock (_loading) { if (_loading.TryGetValue(key, out var cur) && cur == t) _loading.Remove(key); } }, TaskScheduler.Default);
                 }
             }
             return load.WaitAsync(ct);
         }
 
-        private async Task<IReadOnlyList<ProviderRow>> LoadAsync(Provider p, IJellyseerrService seerr)
+        /// <summary>The series genre for a film genre where TMDB's differ (Kids & family, Action & adventure, Sci-fi & fantasy, War).</summary>
+        private static int? TvGenre(int? movieGenre) => movieGenre switch { 10751 => 10762, 28 or 12 => 10759, 878 or 14 => 10765, 10752 => 10768, var g => g };
+
+        private async Task<IReadOnlyList<ProviderRow>> LoadAsync(Provider p, ProviderScope? scope, string key, IJellyseerrService seerr)
         {
             using var cts = new CancellationTokenSource(LoadTimeout);
             var ct = cts.Token;
@@ -78,11 +210,11 @@ namespace Baird.NewUi.Adapters
             var cutoff = now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
             // Seerr's discover answers empty for a refused or timed-out call rather than throwing, so emptiness is read as failure below.
-            async Task<List<JellyseerrSearchResult>> Ask(string type, string sort, int? genre, string? before)
+            async Task<List<JellyseerrSearchResult>> Ask(string type, string sort, int? genre, string? before, int? company = null)
             {
                 try { await _gate.WaitAsync(ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { failed = true; return new(); }
-                try { return (await seerr.GetProviderDiscoverAsync(p.TmdbId, type, sort, genre, before, ct).ConfigureAwait(false)).ToList(); }
+                try { return (await seerr.GetProviderDiscoverAsync(p.TmdbId, type, sort, genre, before, company, ct).ConfigureAwait(false)).ToList(); }
                 catch (Exception ex) { failed = true; Console.WriteLine($"[ProviderData] {p.Name} {type} {sort} {genre}: {ex.Message}"); return new(); }
                 finally { _gate.Release(); }
             }
@@ -96,6 +228,41 @@ namespace Baird.NewUi.Adapters
                 return new ProviderRow(title, HomeData.Interleave(movies.Result, tv.Result, RowCards).Select(HomeData.SeerrCard).ToList(), kind);
             }
 
+            // A load that ran out of time isn't kept at all (its empties are the timeout's, not Seerr's answer). A complete
+            // answer (nothing failed or came back empty, something found) is kept for the full lifetime; anything less is retried soon.
+            IReadOnlyList<ProviderRow> Keep(IReadOnlyList<ProviderRow> rows, bool complete)
+            {
+                if (!ct.IsCancellationRequested) _cache[key] = (DateTime.UtcNow, complete && !failed ? home.ServiceCacheLifetime : home.ServiceRetryLifetime, rows);
+                return rows;
+            }
+
+            if (scope is { MovieCompany: not null } or { TvCompany: not null })
+            {
+                // A brand: its films and its series on this provider. A brand with no company for one kind has no row of that kind.
+                async Task<ProviderRow?> OneKind(string title, string type, int? company) => company == null ? null
+                    : new ProviderRow(title, (await Ask(type, "popularity.desc", type == "tv" ? TvGenre(scope.Genre) : scope.Genre, null, company).ConfigureAwait(false))
+                        .Take(RowCards).Select(HomeData.SeerrCard).ToList(), ProviderRowKind.Genre);
+                var brand = (await Task.WhenAll(OneKind("Films", "movie", scope.MovieCompany), OneKind("Series", "tv", scope.TvCompany)).ConfigureAwait(false))
+                    .OfType<ProviderRow>().ToList();
+                return Keep(brand, brand.Any(r => r.Cards.Count > 0));
+            }
+            if (scope != null)
+            {
+                // A category: what's popular and what's new in it. One with nothing to choose by (Sport: TMDB has no such genre) has no rows.
+                if (scope.Genre == null && scope.MediaType == null) return Array.Empty<ProviderRow>();
+                async Task<ProviderRow> Category(ProviderRowKind kind, string title, string movieSort, string tvSort, string? before)
+                {
+                    var movies = scope.MediaType is null or "movie" ? Ask("movie", movieSort, scope.Genre, before) : Task.FromResult(new List<JellyseerrSearchResult>());
+                    var tv = scope.MediaType is null or "tv" ? Ask("tv", tvSort, TvGenre(scope.Genre), before) : Task.FromResult(new List<JellyseerrSearchResult>());
+                    await Task.WhenAll(movies, tv).ConfigureAwait(false);
+                    return new ProviderRow(title, HomeData.Interleave(movies.Result, tv.Result, RowCards).Select(HomeData.SeerrCard).ToList(), kind);
+                }
+                var category = await Task.WhenAll(
+                    Category(ProviderRowKind.Trending, "Popular", "popularity.desc", "popularity.desc", null),
+                    Category(ProviderRowKind.New, "New", "primary_release_date.desc", "first_air_date.desc", cutoff)).ConfigureAwait(false);
+                return Keep(category, category.All(r => r.Cards.Count > 0));
+            }
+
             // Trending is HomeData's own (cached) pair of calls; only this source's discover calls go through the gate.
             var trending = home.ServiceTrendingAsync(p.TmdbId);
             var others = new List<Task<ProviderRow>> { Row(ProviderRowKind.New, $"New on {p.Name}", "primary_release_date.desc", "first_air_date.desc", null, null, cutoff) };
@@ -105,12 +272,7 @@ namespace Baird.NewUi.Adapters
 
             var rows = new List<ProviderRow> { new($"Trending on {p.Name}", trendingCards, ProviderRowKind.Trending) };
             rows.AddRange(rest);
-            // A load that ran out of time isn't kept at all (its empties are the timeout's, not Seerr's answer). A complete
-            // answer (nothing failed or came back empty, something found) is kept for the full lifetime; anything less is retried soon.
-            if (ct.IsCancellationRequested) return rows;
-            var complete = !failed && trendingCards.Count > 0 && rows.Any(r => r.Cards.Count > 0);
-            _cache[p.Key] = (DateTime.UtcNow, complete ? home.ServiceCacheLifetime : home.ServiceRetryLifetime, rows);
-            return rows;
+            return Keep(rows, trendingCards.Count > 0 && rows.Any(r => r.Cards.Count > 0));
         }
     }
 
@@ -124,12 +286,19 @@ namespace Baird.NewUi.Adapters
         /// <paramref name="progress"/>, if given, is told the rows so far (the same rules, over the sources finished so far)
         /// each time a source finishes, in the order they finish, so a page can show quick rows without waiting for slow ones.
         /// </summary>
-        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct = default, Action<IReadOnlyList<ProviderRow>>? progress = null)
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct = default, Action<IReadOnlyList<ProviderRow>>? progress = null) =>
+            RowsAsync(p, null, ct, progress);
+
+        /// <summary>
+        /// As <see cref="RowsAsync(Provider, CancellationToken, Action{IReadOnlyList{ProviderRow}}?)"/>, for part of the catalogue
+        /// (a brand or a category; null for the whole page): only sources that know the scope have rows for it.
+        /// </summary>
+        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct = default, Action<IReadOnlyList<ProviderRow>>? progress = null)
         {
             var done = new IReadOnlyList<ProviderRow>?[sources.Count];
             var tasks = sources.Select(async (s, i) =>
             {
-                var rows = await One(s, p, ct).ConfigureAwait(false);
+                var rows = await One(s, p, scope, ct).ConfigureAwait(false);
                 if (progress == null) { done[i] = rows; return; }
                 lock (done) // one at a time, so the snapshots arrive in the order they were taken
                 {
@@ -147,13 +316,13 @@ namespace Baird.NewUi.Adapters
             return results.Where(r => r != null).SelectMany(r => r!).Where(r => r.Cards.Count > 0 && seen.Add(r.Title)).ToList();
         }
 
-        private async Task<IReadOnlyList<ProviderRow>> One(IProviderRowSource source, Provider p, CancellationToken ct)
+        private async Task<IReadOnlyList<ProviderRow>> One(IProviderRowSource source, Provider p, ProviderScope? scope, CancellationToken ct)
         {
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(SourceTimeout);
-                var work = Task.Run(() => source.RowsAsync(p, cts.Token), CancellationToken.None);
+                var work = Task.Run(() => source.RowsAsync(p, scope, cts.Token), CancellationToken.None);
                 var done = await Task.WhenAny(work, Task.Delay(SourceTimeout, ct)).ConfigureAwait(false);
                 if (done != work)
                 {

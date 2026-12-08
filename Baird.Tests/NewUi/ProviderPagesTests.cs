@@ -415,6 +415,14 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task Rows_of_kinds_the_skin_does_not_list_are_left_out()
+        {
+            var live = new ProviderRow("Live", new[] { Playable("ch1") }, ProviderRowKind.LiveChannels);
+            var netflix = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows().Append(live).ToArray()));
+            Assert.Equal(new[] { "Continue Watching", "Trending Now", "New Releases" }, netflix.RowTitles);
+        }
+
+        [AvaloniaFact]
         public async Task Reopen_lands_on_the_first_card_even_when_cached_rows_arrive_first()
         {
             var rig = HomeScreenTests.Context();
