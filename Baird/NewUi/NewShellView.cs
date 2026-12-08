@@ -228,7 +228,7 @@ namespace Baird.NewUi
                     "channels" => new ChannelList(_ctx, timers, o.Params, guideData.LoadAsync),
                     "actions" => new ActionsPanel(_ctx, () => GuideScreen.OpenSchedule(_shell!, nav, playback.Current?.Channel?.Id, DateTimeOffset.Now)),
                     "reminder" when o.Params is Model.Reminder r => new ReminderCard(_ctx, r),
-                    "code" => codeEntry = new CodeEntry(() => router.CodeRequest, router.SubmitCodeAsync, () => { playback.Stop(); nav.Stop(); }),
+                    "code" => codeEntry = new CodeEntry(() => router.CodeRequest, router.SubmitCodeAsync, _ctx.StopPlaying),
                     "itemactions-upnext" when o.Params is Model.HomeCard upNext => new ItemActions(_ctx, upNext, id => GuideScreen.OpenSchedule(_shell!, nav, id, DateTimeOffset.Now), fromUpNext: true),
                     "itemactions" when o.Params is Model.HomeCard card => new ItemActions(_ctx, card, id => GuideScreen.OpenSchedule(_shell!, nav, id, DateTimeOffset.Now)),
                     "upnext" when o.Params is Model.HomeCard next => new UpNextCard(_ctx, timers, next),
@@ -425,8 +425,7 @@ namespace Baird.NewUi
                     nav.OpenOverlay(new OverlayRef("upnext", next));
                     return;
                 }
-                playback.Stop();
-                nav.Stop();
+                _ctx.StopPlaying();
                 surface.HasVideo = false;
                 surface.RequestNextFrameRendering();
             };
@@ -486,7 +485,10 @@ namespace Baird.NewUi
                 // The phone app: search, show pages, play and actions over the same sockets, answered from the TV's own adapters and rules.
                 var refs = new PhoneRefs();
                 var phonePlayer = new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run()));
-                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs);
+                // Now playing: what plays and what the TV already holds around it (never fetched); mpv can change audio track, a browser service can't.
+                var nowPlaying = new ShellNowPlaying(_ctx, () => router.ActiveBrowser == null, () => guideData.Held);
+                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying);
+                _phoneNowPlaying = (nowPlaying, phoneApp);
                 // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.
                 var phoneArt = Controls.BoundedImageLoader.Current?.Disk is { } disk ? new PhoneArt(disk, PhoneArt.HttpFetchAsync, refs) : null;
                 // Called on the phone's reading thread, in order: never block it.
@@ -506,6 +508,7 @@ namespace Baird.NewUi
         private CastServer? _phones; // lives as long as Baird does
         private RemoteHub? _remoteHub; // the phone remote's sockets; lives as long as _phones
         private volatile PhoneRemote? _phoneRemote; // while on screen (keys need the TopLevel); phones' commands before then are dropped
+        private (ShellNowPlaying Source, PhoneApp App)? _phoneNowPlaying; // with the phone app: what the pushed state says is playing
 
         /// <summary>A link shared from a phone: wake the TV, then play it like any card (it replaces what's playing, as casting does).</summary>
         private async System.Threading.Tasks.Task<string> PlayFromPhoneAsync(CastLink link, EngineRouter router)
@@ -546,13 +549,23 @@ namespace Baird.NewUi
                 if (_remoteHub is { } hub)
                 {
                     var remote = new PhoneRemote((key, down) => global::Baird.Controls.SyntheticKeyInput.Raise(top, key, down),
-                        text => PhoneRemote.TypeFromPhone(_shell, text), () => PhoneRemote.StateOf(_ctx, _shell.ActiveScreen),
+                        text => PhoneRemote.TypeFromPhone(_shell, text), () => StateForPhones(),
                         f => PhoneRemote.SeekFromPhone(_ctx, f), a => Dispatcher.UIThread.Post(a),
-                        wakeFirst: () => _life.HandleInput(RemoteInput.Other)); // as a key would: wakes the TV, honours the input lock
+                        wakeFirst: () => _life.HandleInput(RemoteInput.Other), // as a key would: wakes the TV, honours the input lock
+                        controls: _phoneNowPlaying?.Source.Controls);
                     remote.PushTo(hub, _ctx.Playback);
                     _phoneRemote = remote;
                 }
             }
+        }
+
+        /// <summary>The state pushed to the phones (UI thread): what the remote shows, and Now playing taken fresh (time left, behind live).</summary>
+        private RemoteState StateForPhones()
+        {
+            var state = PhoneRemote.StateOf(_ctx, _shell.ActiveScreen);
+            if (_phoneNowPlaying is not { } np) return state;
+            np.Source.Capture();
+            return state with { NowPlaying = np.App.NowPlayingOf() };
         }
 
         /// <summary>What the dispatcher-side sampler last saw; the warm gate reads it from any thread.</summary>

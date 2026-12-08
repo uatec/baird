@@ -335,7 +335,7 @@ namespace Baird.NewUi.Remote
             var name = card.Kind == CardKind.Episode && card.Show is { Length: > 0 } show && card.Code != null ? $"{show} {card.Code}" : card.Label;
             if (card.Via == PlayVia.None || card.StreamUrl == null) return new(false, $"{name} can't be played.");
             await _player.PlayAsync(card, page).ConfigureAwait(false);
-            return new(true, $"Playing {name} on the TV.", Started: PlayingRef(card, page));
+            return new(true, $"Playing {name} on the TV.", Started: PlayingRef(card, page, EpisodeOf(page, card)));
         }
 
         private async Task<Outcome> WatchAsync(Channel channel)
@@ -359,21 +359,25 @@ namespace Baird.NewUi.Remote
         private const int MaxElsewhere = 10;
 
         /// <summary>
-        /// Now playing's details and which of its buttons the TV offers, for the pushed state (any thread; reads only snapshots); null when
+        /// Now playing's details and which of its buttons the TV offers, for the pushed state (any thread; reads one snapshot); null when
         /// nothing plays or there is no source. Its ref is the one a play reply named as started.
         /// </summary>
         public NowPlayingInfo? NowPlayingOf()
         {
-            if (_nowPlaying is not { Current: { } card } src) return null;
-            var audio = src.CanCycleAudio ? src.AudioLabel ?? "Audio" : null;
-            if (LiveChannel(card) is { } channel)
-                return new NowPlayingInfo("live", ChannelRef(channel), $"{channel.Name} · {channel.Number}", Clock(src.Programme?.End), src.SubtitlesOn, audio,
-                    CanStartOver: false, CanJumpToLive: src.BehindLive > LiveSlack, channel.Name);
+            if (_nowPlaying?.Snapshot is not { } s) return null;
+            var card = s.Current;
+            var audio = s.CanCycleAudio ? s.AudioLabel ?? "Audio" : null;
+            if (s.IsLive)
+            {
+                var channel = card.Channel;
+                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, channel != null ? $"{channel.Name} · {channel.Number}" : null,
+                    Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name);
+            }
             var now = _now();
-            var show = src.CurrentShow;
+            var episode = EpisodeOf(s.Show, card);
             var youTube = IsYouTube(card);
-            return new NowPlayingInfo(youTube ? "youtube" : "vod", PlayingRef(card, show), SubtitleOf(card, show, youTube, now),
-                src.Remaining is { } left ? Clock(now + left) : null, src.SubtitlesOn, audio, CanStartOver: true, CanJumpToLive: false, null);
+            return new NowPlayingInfo(youTube ? "youtube" : "vod", PlayingRef(card, s.Show, episode), SubtitleOf(card, s.Show, episode, youTube, now),
+                s.Remaining is { } left ? Clock(now + left) : null, s.SubtitlesOn, audio, CanStartOver: true, CanJumpToLive: false, null);
         }
 
         /// <summary>
@@ -383,27 +387,24 @@ namespace Baird.NewUi.Remote
         private PhoneNowPlaying Lists()
         {
             var src = _nowPlaying;
+            var s = src?.Snapshot;
             var now = _now();
             PhoneItem? upNext = null;
             PhoneMoreFrom? more = null;
             IReadOnlyList<PhoneListing> next = Array.Empty<PhoneListing>();
             IReadOnlyList<PhoneItem> elsewhere = Array.Empty<PhoneItem>();
-            if (src?.Current is { } card)
+            if (s is { IsLive: true })
             {
-                if (LiveChannel(card) != null)
-                {
-                    next = src.NextOnChannel.Select(p => new PhoneListing(Clock(p.Start)!, p.Title)).ToList();
-                    elsewhere = src.OnNowElsewhere(MaxElsewhere)
-                        .Select(x => ItemOf(new SearchHit(HitKind.Channel, CatalogueSearch.ChannelCard(x.Channel, x.Programme, now)), now)).ToList();
-                }
-                else
-                {
-                    var show = src.CurrentShow;
-                    var following = src.Following;
-                    var i = following.ToList().FindIndex(c => c.Id == card.Id);
-                    if (i >= 0 && i + 1 < following.Count) upNext = ItemOf(following[i + 1], show, now);
-                    more = MoreFrom(card, show);
-                }
+                next = s.NextOnChannel.Select(p => new PhoneListing(Clock(p.Start)!, p.Title)).ToList();
+                elsewhere = s.OnNowElsewhere.Take(MaxElsewhere)
+                    .Select(x => ItemOf(new SearchHit(HitKind.Channel, CatalogueSearch.ChannelCard(x.Channel, x.Programme, now)), now)).ToList();
+            }
+            else if (s != null)
+            {
+                var card = s.Current;
+                var i = s.Following.ToList().FindIndex(c => c.Id == card.Id);
+                if (i >= 0 && i + 1 < s.Following.Count) upNext = ItemOf(s.Following[i + 1], s.Show, now);
+                more = MoreFrom(card, s.Show, EpisodeOf(s.Show, card));
             }
             List<PhoneItem> Row(IReadOnlyList<HomeCard>? cards) => cards?.Select(c => ItemOf(c, null, now)).ToList() ?? new List<PhoneItem>();
             return new PhoneNowPlaying(upNext, more, next, elsewhere, Row(src?.HeldUpNext), Row(src?.HeldWatchlist));
@@ -413,24 +414,24 @@ namespace Baird.NewUi.Remote
         /// The rest of what is playing: a series' season being watched (the playing episode marked), or a YouTube channel's newest
         /// videos (not the one playing). Null for a film, or when the show isn't held.
         /// </summary>
-        private PhoneMoreFrom? MoreFrom(HomeCard card, ShowDetails? show)
+        private PhoneMoreFrom? MoreFrom(HomeCard card, ShowDetails? show, Episode? playing)
         {
             if (show == null) return null;
             if (IsYouTube(card))
             {
                 var newest = (show.Seasons.FirstOrDefault()?.Episodes ?? Array.Empty<Episode>())
-                    .Where(e => ShowActions.EpisodeCard(show, e).Id != card.Id).Take(MaxYouTubeMore).Select(e => EpisodeItem(show, e)).ToList();
+                    .Where(e => EpisodeId(show, e) != card.Id).Take(MaxYouTubeMore).Select(e => EpisodeItem(show, e)).ToList();
                 return newest.Count > 0 ? new PhoneMoreFrom(show.Title.Name, newest) : null;
             }
-            if (EpisodeOf(show, card) is not { } playing) return null;
-            var season = show.Seasons.First(s => s.Episodes.Contains(playing));
-            return new PhoneMoreFrom(season.Label, season.Episodes.Select(e => e == playing ? EpisodeItem(show, e) with { Badge = "playing" } : EpisodeItem(show, e)).ToList());
+            if (playing == null) return null;
+            var season = show.Seasons.First(s => s.Episodes.Any(e => ReferenceEquals(e, playing)));
+            return new PhoneMoreFrom(season.Label, season.Episodes.Select(e => ReferenceEquals(e, playing) ? EpisodeItem(show, e) with { Badge = "playing" } : EpisodeItem(show, e)).ToList());
         }
 
         /// <summary>A card from the TV's lists as a result: a show's episode keeps its show-page ref (so playing it carries Up next on).</summary>
         private PhoneItem ItemOf(HomeCard c, ShowDetails? show, DateTimeOffset now)
         {
-            if (show != null && EpisodeOf(show, c) is { } e) return EpisodeItem(show, e);
+            if (EpisodeOf(show, c) is { } e) return EpisodeItem(show!, e);
             return ItemOf(new SearchHit(c.Kind == CardKind.Channel && c.Channel != null ? HitKind.Channel : HitKind.Title, c), now);
         }
 
@@ -444,22 +445,26 @@ namespace Baird.NewUi.Remote
 
         private static string EpisodeKey(ShowDetails show, Episode e) => $"episode:{CatalogueSearch.IdentityOf(show.Title)}:{e.Season}:{e.Number}";
 
-        /// <summary>The episode of the show this card plays, if it is one of its episodes.</summary>
-        private static Episode? EpisodeOf(ShowDetails show, HomeCard card) =>
-            card.Kind != CardKind.Episode ? null
-            : show.Seasons.SelectMany(s => s.Episodes).FirstOrDefault(e => ShowActions.EpisodeCard(show, e).Id == card.Id);
+        /// <summary>
+        /// The episode of the show this card plays, if it is one of its episodes: matched by the id its show page's card would have
+        /// (<see cref="ShowActions.EpisodeCard"/>), without making a card for each.
+        /// </summary>
+        private static Episode? EpisodeOf(ShowDetails? show, HomeCard card) =>
+            show == null || card.Kind != CardKind.Episode ? null
+            : show.Seasons.SelectMany(s => s.Episodes).FirstOrDefault(e => EpisodeId(show, e) == card.Id);
+
+        /// <summary>The id of an episode's card on its show page (<see cref="ShowActions.EpisodeCard"/>'s).</summary>
+        private static string EpisodeId(ShowDetails show, Episode e) => e.Source?.ItemId ?? $"{show.Title.Key}:{e.Code}";
 
         /// <summary>
         /// The ref of what is playing (keyed by the item, so a play reply and Now playing name it alone): an episode of a show held as
         /// its page's episode, anything else as a title (its page, or play again).
         /// </summary>
-        private string PlayingRef(HomeCard card, ShowDetails? show) =>
-            _refs.Add(show != null && EpisodeOf(show, card) != null ? new EpisodeRef(card, show) : new TitleRef(ShowData.FromCard(card), card), $"playing:{card.Id}");
+        private string PlayingRef(HomeCard card, ShowDetails? show, Episode? episode) =>
+            _refs.Add(show != null && episode != null ? new EpisodeRef(card, show) : new TitleRef(ShowData.FromCard(card), card), $"playing:{card.Id}");
 
         /// <summary>A channel's ref, the same as its search result's.</summary>
         private string ChannelRef(Channel channel) => _refs.Add(channel, $"channel:{channel.Id}");
-
-        private static Channel? LiveChannel(HomeCard card) => card.Kind == CardKind.Channel ? card.Channel : null;
 
         private static bool IsYouTube(HomeCard card) => CatalogueSearch.ServiceOf(card.Source) == YouTubeService.SourceName;
 
@@ -467,11 +472,11 @@ namespace Baird.NewUi.Remote
         /// The line under the title: "The Simpsons · S1 E2 · Jellyfin" for an episode, "Jellyfin" for a film, "Tom Scott · YouTube ·
         /// 1 day ago" for a video (aged now, from its show's record).
         /// </summary>
-        private static string? SubtitleOf(HomeCard card, ShowDetails? show, bool youTube, DateTimeOffset now)
+        private static string? SubtitleOf(HomeCard card, ShowDetails? show, Episode? episode, bool youTube, DateTimeOffset now)
         {
             var service = CatalogueSearch.ServiceOf(card.Source);
             var parts = youTube
-                ? new[] { card.Show ?? show?.Title.Name, service, show != null ? RelativeAge.Of(EpisodeOf(show, card)?.Published, now) : null }
+                ? new[] { card.Show ?? show?.Title.Name, service, RelativeAge.Of(episode?.Published, now) }
                 : new[] { card.Kind == CardKind.Episode ? card.Show : null, card.Kind == CardKind.Episode ? card.Code : null, service };
             var line = string.Join(" · ", parts.Where(p => !string.IsNullOrEmpty(p)));
             return line.Length > 0 ? line : null;

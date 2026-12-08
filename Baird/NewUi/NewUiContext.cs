@@ -40,6 +40,8 @@ namespace Baird.NewUi
         /// <summary>Finds an episode's show and its episodes in order (for Up next when it wasn't started from the show page).</summary>
         public Func<HomeCard, System.Threading.Tasks.Task<(IReadOnlyList<HomeCard> Episodes, string Show)?>>? FindFollowing { get; set; }
         public IReadOnlyDictionary<string, (string Title, string Meta)> FollowingInfo { get; set; } = new Dictionary<string, (string, string)>();
+        /// <summary>The show page those episodes came from, when it was one (the phone's Now playing lists the rest of its season).</summary>
+        public ShowDetails? FollowingDetails { get; private set; }
         /// <summary>Settings: play the next episode by itself after a countdown (off: the end card waits for OK).</summary>
         public bool Autoplay { get; set; } = true;
         private async System.Threading.Tasks.Task FindFollowingAsync(HomeCard card)
@@ -49,6 +51,7 @@ namespace Baird.NewUi
                 if (await FindFollowing!(card) is not { } found || !found.Episodes.Any(c => c.Id == card.Id)) return;
                 if (Playback.Current?.ItemId != card.Id) return; // moved on meanwhile
                 Following = found.Episodes;
+                FollowingDetails = null;
                 FollowingShow = found.Show;
             }
             catch (Exception ex) { Console.WriteLine($"[NewUi] Couldn't find {card.Label}'s show: {ex.Message}"); }
@@ -60,6 +63,7 @@ namespace Baird.NewUi
             var playable = details.Seasons.SelectMany(s => s.Episodes).Where(x => x.State == EpisodeState.Available && x.Source != null).ToList();
             Following = playable.Select(e => ShowActions.EpisodeCard(details, e)).ToList();
             FollowingShow = show;
+            FollowingDetails = details;
             FollowingInfo = playable.Zip(Following).GroupBy(x => x.Second.Id).ToDictionary(g => g.Key, g => (EpisodeTitle(g.First().First), EpisodeMeta(g.First().First)));
         }
 
@@ -154,6 +158,13 @@ namespace Baird.NewUi
             if (Channels.Count == 0) return false;
             Nav.OpenOverlay(new OverlayRef("number", digit));
             return true;
+        }
+
+        /// <summary>Stop: playing ends and the TV goes back to where the video was started from (the end card's "Back to …", the phone's Stop).</summary>
+        public void StopPlaying()
+        {
+            Playback.Stop();
+            Nav.Stop();
         }
 
         public void PlayLive(Channel channel)

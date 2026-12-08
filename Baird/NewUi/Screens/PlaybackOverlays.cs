@@ -560,8 +560,7 @@ namespace Baird.NewUi.Screens
         {
             if (_done) return;
             _done = true; _tick?.Dispose();
-            _ctx.Playback.Stop();
-            _ctx.Nav.Stop();
+            _ctx.StopPlaying();
         }
 
         public bool OnAction(UiAction a, bool repeat)

@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Baird.NewUi;
+using Baird.NewUi.Adapters;
+using Baird.NewUi.Core;
+using Baird.NewUi.Model;
+using Baird.NewUi.Playback;
+using Baird.NewUi.Remote;
+using Baird.Services.Remote;
+using Xunit;
+
+namespace Baird.Tests.NewUi
+{
+    /// <summary>The phone's Now playing over the real TV: what it reads is taken on the UI thread, and its buttons do what the TV's do.</summary>
+    public class ShellNowPlayingTests
+    {
+        /// <summary>A TV: a real context over a fake engine.</summary>
+        private sealed class Rig
+        {
+            public readonly NewUiContext Ctx;
+            public readonly PlaybackControllerTests.FakeEngine Engine = new();
+            public readonly PlaybackControllerTests.FakeTimers Timers = new();
+            public readonly HomeData Home;
+            public readonly ShellNowPlaying Source;
+            public bool CanCycleAudio = true;
+            public GuideModel? Guide;
+
+            public Rig()
+            {
+                var playback = new PlaybackController(Engine, a => a(), Timers, () => Timers.Now, null);
+                Home = HomeDataTests.Build().Home;
+                Ctx = new NewUiContext(new Navigator(), playback, Home, () => DateTimeOffset.UtcNow) { Timers = Timers };
+                Source = new ShellNowPlaying(Ctx, () => CanCycleAudio, () => Guide);
+            }
+        }
+
+        private static readonly CatalogueTitle Simpsons = new("Series:simp", TitleKind.Series, "The Simpsons", null, null, null,
+            new[] { new TitleSource("Jellyfin", "simp", PlayVia.None) });
+
+        private static Episode Ep(int n) => new(1, n, $"{n}. Episode {n}", null, null, EpisodeState.Available,
+            new TitleSource("Jellyfin", $"s1e{n}", PlayVia.Mpv, $"http://stream/s1e{n}"));
+
+        private static readonly ShowDetails Show = new(Simpsons, new[] { new Season(1, "Season 1", SeasonState.Available, "Jellyfin", new[] { Ep(1), Ep(2) }) });
+
+        /// <summary>An episode's card as its show page plays it (with its show and code, which the TV's own card rewrites).</summary>
+        private static HomeCard Episode(int n) => ShowActions.EpisodeCard(Show, Show.Seasons[0].Episodes[n - 1]) with { Show = "The Simpsons", Code = $"S1 E{n}" };
+
+        private static HomeCard Film(string id) => new(CardKind.Film, id, "Alien", null, null, null, null, "Jellyfin", PlayVia.Mpv, $"http://stream/{id}");
+
+        [Fact]
+        public void Nothing_playing_is_no_snapshot()
+        {
+            var rig = new Rig();
+            Assert.Null(rig.Source.Snapshot);
+            rig.Source.Capture();
+            Assert.Null(rig.Source.Snapshot);
+        }
+
+        [Fact]
+        public void What_plays_is_the_card_as_played_taken_when_it_starts()
+        {
+            var rig = new Rig();
+            var card = Episode(1);
+            rig.Ctx.PlayItem(card);
+            // Taken by itself as it starts (no push needed), as the card was played: the TV's own card is headed by the show instead.
+            var s = rig.Source.Snapshot!;
+            Assert.Equal("vod", s.Kind);
+            Assert.Same(card, s.Current);
+            Assert.NotEqual(card.Label, rig.Ctx.NowPlaying!.Label);
+
+            rig.Ctx.StopPlaying();
+            Assert.Null(rig.Source.Snapshot);
+        }
+
+        [Fact]
+        public void Reading_is_a_snapshot_until_taken_again()
+        {
+            var rig = new Rig();
+            rig.Ctx.PlayItem(Film("alien"));
+            rig.Engine.Loaded();
+            rig.Engine.Duration(3600);
+            rig.Engine.TimePositionSeconds = 600;
+            rig.Source.Capture();
+            var first = rig.Source.Snapshot!;
+            Assert.Equal(TimeSpan.FromMinutes(50), first.Remaining);
+            Assert.True(first.SubtitlesOn);
+
+            // Reading (from any thread) never looks at the player: only taking it again on the UI thread does.
+            rig.Engine.TimePositionSeconds = 1200;
+            Assert.Same(first, rig.Source.Snapshot);
+            Assert.Same(first, Task.Run(() => rig.Source.Snapshot).Result);
+            rig.Source.Capture();
+            Assert.Equal(TimeSpan.FromMinutes(40), rig.Source.Snapshot!.Remaining);
+        }
+
+        [Fact]
+        public void The_show_is_held_only_while_it_holds_what_plays()
+        {
+            var rig = new Rig();
+            rig.Ctx.Follow(Show, "The Simpsons");
+            rig.Ctx.PlayItem(Episode(2));
+            var s = rig.Source.Snapshot!;
+            Assert.Same(Show, s.Show);
+            Assert.Equal(new[] { "s1e1", "s1e2" }, s.Following.Select(c => c.Id));
+
+            rig.Ctx.PlayItem(Film("alien")); // Following stays the show's, but the film isn't on its page
+            Assert.Null(rig.Source.Snapshot!.Show);
+        }
+
+        [Fact]
+        public void Audio_is_offered_as_the_engine_can_and_remembers_the_track_chosen()
+        {
+            var rig = new Rig();
+            var tracks = new Queue<string?>(new[] { "English", null });
+            rig.Ctx.CycleAudio = () => tracks.Dequeue();
+            rig.Ctx.PlayItem(Film("alien"));
+            Assert.True(rig.Source.Snapshot!.CanCycleAudio);
+            Assert.Null(rig.Source.Snapshot!.AudioLabel);
+
+            // Changing track raises nothing on the TV: the label is taken at once.
+            Assert.Equal("English", rig.Source.Controls.CycleAudio());
+            Assert.Equal("English", rig.Source.Snapshot!.AudioLabel);
+            Assert.Null(rig.Source.Controls.CycleAudio()); // one track: the label stays
+            Assert.Equal("English", rig.Source.Snapshot!.AudioLabel);
+
+            // Something else plays: its track isn't known yet; a browser service can't change it.
+            rig.CanCycleAudio = false;
+            rig.Ctx.PlayItem(Film("other"));
+            Assert.Null(rig.Source.Snapshot!.AudioLabel);
+            Assert.False(rig.Source.Snapshot!.CanCycleAudio);
+        }
+
+        [Fact]
+        public void Live_lists_come_from_the_held_guide_else_homes_on_now()
+        {
+            var rig = new Rig();
+            var now = DateTimeOffset.UtcNow;
+            var (ch1, ch4) = (CatalogueTests.Channels[0], CatalogueTests.Channels[1]);
+            var on4 = new Programme("a", "ch4", "Countdown", null, null, now.AddMinutes(-5), now.AddMinutes(10));
+            var next4 = new Programme("b", "ch4", "Hollyoaks", null, null, now.AddMinutes(10), now.AddMinutes(40));
+            var gap = new Programme("c", "ch4", GuideData.NoInfoTitle, null, null, now.AddMinutes(40), now.AddMinutes(60), NoInfo: true);
+            var on1 = new Programme("d", "ch1", "News", null, null, now.AddMinutes(-20), now.AddMinutes(20));
+            rig.Ctx.PlayLive(ch4);
+            rig.Ctx.Programme = on4;
+            rig.Source.Capture();
+            var bare = rig.Source.Snapshot!;
+            Assert.Equal("live", bare.Kind);
+            Assert.Equal("ch4", bare.Current.Channel!.Id);
+            Assert.Same(on4, bare.Programme);
+            Assert.Empty(bare.NextOnChannel); // no guide held: nothing asked for
+            Assert.Empty(bare.OnNowElsewhere);
+            Assert.Null(bare.Remaining);
+
+            rig.Guide = new GuideModel(now.AddHours(-1), now.AddHours(2), new[]
+            {
+                new GuideChannel(ch1, new[] { on1 }),
+                new GuideChannel(ch4, new[] { on4, next4, gap }),
+            });
+            rig.Source.Capture();
+            var s = rig.Source.Snapshot!;
+            Assert.Equal(new[] { "Hollyoaks" }, s.NextOnChannel.Select(p => p.Title)); // no "No programme information"
+            var (channel, programme) = Assert.Single(s.OnNowElsewhere);
+            Assert.Equal(("ch1", "News"), (channel.Id, programme.Title));
+
+            // Without the guide, Home's On now row as it was last loaded (what is still on).
+            rig.Guide = null;
+            _ = rig.Home.OnNowAsync(now).Result;
+            rig.Source.Capture();
+            Assert.Equal(new[] { "ch1" }, rig.Source.Snapshot!.OnNowElsewhere.Select(x => x.Channel.Id));
+        }
+
+        [Fact]
+        public async Task Home_rows_are_what_home_last_loaded()
+        {
+            var rig = new Rig();
+            Assert.Null(rig.Source.HeldUpNext);
+            Assert.Null(rig.Source.HeldWatchlist);
+            var upNext = await rig.Home.UpNextAsync();
+            var watchlist = await rig.Home.WatchlistAsync();
+            Assert.Same(upNext, rig.Source.HeldUpNext);
+            Assert.Same(watchlist, rig.Source.HeldWatchlist);
+        }
+
+        [Fact]
+        public void Stop_is_the_tvs_stop()
+        {
+            var rig = new Rig();
+            rig.Ctx.OpenShow(Simpsons);
+            rig.Ctx.PlayItem(Episode(1));
+            Assert.True(rig.Ctx.Nav.State.AtVideo);
+            rig.Source.Controls.Stop();
+            // As the end card's "Back to the show": playing stops and the TV goes back to where the video was started from.
+            Assert.Null(rig.Ctx.Playback.Current);
+            Assert.Contains("stop", rig.Engine.Calls);
+            Assert.False(rig.Ctx.Nav.State.AtVideo);
+            Assert.Equal("show", Assert.Single(rig.Ctx.Nav.State.Pages).Name);
+            Assert.Null(rig.Source.Snapshot);
+        }
+
+        [Fact]
+        public void Jump_to_live_clears_behind_live()
+        {
+            var rig = new Rig();
+            rig.Ctx.PlayLive(CatalogueTests.Channels[1]);
+            rig.Engine.Loaded();
+            rig.Ctx.Playback.SeekRelative(TimeSpan.FromMinutes(-5));
+            rig.Source.Capture();
+            Assert.Equal(TimeSpan.FromMinutes(5), rig.Source.Snapshot!.BehindLive);
+            rig.Source.Controls.JumpToLive();
+            Assert.Equal(TimeSpan.Zero, rig.Ctx.Playback.BehindLive);
+            Assert.Equal(TimeSpan.Zero, rig.Source.Snapshot!.BehindLive);
+        }
+
+        [Fact]
+        public void Subtitles_and_start_over_are_the_players()
+        {
+            var rig = new Rig();
+            rig.Ctx.PlayItem(Film("alien"));
+            rig.Engine.Loaded();
+            var c = rig.Source.Controls;
+            c.ToggleSubtitles();
+            Assert.False(rig.Ctx.Playback.SubtitlesOn);
+            Assert.False(rig.Source.Snapshot!.SubtitlesOn);
+            c.StartOver();
+            Assert.Contains("seek 0", rig.Engine.Calls);
+        }
+
+        [Fact]
+        public async Task The_phone_sees_what_it_started()
+        {
+            // The whole way: the phone plays an episode from its page, and the pushed Now playing names it with More from and Up next.
+            var rig = new Rig();
+            var world = CatalogueTests.Build();
+            var player = new ShellPhonePlayer(rig.Ctx, () => false, run => run().GetAwaiter().GetResult());
+            var app = new PhoneApp(world.Search, world.Shows, null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs(), rig.Source);
+            var link = new PhoneLink();
+            await app.HandleAsync(link, new SearchRequest(1, "simpsons"));
+            var simpsons = link.Last("results", 1).GetProperty("top").GetProperty("ref").GetString()!;
+            await app.HandleAsync(link, new ShowRequest(2, simpsons));
+            var e1 = link.Last("show", 2).GetProperty("seasons")[0].GetProperty("episodes")[0].GetProperty("ref").GetString()!;
+            await app.HandleAsync(link, new PlayRequest(3, e1));
+            var started = link.Last("done", 3).GetProperty("started").GetString();
+
+            var info = app.NowPlayingOf()!;
+            Assert.Equal(started, info.Ref);
+            Assert.Equal("vod", info.Kind);
+            Assert.StartsWith("The Simpsons · S1 E1", info.Subtitle);
+            await app.HandleAsync(link, new NowPlayingRequest(4));
+            var lists = link.Last("nowplaying", 4);
+            Assert.Equal(System.Text.Json.JsonValueKind.Object, lists.GetProperty("upNext").ValueKind);
+            Assert.Equal("playing", lists.GetProperty("moreFrom").GetProperty("items")[0].GetProperty("badge").GetString());
+
+            await player.WatchAsync(CatalogueTests.Channels[1]);
+            var live = app.NowPlayingOf()!;
+            Assert.Equal("live", live.Kind);
+            Assert.Equal("Channel 4", live.Channel);
+        }
+
+        private sealed class PhoneLink : IPhoneLink
+        {
+            public readonly List<string> Sent = new();
+            public void Send(string json) { lock (Sent) Sent.Add(json); }
+            public System.Text.Json.JsonElement Last(string t, int id)
+            {
+                lock (Sent)
+                    return Sent.Select(s => System.Text.Json.JsonDocument.Parse(s).RootElement)
+                        .Last(e => e.GetProperty("t").GetString() == t && e.GetProperty("id").GetInt32() == id);
+            }
+        }
+    }
+}

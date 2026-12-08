@@ -450,16 +450,17 @@ namespace Baird.Tests.NewUi
         }
 
         // ------------------------------------------------------------------ now playing
-        /// <summary>What the TV holds, as a test sets it; reading it never fetches anything.</summary>
+        /// <summary>What the TV holds, as a test sets it; reading it never fetches anything. Each read of the snapshot is counted.</summary>
         private sealed class Source : INowPlayingSource
         {
             public HomeCard? Current { get; set; }
+            /// <summary>The playback's kind; by default live for a channel card, else on demand.</summary>
+            public string? Kind { get; set; }
             public IReadOnlyList<HomeCard> Following { get; set; } = Array.Empty<HomeCard>();
             public ShowDetails? CurrentShow { get; set; }
             public Programme? Programme { get; set; }
             public IReadOnlyList<Programme> NextOnChannel { get; set; } = Array.Empty<Programme>();
             public IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere { get; set; } = Array.Empty<(Channel, Programme)>();
-            public IReadOnlyList<(Channel Channel, Programme Programme)> OnNowElsewhere(int max) => Elsewhere.Take(max).ToList();
             public IReadOnlyList<HomeCard>? HeldUpNext { get; set; }
             public IReadOnlyList<HomeCard>? HeldWatchlist { get; set; }
             public bool? SubtitlesOn { get; set; } = true;
@@ -467,6 +468,23 @@ namespace Baird.Tests.NewUi
             public string? AudioLabel { get; set; }
             public TimeSpan? Remaining { get; set; }
             public TimeSpan BehindLive { get; set; }
+            public int Reads;
+            /// <summary>Runs after each read of the snapshot (the TV moving on between two reads).</summary>
+            public Action? AfterRead;
+
+            public NowPlayingSnapshot? Snapshot
+            {
+                get
+                {
+                    Reads++;
+                    var s = Current is { } c
+                        ? new NowPlayingSnapshot(Kind ?? (c.Kind == CardKind.Channel ? "live" : "vod"), c, Following, CurrentShow, Programme, NextOnChannel, Elsewhere,
+                            SubtitlesOn, CanCycleAudio, AudioLabel, Remaining, BehindLive)
+                        : null;
+                    AfterRead?.Invoke();
+                    return s;
+                }
+            }
         }
 
         private static HomeCard Film(string id, string name) =>
@@ -557,6 +575,7 @@ namespace Baird.Tests.NewUi
             var ch4 = CatalogueTests.Channels[1];
             var end = DateTimeOffset.UtcNow.AddMinutes(20);
             src.Current = Live(ch4);
+            src.Kind = "live";
             src.Programme = new Programme("e1", "ch4", "The Simpsons", null, null, DateTimeOffset.UtcNow.AddMinutes(-10), end);
             var live = rig.App.NowPlayingOf()!;
             Assert.Equal("live", live.Kind);
@@ -569,6 +588,42 @@ namespace Baird.Tests.NewUi
             Assert.True(rig.App.NowPlayingOf()!.CanJumpToLive);
             src.BehindLive = TimeSpan.FromSeconds(20);  // the TV calls that live too
             Assert.False(rig.App.NowPlayingOf()!.CanJumpToLive);
+        }
+
+        [Fact]
+        public async Task One_answer_reads_one_snapshot()
+        {
+            // The TV moves on to the next episode while an answer is being made: the answer is all about the one it read.
+            var src = new Source();
+            var rig = Build(src);
+            var (show, following) = await SimpsonsAsync(rig);
+            src.Current = following[0];
+            src.CurrentShow = show;
+            src.Following = following;
+            src.AfterRead = () => src.Current = following[1];
+            var info = rig.App.NowPlayingOf()!;
+            Assert.Equal(1, src.Reads);
+            Assert.Contains("S1 E1", info.Subtitle);
+
+            src.Current = following[0];
+            var np = await NowPlayingAsync(rig, 1);
+            Assert.Equal(2, src.Reads);
+            Assert.Equal(following[1].Label, np.GetProperty("upNext").GetProperty("title").GetString());
+            Assert.Equal("playing", np.GetProperty("moreFrom").GetProperty("items")[0].GetProperty("badge").GetString());
+        }
+
+        [Fact]
+        public void Live_is_the_playbacks_kind_not_the_cards()
+        {
+            // The buttons go by what the player is doing (as the TV's do), not by the card it was started from.
+            var ch4 = CatalogueTests.Channels[1];
+            var src = new Source { Current = Live(ch4), Kind = "vod" };
+            var rig = Build(src);
+            var vod = rig.App.NowPlayingOf()!;
+            Assert.Equal("vod", vod.Kind);
+            Assert.True(vod.CanStartOver);
+            src.Kind = "live";
+            Assert.False(rig.App.NowPlayingOf()!.CanStartOver);
         }
 
         [Fact]

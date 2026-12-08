@@ -128,6 +128,16 @@ namespace Baird.NewUi.Adapters
         private static readonly TimeSpan NextCacheFor = TimeSpan.FromMinutes(5);
         private readonly Dictionary<string, (DateTime When, HomeCard? Next)> _nextCache = new();
 
+        // What was last read, for the phone's Now playing, which shows what Home has without asking again (any thread: each is a whole list,
+        // swapped in when read and never changed after). Null until first read; a failed read keeps the last.
+        private volatile IReadOnlyList<HomeCard>? _lastUpNext, _lastWatchlist, _lastOnNow;
+        /// <summary>Continue watching as last read (null until it has been).</summary>
+        public IReadOnlyList<HomeCard>? LastUpNext { get => _lastUpNext; private set => _lastUpNext = value; }
+        /// <summary>The watchlist as last read (null until it has been).</summary>
+        public IReadOnlyList<HomeCard>? LastWatchlist { get => _lastWatchlist; private set => _lastWatchlist = value; }
+        /// <summary>On now as last read: each channel with what was on then (null until it has been).</summary>
+        public IReadOnlyList<HomeCard>? LastOnNow { get => _lastOnNow; private set => _lastOnNow = value; }
+
         /// <summary>
         /// Continue watching: what you've watched for a minute or more, most recent first — channels, and videos you haven't finished.
         /// A finished episode leaves it, but its show's next episode (found through the library and Seerr) takes its place.
@@ -153,7 +163,7 @@ namespace Baird.NewUi.Adapters
 
                 if (FindNextAfter != null)
                     list.AddRange(await NextEpisodesAsync(list.Select(x => x.Card.Id).ToHashSet()).ConfigureAwait(false));
-                return list.OrderByDescending(x => x.When).Select(x => x.Card).ToList();
+                return LastUpNext = list.OrderByDescending(x => x.When).Select(x => x.Card).ToList();
             }
         }
 
@@ -207,7 +217,7 @@ namespace Baird.NewUi.Adapters
         {
             var channels = await ChannelsAsync().ConfigureAwait(false);
             var programmes = await WithArtAsync(await Task.WhenAll(channels.Select(c => CurrentProgrammeAsync(c.Id))).ConfigureAwait(false)).ConfigureAwait(false);
-            return channels.Select((c, k) =>
+            return LastOnNow = channels.Select((c, k) =>
             {
                 var p = programmes[k];
                 return new HomeCard(CardKind.Channel, c.Id, $"{c.Number}  {c.Name}", p?.Title, c.LogoUrl, p?.ProgressAt(now), "live",
@@ -267,7 +277,7 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>The watchlist, or an exception if it couldn't be read (a refresh keeps what's shown rather than emptying the row).</summary>
         public async Task<IReadOnlyList<HomeCard>> WatchlistOrThrowAsync() =>
-            (await _data.GetWatchlistItemsAsync().ConfigureAwait(false)).Select(ItemCard).ToList();
+            LastWatchlist = (await _data.GetWatchlistItemsAsync().ConfigureAwait(false)).Select(ItemCard).ToList();
 
         /// <summary>Seerr trending: titles you can request (or already have).</summary>
         public async Task<IReadOnlyList<HomeCard>> DiscoverAsync()

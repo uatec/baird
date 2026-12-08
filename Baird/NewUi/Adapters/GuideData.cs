@@ -44,12 +44,16 @@ namespace Baird.NewUi.Adapters
         public static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
         private (DateTimeOffset At, GuideModel Model)? _last;
 
+        /// <summary>The guide as last loaded, without asking again (any thread); null until it has been.</summary>
+        public GuideModel? Held => _held;
+        private volatile GuideModel? _held;
+
         public async Task<GuideModel> LoadAsync(DateTimeOffset now)
         {
             _epg.RequestGrab(); // opening the guide: top the schedule up from the tuner if nobody is watching
             if (_last is { } last && now >= last.At && now - last.At < Fresh && WindowStartFor(now) == last.Model.Start) return last.Model;
             var model = await FetchAsync(now).ConfigureAwait(false);
-            if (model.Channels.Count > 0) _last = (now, model);
+            if (model.Channels.Count > 0) { _last = (now, model); _held = model; }
             return model;
         }
 
