@@ -420,6 +420,9 @@ namespace Baird.NewUi.Remote
         /// <summary>The show page of what plays: the TV's, else the one found for it here.</summary>
         private ShowDetails? ShowOf(NowPlayingSnapshot s) => s.Show ?? (_foundShow is { } f && f.CardId == s.Current.Id ? f.Show : null);
 
+        /// <summary>How long Now playing's lists wait for an episode's series to be found (a slow Jellyfin answers without More from).</summary>
+        internal TimeSpan SeriesBudget { get; set; } = TimeSpan.FromSeconds(4);
+
         /// <summary>
         /// The show of an episode playing without its page (started from Continue watching, or on the TV): its series and that page, as
         /// a show request finds them (the shared, cached details, within their budget). Null when it can't be found or doesn't list it.
@@ -429,7 +432,9 @@ namespace Baird.NewUi.Remote
             if (card.Kind != CardKind.Episode) return null;
             try
             {
-                if (await _player.SeriesOfAsync(card).ConfigureAwait(false) is not { } series) return null;
+                var series = await Deadline.Within(_ => _player.SeriesOfAsync(card), null, SeriesBudget, $"{card.Label}'s series", CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (series == null) return null;
                 var show = await _shows.DetailsAsync(series).ConfigureAwait(false);
                 if (EpisodeOf(show, card) == null) return null;
                 _foundShow = new FoundShow(card.Id, show);

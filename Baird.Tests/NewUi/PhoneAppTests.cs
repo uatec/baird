@@ -39,7 +39,9 @@ namespace Baird.Tests.NewUi
             public Task PlayAsync(HomeCard card, ShowDetails? show = null) { lock (Played) { Played.Add(card); PlayedFrom.Add(show); } return Task.CompletedTask; }
             public Task WatchAsync(Channel channel) { lock (Watched) Watched.Add(channel); return Task.CompletedTask; }
             public void LibraryChanged() => LibraryChanges++;
-            public Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode) => Task.FromResult(Series(episode));
+            /// <summary>When set, how the series is found instead (a slow server: a task that never finishes).</summary>
+            public Func<HomeCard, Task<CatalogueTitle?>>? SeriesAsync;
+            public Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode) => SeriesAsync?.Invoke(episode) ?? Task.FromResult(Series(episode));
         }
 
         private sealed record Rig(PhoneApp App, Link Link, Player Player, CatalogueTests.World World);
@@ -675,6 +677,26 @@ namespace Baird.Tests.NewUi
             Assert.Contains(items.EnumerateArray(), i => i.GetProperty("badge").GetString() == "playing");
             Assert.Equal(show.Seasons.First(x => x.Episodes.Any(e => e.Source?.ItemId == following[1].Id)).Label,
                 found.GetProperty("moreFrom").GetProperty("title").GetString());
+        }
+
+        [Fact]
+        public async Task A_slow_series_lookup_doesnt_hold_back_the_answer()
+        {
+            // Jellyfin never answers which series the episode is from: the lists still come, without More from.
+            var src = new Source { HeldWatchlist = new[] { Film("alien", "Alien") } };
+            var rig = Build(src);
+            rig.App.SeriesBudget = TimeSpan.FromMilliseconds(200);
+            var (_, following) = await SimpsonsAsync(rig);
+            src.Current = following[1];
+            src.Following = following;
+            rig.Player.SeriesAsync = _ => new TaskCompletionSource<CatalogueTitle?>().Task;
+
+            var answer = NowPlayingAsync(rig, 1);
+            Assert.Same(answer, await Task.WhenAny(answer, Task.Delay(TimeSpan.FromSeconds(3))));
+            var np = await answer;
+            Assert.Equal(JsonValueKind.Null, np.GetProperty("moreFrom").ValueKind);
+            Assert.Equal(JsonValueKind.Object, np.GetProperty("upNext").ValueKind);
+            Assert.Equal(new[] { "Alien" }, Titles(np.GetProperty("watchlist")));
         }
 
         [Fact]
