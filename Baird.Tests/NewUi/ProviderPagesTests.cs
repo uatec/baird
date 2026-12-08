@@ -252,6 +252,57 @@ namespace Baird.Tests.NewUi
             Assert.True(SaysNothing(page));
         }
 
+        private static void Choose(ItemActions menu, string label)
+        {
+            var i = menu.Items.ToList().IndexOf(label);
+            Assert.True(i >= 0, $"no \"{label}\" in {string.Join(", ", menu.Items)}");
+            for (var k = 0; k < i; k++) menu.OnAction(UiAction.Down, false);
+            menu.OnAction(UiAction.Ok, false);
+        }
+
+        [AvaloniaFact]
+        public async Task Item_actions_over_a_provider_page_open_pages_inside_the_provider()
+        {
+            var rig = HomeScreenTests.Context();
+            var w = CatalogueTests.Build();
+            rig.Ctx.Shows = w.Shows;
+            var series = new CatalogueTitle("Series:stranger", TitleKind.Series, "Stranger Things", null, null, null, new[] { new TitleSource("Netflix", "st", PlayVia.Browser) });
+            rig.Ctx.SeriesOf = c => Task.FromResult<CatalogueTitle?>(c.Id == "st-e2" ? series : null);
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+
+            Choose(new ItemActions(rig.Ctx, Playable("cw1"), fromUpNext: true), "Open the page");
+            Assert.Equal("Netflix", Assert.IsType<CatalogueTitle>(rig.Ctx.Nav.State.Pages[^1].Params).PreferService);
+
+            rig.Ctx.Nav.Back();
+            var ep = new HomeCard(CardKind.Episode, "st-e2", "Stranger Things", "S1 E2", null, 0.3, null, "Netflix", PlayVia.Browser, "https://www.netflix.com/watch/st-e2");
+            Choose(new ItemActions(rig.Ctx, ep, fromUpNext: true), "Open the series");
+            await Task.Delay(20);
+            Assert.Equal(series with { FocusItemId = "st-e2", PreferService = "Netflix" }, rig.Ctx.Nav.State.Pages[^1].Params);
+        }
+
+        [AvaloniaFact]
+        public void Item_actions_inside_a_provider_offer_no_delete()
+        {
+            var rig = HomeScreenTests.Context();
+            var w = CatalogueTests.Build();
+            rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
+            rig.Ctx.Deleter = new Deletion(w.Data, w.Seerr, w.Search);
+            var ep = new HomeCard(CardKind.Episode, "s1e2", "Bart the Genius", null, null, null, null, "Jellyfin: nas", PlayVia.Mpv, "http://stream/s1e2");
+            Assert.Contains("Delete from the server…", new ItemActions(rig.Ctx, ep).Items); // outside: as before
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Assert.DoesNotContain("Delete from the server…", new ItemActions(rig.Ctx, ep).Items);
+        }
+
+        [Fact]
+        public void Inside_provider_is_the_provider_page_or_a_show_page_opened_inside_one()
+        {
+            Assert.Equal("Netflix", ItemActions.InsideProvider(new PageRef(NewUiContext.ProviderPage, "netflix", "Netflix")));
+            var t = new CatalogueTitle("k", TitleKind.Film, "X", null, null, null, Array.Empty<TitleSource>());
+            Assert.Equal("BBC iPlayer", ItemActions.InsideProvider(new PageRef("show", t with { PreferService = "BBC iPlayer" })));
+            Assert.Null(ItemActions.InsideProvider(new PageRef("show", t)));
+            Assert.Null(ItemActions.InsideProvider(null));
+        }
+
         [AvaloniaFact]
         public async Task The_page_wears_the_providers_colours_and_name()
         {

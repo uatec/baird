@@ -588,6 +588,8 @@ namespace Baird.NewUi.Screens
         private readonly NewUiContext _ctx;
         private readonly HomeCard _card;
         private readonly Action<string>? _openSchedule;
+        /// <summary>The provider's service when opened over its page (or a show page inside it), else null.</summary>
+        private readonly string? _preferService;
         private readonly Panel _root = new();
         private readonly StackPanel _list = new() { Spacing = 8 };
         private readonly List<(string Label, Action Run)> _items = new();
@@ -601,12 +603,14 @@ namespace Baird.NewUi.Screens
         public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false)
         {
             _ctx = ctx; _card = card; _openSchedule = openSchedule;
+            _preferService = InsideProvider(ctx.Nav.State.Pages.LastOrDefault());
             var title = Adapters.ShowData.FromCard(card);
             var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == title.Key;
             var inWatchlist = ctx.Shows != null && card.Source != "Seerr" ? ctx.Shows.InWatchlist(title) : (bool?)null;
-            var actions = Adapters.CardActions.For(card, inWatchlist, ctx.Deleter, fromUpNext,
+            // Inside a provider nothing is deleted or discarded (as on its show pages).
+            var actions = Adapters.CardActions.For(card, inWatchlist, _preferService == null ? ctx.Deleter : null, fromUpNext,
                 canFindProgramme: ctx.Search != null && ctx.Shows != null, hasSchedule: openSchedule != null, onItsPage: onItsPage,
-                canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && ctx.Nav.State.Pages.Count == 0);
+                canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && (ctx.Nav.State.Pages.Count == 0 || ctx.Nav.State.Pages[^1].Name == NewUiContext.ProviderPage));
             foreach (var a in actions) _items.Add((a.Label, Run(a)));
             // Dim what's behind, so the panel reads as on top of it.
             _root.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#66000000")), IsHitTestVisible = false });
@@ -630,11 +634,23 @@ namespace Baird.NewUi.Screens
             Draw();
         }
 
+        /// <summary>
+        /// The provider a page belongs to: a provider's own page, or a show page opened inside one. Pages opened from here stay
+        /// inside it (its copy first, no requests).
+        /// </summary>
+        public static string? InsideProvider(PageRef? page) => page switch
+        {
+            { Name: NewUiContext.ProviderPage, Params: string key } => Providers.ByKey(key)?.Service,
+            { Params: CatalogueTitle { PreferService: { } service } } => service,
+            _ => null,
+        };
+
         /// <summary>What an action does on the TV (<see cref="Adapters.CardActions"/> decides which there are).</summary>
         private Action Run(Adapters.CardAction a)
         {
             var ctx = _ctx;
             var card = _card;
+            var prefer = _preferService;
             return a.Kind switch
             {
                 Adapters.CardActionKind.WatchNow => () => ctx.PlayLive(card.Channel!),
@@ -653,10 +669,10 @@ namespace Baird.NewUi.Screens
                 Adapters.CardActionKind.Play => () => ctx.Activate(card),
                 // A Seerr card's own entry goes the way OK on it goes; any other card opens its page.
                 Adapters.CardActionKind.OpenPage when card.Source == "Seerr" => () => ctx.Activate(card),
-                Adapters.CardActionKind.OpenPage => () => ctx.OpenShow(Adapters.ShowData.FromCard(card)),
+                Adapters.CardActionKind.OpenPage => () => ctx.OpenShow(Adapters.ShowData.FromCard(card) is var t && prefer != null ? t with { PreferService = prefer } : t),
                 Adapters.CardActionKind.OpenSeries => async () =>
                 {
-                    if (await ctx.SeriesOf!(card) is { } series) ctx.OpenShow(series with { FocusItemId = card.Id });
+                    if (await ctx.SeriesOf!(card) is { } series) ctx.OpenShow(series with { FocusItemId = card.Id, PreferService = prefer ?? series.PreferService });
                     else ctx.Toast($"Baird can't find which series {card.Label} is from.");
                 }
                 ,
