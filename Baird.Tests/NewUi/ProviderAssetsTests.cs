@@ -22,16 +22,19 @@ namespace Baird.Tests.NewUi
         public void Every_provider_has_a_logo(string key) => Assert.True(AssetLoader.Exists(ProviderAssets.Logo(key)));
 
         [AvaloniaTheory]
-        [InlineData("netflix")]
-        [InlineData("disney")]
-        [InlineData("iplayer")]
-        [InlineData("itvx")]
-        [InlineData("channel4")]
-        [InlineData("prime")]
-        public void Title_and_body_fonts_resolve_to_a_glyph_typeface(string key)
+        [InlineData("netflix", "Netflix Sans")]
+        [InlineData("disney", "Inspire")]
+        [InlineData("iplayer", "BBC Reith Sans")]
+        [InlineData("itvx", "Instrument Sans")]
+        [InlineData("channel4", "Instrument Sans")]
+        [InlineData("prime", "Amazon Ember")]
+        public void Title_and_body_fonts_resolve_to_the_expected_bundled_typeface(string key, string family)
         {
-            Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(ProviderAssets.TitleFont(key)), out _));
-            Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(ProviderAssets.BodyFont(key)), out _));
+            foreach (var font in new[] { ProviderAssets.TitleFont(key), ProviderAssets.BodyFont(key) })
+            {
+                Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(font), out var glyphs));
+                Assert.Equal(family, glyphs.FamilyName);
+            }
         }
 
         [Fact]
