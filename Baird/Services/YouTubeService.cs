@@ -121,9 +121,17 @@ namespace Baird.Services
             finally { YtDlpSlots.Release(); }
         }
 
+        // Baird's own up-to-date yt-dlp when it is there: the distro's (on PATH) no longer lists a channel's videos.
+        private static readonly Lazy<string> YtDlpPath = new(() =>
+        {
+            var path = YtDlpLocation.Path;
+            Console.WriteLine($"[YouTubeService] Using yt-dlp at {path}");
+            return path;
+        });
+
         private static async Task<IReadOnlyList<string>> StartYtDlpAsync(IReadOnlyList<string> args, CancellationToken ct)
         {
-            var startInfo = new ProcessStartInfo { FileName = "yt-dlp", RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            var startInfo = new ProcessStartInfo { FileName = YtDlpPath.Value, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
             foreach (var a in args) startInfo.ArgumentList.Add(a);
             using var process = Process.Start(startInfo);
             if (process == null) return Array.Empty<string>();

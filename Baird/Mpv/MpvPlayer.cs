@@ -163,23 +163,19 @@ namespace Baird.Mpv
 
             // Use the yt-dlp Baird manages (update_ytdlp.sh) rather than whatever is on PATH: distro
             // packages lag far behind the site changes that break it.
-            var ytdlPath = Path.Combine(
-                Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdg
-                    ? xdg
-                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
-                "baird", "bin", "yt-dlp");
+            var ytdlPath = YtDlpLocation.Path;
             // Never run yt-dlp for local streams (TVHeadend on 127.0.0.1): when a channel fails to load, mpv otherwise falls back
             // to yt-dlp on every retry, which can't help and leaked an 85 MB unpack folder each time (see YtDlpTempDir).
             // The pattern is matched against the URL without its http(s):// prefix; '|' separates Lua patterns.
             var scriptOpts = "ytdl_hook-exclude=^127%.0%.0%.1[:/]|^localhost[:/]";
-            if (File.Exists(ytdlPath))
+            if (ytdlPath != YtDlpLocation.FromPath)
             {
                 Console.WriteLine($"[MpvPlayer] Using yt-dlp at {ytdlPath}");
                 scriptOpts = $"ytdl_hook-ytdl_path={ytdlPath},{scriptOpts}";
             }
             else
             {
-                Console.WriteLine($"[MpvPlayer] {ytdlPath} not found; mpv will use yt-dlp from PATH");
+                Console.WriteLine($"[MpvPlayer] {YtDlpLocation.ManagedPath} not found; mpv will use yt-dlp from PATH");
             }
             SetOption("script-opts", scriptOpts);
 
