@@ -47,12 +47,12 @@
       <header>
         <div id="title" class="none">Nothing playing</div>
         <div id="subtitle"></div>
-        <div id="scrub" hidden>
-          <div id="track">
-            <div id="rail"></div><div id="fill"></div><div id="knob"></div>
-            <div id="target" hidden></div>
+        <div id="scrub" class="scrub" hidden>
+          <div class="track">
+            <div class="rail"></div><div class="fill"></div><div class="knob"></div>
+            <div class="target" hidden></div>
           </div>
-          <div id="labels"><span id="left"></span><span id="mid"></span><span id="right"></span></div>
+          <div class="labels"><span class="left"></span><span class="mid"></span><span class="right"></span></div>
         </div>
         <div id="offline">Connecting…</div>
       </header>
@@ -93,6 +93,51 @@
     </main>
   </section>
 
+  <section id="now-playing" class="view" hidden>
+    <div id="np-pane" class="pane">
+      <div class="np-top"><button id="np-back" type="button" class="back">‹ Search</button><span>On the TV</span></div>
+      <div class="np-body">
+        <div id="np-art" class="np-art"></div>
+        <h1 id="np-title"></h1>
+        <div id="np-sub" class="np-sub"></div>
+        <div id="np-scrub" class="scrub" hidden>
+          <div class="track">
+            <div class="rail"></div><div class="fill"></div><div class="knob"></div>
+            <div class="target" hidden></div>
+          </div>
+          <div class="labels"><span class="left"></span><span class="mid"></span><span class="right"></span></div>
+        </div>
+        <div id="np-transport" class="np-transport">
+          <button id="np-back10" type="button" aria-label="Back 10 seconds">↺10</button>
+          <button id="np-pp" data-key="playpause" type="button" class="pp" aria-label="Play or pause">❚❚</button>
+          <button id="np-fwd30" type="button" aria-label="Forward 30 seconds">30↻</button>
+          <button id="np-live" type="button" class="jump">Jump to live</button>
+        </div>
+        <div id="np-buttons" class="np-opts">
+          <button id="np-chdown" data-key="chdown" type="button">Ch −</button>
+          <button id="np-chup" data-key="chup" type="button">Ch +</button>
+          <button id="np-subs" type="button">Subtitles<span></span></button>
+          <button id="np-audio" type="button">Audio<span></span></button>
+          <button id="np-startover" type="button">Start over</button>
+          <button id="np-stop" type="button">Stop</button>
+        </div>
+        <div class="np-opts">
+          <button data-key="voldown" type="button">Vol −</button>
+          <button data-key="mute" type="button">Mute</button>
+          <button data-key="volup" type="button">Vol +</button>
+          <button data-key="power" type="button">TV ⏻</button>
+        </div>
+        <div id="np-lists"></div>
+      </div>
+    </div>
+  </section>
+
+  <div id="np-strip" role="button" tabindex="0" hidden>
+    <div id="np-strip-art"></div>
+    <div class="np-strip-text"><b id="np-strip-title"></b><span id="np-strip-sub"></span></div>
+    <button id="np-strip-pp" type="button" aria-label="Play or pause">❚❚</button>
+    <div class="np-strip-bar"><i id="np-strip-fill"></i></div>
+  </div>
   <nav id="tabs">
     <button id="tab-search" type="button" class="on"><b>⌕</b>Search</button>
     <button id="tab-remote" type="button"><b>◎</b>Remote</button>

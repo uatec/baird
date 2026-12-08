@@ -1,4 +1,4 @@
-/* The phone app: Search (results and show pages) and Remote tabs, dark like the TV. */
+/* The phone app: Search (results and show pages) and Remote tabs, Now playing and its strip, dark like the TV. */
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
@@ -152,22 +152,23 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 }
 #gone { margin: auto; max-width: 22em; padding: 0 8px; text-align: center; line-height: 1.4; }
 
-#scrub { padding-top: 14px; touch-action: none; }
-#track { position: relative; height: 28px; }
-#rail, #fill { position: absolute; left: 0; top: 11px; height: 6px; border-radius: 3px; }
-#rail { right: 0; background: #2a2a30; }
-#fill { width: 0; background: #f4f4f6; }
-#knob {
+/* The scrub bar (the Remote tab's and Now playing's). */
+.scrub { padding-top: 14px; touch-action: none; }
+.scrub .track { position: relative; height: 28px; }
+.scrub .rail, .scrub .fill { position: absolute; left: 0; top: 11px; height: 6px; border-radius: 3px; }
+.scrub .rail { right: 0; background: #2a2a30; }
+.scrub .fill { width: 0; background: #f4f4f6; }
+.scrub .knob {
   position: absolute; top: 4px; left: 0; width: 20px; height: 20px; margin-left: -10px; border-radius: 10px;
   background: #fff; box-shadow: 0 0 0 4px rgba(255, 255, 255, .15);
 }
-#scrub.dragging #knob { transform: scale(1.25); }
-#target {
+.scrub.dragging .knob { transform: scale(1.25); }
+.scrub .target {
   position: absolute; bottom: 30px; left: 0; transform: translateX(-50%); padding: 3px 8px; border-radius: 8px;
   background: #f4f4f6; color: #0a0a0c; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-#labels { display: flex; justify-content: space-between; gap: 8px; color: #9a9aa2; font-size: 12px; font-variant-numeric: tabular-nums; }
-#labels span { white-space: nowrap; }
+.scrub .labels { display: flex; justify-content: space-between; gap: 8px; color: #9a9aa2; font-size: 12px; font-variant-numeric: tabular-nums; }
+.scrub .labels span { white-space: nowrap; }
 
 #surface { position: relative; flex: 1; min-height: 160px; }
 #touchpad {
@@ -211,3 +212,77 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 #kbtext.tv { color: #f4f4f6; }
 #kbtext .hint { color: #9a9aa2; }
 #kbtext .hint.error { color: #ff6b6b; }
+
+/* ---- Now playing ------------------------------------------------------------------------------------------------- */
+/* The page covers the tabs (and the strip); swipe right or ‹ goes back to whatever was under it. */
+body.np-open #search-view, body.np-open #remote-view, body.np-open #tabs, body.np-open #np-strip { display: none !important; }
+#np-pane { padding-top: 0; padding-left: 0; padding-right: 0; }
+.np-top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; }
+.np-top .back { position: static; width: auto; flex: 1; }
+.np-top span { padding: max(12px, env(safe-area-inset-top)) 16px 10px; color: #8a8a92; font-size: 13px; white-space: nowrap; }
+.np-body { padding: 0 16px; }
+.np-art {
+  position: relative; overflow: hidden; aspect-ratio: 16 / 9; border-radius: 14px; background: linear-gradient(135deg, #3a2f5c, #1d2b45);
+}
+.np-art.youtube { background: linear-gradient(135deg, #5c2f2f, #2b1d1d); }
+.np-art.live { background: linear-gradient(135deg, #2f5c4a, #1d3445); }
+.np-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.np-art.live img { object-fit: contain; padding: 18%; }
+.np-art .badge-live {
+  position: absolute; left: 10px; top: 10px; z-index: 1; padding: 2px 8px; border-radius: 8px; background: #e33; color: #fff; font-size: 11px; font-weight: 700;
+}
+#np-title { font-size: 21px; line-height: 1.2; margin: 14px 0 3px; }
+#np-title.none { color: #9a9aa2; font-weight: 500; }
+.np-sub { color: #8a8a92; font-size: 13px; min-height: 1.2em; }
+.np-transport { display: flex; justify-content: space-around; align-items: center; margin: 10px 0 12px; }
+.np-transport button { border: 0; background: none; color: #f4f4f6; font-size: 20px; padding: 6px 12px; min-width: 64px; }
+.np-transport .pp { font-size: 34px; }
+.np-transport .jump { min-width: 0; font-size: 13px; font-weight: 700; background: #e33; border-radius: 10px; padding: 7px 10px; }
+.np-opts { display: flex; gap: 8px; margin-bottom: 8px; }
+.np-opts button {
+  flex: 1; min-width: 0; border: 0; border-radius: 12px; padding: 11px 2px; background: #1d1d22; color: #f4f4f6; font-size: 13px; line-height: 1.25;
+  transition: background .1s;
+}
+.np-opts button span { display: block; color: #8a8a92; font-size: 11px; }
+.np-opts button span:empty { display: none; }
+.np-opts button.on { background: #f4f4f6; color: #0a0a0c; }
+.np-opts button.on span { color: #55555e; }
+.np-opts button.pressed, .np-opts button:active { background: #3a3a42; }
+
+.np-sec { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 600; font-size: 15px; margin: 22px 0 8px; }
+.np-sec span, .np-sec button { color: #8a8a92; font-weight: 400; font-size: 13px; }
+.np-sec button { border: 0; background: none; padding: 0; white-space: nowrap; }
+.np-next { display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 14px; background: #16161a; }
+.np-next .meta { flex: 1; min-width: 0; }
+.np-next .meta b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-next .meta span { display: block; color: #8a8a92; font-size: 13px; margin-top: 2px; }
+.np-next .go { flex: 0 0 auto; width: auto; margin: 0; padding: 9px 12px; font-size: 13px; }
+.tiles { display: flex; gap: 10px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; scrollbar-width: none; }
+.tiles::-webkit-scrollbar { display: none; }
+.tile { flex: 0 0 136px; border: 0; background: none; padding: 0; text-align: left; }
+.tile .art.wide { width: 136px; height: 77px; border-radius: 9px; }
+.tile b { display: block; font-size: 13px; font-weight: 600; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile span { display: block; color: #8a8a92; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile.playing b { color: #8a8a92; }
+.listing { display: flex; gap: 12px; padding: 9px 4px; border-bottom: 1px solid #18181c; font-size: 15px; }
+.listing b { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: #c8c8d0; font-weight: 600; }
+.listing span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The strip above the tabs: what the TV is playing, from any other page or tab. */
+#np-strip {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; margin: 0 8px 6px; padding: 8px 10px;
+  border-radius: 12px; background: #1d1d22; cursor: pointer;
+}
+#np-strip .art.wide { width: 54px; height: 31px; border-radius: 5px; }
+#np-strip-art { flex: 0 0 auto; }
+#np-strip .art.logo { background: #25252b; }
+#np-strip .art.logo img { object-fit: contain; padding: 3px; }
+.np-strip-text { flex: 1; min-width: 0; line-height: 1.3; }
+.np-strip-text b, .np-strip-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-strip-text b { font-size: 14px; font-weight: 600; }
+.np-strip-text span { color: #8a8a92; font-size: 12px; }
+#np-strip-pp { flex: 0 0 auto; border: 0; background: none; color: #f4f4f6; font-size: 20px; padding: 6px 8px; }
+.np-strip-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+.np-strip-bar i { display: block; height: 100%; width: 0; background: #fff; }
+body.has-strip #toast { bottom: calc(128px + env(safe-area-inset-bottom)); }
+body.np-open #toast { bottom: calc(24px + env(safe-area-inset-bottom)); }

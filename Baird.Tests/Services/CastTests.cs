@@ -243,6 +243,9 @@ namespace Baird.Tests.Services
             var page = await Api().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote", ""));
             Assert.Equal(200, page.Status);
             Assert.StartsWith("text/html", page.ContentType);
+            var html = Encoding.UTF8.GetString(page.Body);
+            Assert.Contains("id=\"now-playing\"", html);
+            Assert.Contains("id=\"np-strip\"", html);
             Assert.Empty(_played);
         }
 

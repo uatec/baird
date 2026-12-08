@@ -1,5 +1,5 @@
 "use strict";
-// The phone app: Search (results, show pages, play on the TV) and Remote, over one WebSocket to Baird. Everything the TV sends
+// The phone app: Search (results, show pages, play on the TV), Remote and Now playing, over one WebSocket to Baird. Everything the TV sends
 // is shown with textContent, never as HTML. Browsing changes nothing on the TV; only play and the title actions do.
 (function () {
   const $ = id => document.getElementById(id);
@@ -77,6 +77,8 @@
       case "results": onResults(m); break;
       case "show": onShow(m); break;
       case "done": onDone(m); break;
+      case "nowplaying": onLists(m); break;
+      case "toast": toast(m.message); break;
     }
   }
 
@@ -94,10 +96,10 @@
   $("tab-search").addEventListener("click", () => openTab("search"));
   $("tab-remote").addEventListener("click", () => openTab("remote"));
 
-  // ---- Requests (search, show, play, action) ------------------------------------------------------------------------
+  // ---- Requests (search, show, play, action, nowplaying) ------------------------------------------------------------
   // Each carries an id; Baird's answers carry it back. Only the latest search and the open page's latest show are shown.
   let nextId = 1;
-  /** What each request was, for its "done": { kind: "search"|"show"|"play"|"action", msg, label, pageRef, playing }. */
+  /** What each request was, for its "done": { kind: "search"|"show"|"play"|"action"|"nowplaying", msg, label, pageRef, playing }. */
   const requests = new Map();
   const MAX_REQUESTS = 200;
 
@@ -118,6 +120,7 @@
   function resumeRequests() {
     if (search.query && !search.done) runSearch(true);
     if (page && !page.done) loadPage(page.show ? page.show.ref : page.tapped);
+    if (np && !np.starting && !np.lists) requestLists();
   }
 
   function onDone(m) {
@@ -138,6 +141,18 @@
       else toast(m.message);
       renderPage();
       return;
+    }
+    if (info.kind === "nowplaying") { onListsFailed(m); return; }
+    // A play from the phone: Now playing waits for what started (no toast: the page says it); a failure goes back and says why.
+    if ((info.kind === "play" || info.playing) && np && np.starting && np.starting.id === m.id) {
+      if (m.ok) {
+        if (m.started) np.starting.ref = m.started; else np.starting = null;
+        renderNowPlaying();
+        return;
+      }
+      const opened = np.openedBy === m.id;
+      np.starting = null;
+      if (opened) goBack(); else { renderNowPlaying(); renderLists(); }
     }
     if (m.confirm) { confirmAction(m.confirm, info); return; }
     if (m.message) toast(m.message);
@@ -289,7 +304,8 @@
     if (!any && r.done && r.id === search.id) list.appendChild(el("p", "empty", "Nothing found for “" + search.query + "”"));
   }
 
-  function resultRow(item) {
+  /** A result: a tap does what search does with it, unless told otherwise (Now playing's More from plays). */
+  function resultRow(item, onTap) {
     const row = el("button", "res");
     row.type = "button";
     const shape = item.kind === "channel" ? "square" : item.kind === "listing" || item.kind === "episode" ? "wide" : "poster";
@@ -306,15 +322,19 @@
     if (item.kind === "listing" && item.now) row.appendChild(el("span", "live", "LIVE"));
     const watchable = item.kind === "channel" || item.kind === "listing";
     if (watchable && !item.now) row.classList.add("later"); // on later: nothing to do yet (reminders come with the guide)
-    row.addEventListener("click", () => {
-      if (watchable) { if (item.now) playOnTv(item.ref); }
-      else openPage(item);
-    });
+    row.addEventListener("click", () => (onTap || openItem)(item));
     return row;
   }
 
-  function playOnTv(ref) {
-    if (request({ t: "play", ref: ref }, { kind: "play" })) toast("Playing on the TV");
+  /** A result (or a row on Now playing) tapped: a channel or listing on now watches it, anything else opens its page. */
+  function openItem(item) {
+    if (item.kind === "channel" || item.kind === "listing") { if (item.now) playOnTv(item.ref, item.title); }
+    else openPage(item);
+  }
+
+  /** Plays on the TV and shows Now playing ("Starting <title>…" until the TV is on it). */
+  function playOnTv(ref, title) {
+    startPlay(request({ t: "play", ref: ref }, { kind: "play" }), title);
   }
 
   // ---- Show page ----------------------------------------------------------------------------------------------------
@@ -322,17 +342,19 @@
    * The open page: the ref tapped and its title (until the page arrives), the request answering it (id), the latest page
    * Baird sent (show), whether that's final, a failure, the season on screen and whether it has scrolled to its focus.
    */
-  let page = null, resultsScroll = 0, backPending = false;
+  let page = null, resultsScroll = 0;
 
+  /** Opens a page on the Search tab (from Now playing too, which it closes; an open page is replaced, keeping its entry). */
   function openPage(item) {
-    resultsScroll = resultsPane.scrollTop;
+    if (np) { closeNowPlaying(); dropEntry(); }
+    if ($("search-view").hidden) openTab("search");
+    const had = !!page;
+    if (!had) resultsScroll = resultsPane.scrollTop;
     page = { tapped: item.ref, title: item.title, id: 0, show: null, done: false, error: "", season: null, focused: false };
     resultsPane.hidden = true;
     showPane.hidden = false;
     showPane.scrollTop = 0;
-    // A history entry for the page, so the browser's own back (iOS edge swipe, Android back) returns to the results.
-    // (When our own back is still on its way, the entry is pushed once it lands, or that back would pop this page's entry.)
-    if (!backPending) history.pushState({ bairdShow: true }, "");
+    if (!had) pushEntry();
     loadPage(item.ref);
     renderPage();
   }
@@ -362,79 +384,106 @@
     resultsPane.scrollTop = resultsScroll;
   }
 
-  /**
-   * The back button and the swipe. The page closes at once (so a second back or swipe finds no page and can't leave the app),
-   * then its history entry is dropped so the browser's back stays in step.
-   */
-  function goBack() {
-    if (!page) return;
-    closePage();
-    if (history.state && history.state.bairdShow) { backPending = true; history.back(); } // history.back() is asynchronous
+  // ---- History and back ---------------------------------------------------------------------------------------------
+  // The show page and Now playing each get a history entry, so the browser's own back (iOS edge swipe, Android back) closes
+  // them one at a time. Our own back (‹, swipe) closes at once (so a second back or swipe finds the next thing down and can't
+  // leave the app), then drops its entry. history.back() is asynchronous: an entry for something opened while it is on its way
+  // is pushed once it lands, or that back would pop it.
+  let entries = 0, backsPending = 0, unpushed = 0;
+  function pushEntry() {
+    if (backsPending) { unpushed++; return; }
+    history.pushState({ bairdPage: true }, "");
+    entries++;
   }
-  // A page entry left from before a reload has no page behind it.
-  if (history.state && history.state.bairdShow) history.replaceState(null, "");
-  $("back").addEventListener("click", goBack);
+  function dropEntry() {
+    if (unpushed) { unpushed--; return; }
+    if (!entries) return;
+    entries--;
+    backsPending++;
+    history.back();
+  }
+  // An entry left from before a reload has nothing behind it.
+  if (history.state && history.state.bairdPage) history.replaceState(null, "");
   window.addEventListener("popstate", () => {
-    if (backPending) {
-      backPending = false;
-      if (page) history.pushState({ bairdShow: true }, ""); // a page opened while our back was on its way
-    } else if (page) closePage();
+    if (backsPending) {
+      if (--backsPending === 0) for (; unpushed; unpushed--) { history.pushState({ bairdPage: true }, ""); entries++; }
+      return;
+    }
+    entries = Math.max(0, entries - 1);
+    closeTop();
   });
 
-  // Swipe right on the show page = back. Not from the screen's left edge (the browser's own back swipe, which arrives as
-  // popstate: both would go back twice and leave the app), not in a row that scrolls sideways (the season chips), not with a
-  // sheet open. The page follows the finger a little and springs back when the swipe is cancelled.
+  /** Closes what's on top: Now playing, else the show page. */
+  function closeTop() {
+    if (np) closeNowPlaying();
+    else if (page) closePage();
+  }
+  /** The back buttons and the swipes. */
+  function goBack() {
+    if (!np && !page) return;
+    closeTop();
+    dropEntry();
+  }
+  $("back").addEventListener("click", goBack);
+
+  // Swipe right on a page = back. Not from the screen's left edge (the browser's own back swipe, which arrives as popstate:
+  // both would go back twice and leave the app), not in a row that scrolls sideways (season chips, tiles), not on the scrub bar
+  // or a remote key, not with a sheet open. The page follows the finger a little and springs back when the swipe is cancelled.
   const SwipeBack = { minDx: 80, maxMs: 600, edge: 24, follow: 0.35, maxFollow: 70 };
-  let swipe = null;
 
-  function scrollsSideways(node) {
-    for (; node && node !== showPane; node = node.parentElement) {
-      const ox = getComputedStyle(node).overflowX;
-      if ((ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth) return true;
+  function swipesBack(pane, isOpen) {
+    let swipe = null;
+
+    function scrollsSideways(node) {
+      for (; node && node !== pane; node = node.parentElement) {
+        const ox = getComputedStyle(node).overflowX;
+        if ((ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth) return true;
+      }
+      return false;
     }
-    return false;
-  }
 
-  function springBack() {
-    if (!showPane.style.transform) return;
-    showPane.style.transition = "transform .18s ease-out";
-    showPane.style.transform = "";
-  }
-
-  showPane.addEventListener("touchstart", e => {
-    swipe = null;
-    if (!page || e.touches.length !== 1 || !$("sheet").hidden) return;
-    const t = e.touches[0];
-    if (t.clientX < SwipeBack.edge || e.target.closest(".seasons") || scrollsSideways(e.target)) return;
-    swipe = { x: t.clientX, y: t.clientY, at: performance.now(), following: false };
-  }, { passive: true });
-
-  showPane.addEventListener("touchmove", e => {
-    if (!swipe) return;
-    if (e.touches.length !== 1) { swipe = null; springBack(); return; }
-    const dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
-    if (!swipe.following) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) >= 0.5 * Math.abs(dx)) { swipe = null; return; } // a scroll: not ours
-      if (dx > 10 && Math.abs(dy) < 0.5 * dx) swipe.following = true;
-      else return;
+    function springBack() {
+      if (!pane.style.transform) return;
+      pane.style.transition = "transform .18s ease-out";
+      pane.style.transform = "";
     }
-    showPane.style.transition = "none";
-    showPane.style.transform = "translateX(" + Math.min(Math.max(0, dx) * SwipeBack.follow, SwipeBack.maxFollow) + "px)";
-  }, { passive: true });
 
-  showPane.addEventListener("touchend", e => {
-    const s = swipe;
-    swipe = null;
-    if (!s) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - s.x, dy = t.clientY - s.y;
-    if (dx >= SwipeBack.minDx && Math.abs(dy) < 0.5 * dx && performance.now() - s.at <= SwipeBack.maxMs) {
-      if (e.cancelable) e.preventDefault(); // no click on whatever the finger started on
-      goBack();
-    } else springBack();
-  });
+    pane.addEventListener("touchstart", e => {
+      swipe = null;
+      if (!isOpen() || e.touches.length !== 1 || !$("sheet").hidden) return;
+      const t = e.touches[0];
+      if (t.clientX < SwipeBack.edge || e.target.closest(".seasons, .scrub, [data-key]") || scrollsSideways(e.target)) return;
+      swipe = { x: t.clientX, y: t.clientY, at: performance.now(), following: false };
+    }, { passive: true });
 
-  showPane.addEventListener("touchcancel", () => { swipe = null; springBack(); });
+    pane.addEventListener("touchmove", e => {
+      if (!swipe) return;
+      if (e.touches.length !== 1) { swipe = null; springBack(); return; }
+      const dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
+      if (!swipe.following) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) >= 0.5 * Math.abs(dx)) { swipe = null; return; } // a scroll: not ours
+        if (dx > 10 && Math.abs(dy) < 0.5 * dx) swipe.following = true;
+        else return;
+      }
+      pane.style.transition = "none";
+      pane.style.transform = "translateX(" + Math.min(Math.max(0, dx) * SwipeBack.follow, SwipeBack.maxFollow) + "px)";
+    }, { passive: true });
+
+    pane.addEventListener("touchend", e => {
+      const s = swipe;
+      swipe = null;
+      if (!s) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - s.x, dy = t.clientY - s.y;
+      if (dx >= SwipeBack.minDx && Math.abs(dy) < 0.5 * dx && performance.now() - s.at <= SwipeBack.maxMs) {
+        if (e.cancelable) e.preventDefault(); // no click on whatever the finger started on
+        goBack();
+      } else springBack();
+    });
+
+    pane.addEventListener("touchcancel", () => { swipe = null; springBack(); });
+  }
+  swipesBack(showPane, () => !!page && !np);
 
   function onShow(m) {
     if (m.done) requests.delete(m.id);
@@ -487,7 +536,7 @@
       closeSheet();
       if (onPage && a.id === "request" && s.missingSeasons && s.missingSeasons.length > 1) { chooseSeasons(a, s); return; }
       const id = request({ t: "action", ref: ref, action: a.id }, { kind: "action", label: a.label, pageRef: s.ref, playing: playing });
-      if (id && playing) toast("Playing on the TV");
+      if (playing) startPlay(id, s.title);
     });
   }
 
@@ -566,7 +615,7 @@
     const sub = [e.sub, e.watched ? "Watched" : null, STATE_WORDS[e.state]].filter(Boolean).join(" · ");
     if (sub) meta.appendChild(el("span", null, sub));
     row.appendChild(meta);
-    if (canPlay) row.addEventListener("click", () => playOnTv(e.ref));
+    if (canPlay) row.addEventListener("click", () => playOnTv(e.ref, s.title));
     if (e.actions && e.actions.length) {
       const more = el("button", "more", "⋯");
       more.type = "button";
@@ -740,78 +789,381 @@
   pad.addEventListener("pointercancel", e => lift(e, false));
   pad.addEventListener("contextmenu", e => e.preventDefault());
 
-  // ---- Scrub bar ----------------------------------------------------------------------------------------------------
-  const scrub = $("scrub"), track = $("track");
-  let bar = null, drag = null; // drag: { id, fraction }
-
-  function place(fraction) {
-    const pct = (Math.min(Math.max(fraction, 0), 1) * 100) + "%";
-    $("fill").style.width = pct;
-    $("knob").style.left = pct;
-    $("target").style.left = pct;
-  }
-
+  // ---- Scrub bars ---------------------------------------------------------------------------------------------------
+  // The Remote tab's and Now playing's: drag to seek, showing what the drop will mean; the knob follows Baird otherwise.
   const pad2 = n => String(n).padStart(2, "0");
-  /** What a drag to this point means: a position (on demand) or a clock time (live), as the TV's own bar would say it. */
-  function targetLabel(fraction) {
-    if (!bar) return "";
-    if (bar.live) {
-      const d = new Date(bar.leftEdgeMs + fraction * bar.lengthS * 1000);
-      return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+
+  function makeScrub(root) {
+    const part = name => root.querySelector("." + name), track = part("track"), target = part("target");
+    let bar = null, drag = null; // drag: { id, fraction }
+
+    function place(fraction) {
+      const pct = (Math.min(Math.max(fraction, 0), 1) * 100) + "%";
+      part("fill").style.width = pct;
+      part("knob").style.left = pct;
+      target.style.left = pct;
     }
-    const s = Math.floor(fraction * bar.lengthS), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
-    return h >= 1 ? h + ":" + pad2(m) + ":" + pad2(sec) : Math.floor(s / 60) + ":" + pad2(sec);
-  }
 
-  function dragTo(e) {
-    const r = track.getBoundingClientRect();
-    drag.fraction = r.width > 0 ? Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) : 0;
-    place(drag.fraction);
-    $("target").textContent = targetLabel(drag.fraction);
-  }
+    /** What a drag to this point means: a position (on demand) or a clock time (live), as the TV's own bar would say it. */
+    function targetLabel(fraction) {
+      if (!bar) return "";
+      if (bar.live) {
+        const d = new Date(bar.leftEdgeMs + fraction * bar.lengthS * 1000);
+        return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+      }
+      const s = Math.floor(fraction * bar.lengthS), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+      return h >= 1 ? h + ":" + pad2(m) + ":" + pad2(sec) : Math.floor(s / 60) + ":" + pad2(sec);
+    }
 
-  scrub.addEventListener("pointerdown", e => {
-    if (drag || !bar) return;
-    e.preventDefault();
-    try { scrub.setPointerCapture(e.pointerId); } catch (_) {}
-    drag = { id: e.pointerId, fraction: bar.fraction };
-    scrub.classList.add("dragging");
-    $("target").hidden = false;
-    dragTo(e);
-  });
-  scrub.addEventListener("pointermove", e => { if (drag && e.pointerId === drag.id) dragTo(e); });
-  function endDrag(e, seek) {
-    if (!drag || e.pointerId !== drag.id) return;
-    const fraction = drag.fraction;
-    drag = null;
-    scrub.classList.remove("dragging");
-    $("target").hidden = true;
-    if (seek) send({ t: "seek", fraction: fraction });
-    else if (bar) place(bar.fraction);
+    function dragTo(e) {
+      const r = track.getBoundingClientRect();
+      drag.fraction = r.width > 0 ? Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) : 0;
+      place(drag.fraction);
+      target.textContent = targetLabel(drag.fraction);
+    }
+
+    root.addEventListener("pointerdown", e => {
+      if (drag || !bar) return;
+      e.preventDefault();
+      try { root.setPointerCapture(e.pointerId); } catch (_) {}
+      drag = { id: e.pointerId, fraction: bar.fraction };
+      root.classList.add("dragging");
+      target.hidden = false;
+      dragTo(e);
+    });
+    root.addEventListener("pointermove", e => { if (drag && e.pointerId === drag.id) dragTo(e); });
+    function endDrag(e, seek) {
+      if (!drag || e.pointerId !== drag.id) return;
+      const fraction = drag.fraction;
+      drag = null;
+      root.classList.remove("dragging");
+      target.hidden = true;
+      if (seek) send({ t: "seek", fraction: fraction });
+      else if (bar) place(bar.fraction);
+    }
+    root.addEventListener("pointerup", e => endDrag(e, true));
+    root.addEventListener("pointercancel", e => endDrag(e, false));
+
+    return {
+      /** Baird's bar (null: nothing to scrub, hidden). */
+      show(next) {
+        bar = next || null;
+        root.hidden = !bar;
+        if (!bar) { drag = null; root.classList.remove("dragging"); target.hidden = true; return; }
+        part("left").textContent = bar.left || "";
+        part("mid").textContent = bar.mid || "";
+        part("right").textContent = bar.right || "";
+        if (!drag) place(bar.fraction); // never yank the knob from under the finger
+      },
+      /** Drop a drag without seeking (the page was hidden mid-drag). */
+      cancel() { if (drag) endDrag({ pointerId: drag.id }, false); },
+    };
   }
-  /** Drop a drag without seeking (the page was hidden mid-drag). */
-  function cancelDrag() {
-    if (drag) endDrag({ pointerId: drag.id }, false);
-  }
-  scrub.addEventListener("pointerup", e => endDrag(e, true));
-  scrub.addEventListener("pointercancel", e => endDrag(e, false));
+  const remoteScrub = makeScrub($("scrub")), npScrub = makeScrub($("np-scrub"));
+  function cancelDrag() { remoteScrub.cancel(); npScrub.cancel(); }
 
   // ---- State from Baird ---------------------------------------------------------------------------------------------
+  /** What the TV is playing, from the latest state: Now playing and its strip draw from this. */
+  let tv = { title: null, paused: false, bar: null, nowPlaying: null };
+
   function remoteState(m) {
     showInput(m.input);
     const title = $("title");
     title.textContent = m.title || "Nothing playing";
     title.classList.toggle("none", !m.title);
     $("subtitle").textContent = m.subtitle || "";
-    bar = m.bar || null;
-    $("playpause").textContent = !bar ? "⏯" : m.paused ? "▶" : "❚❚";
-    scrub.hidden = !bar;
-    if (!bar) { drag = null; scrub.classList.remove("dragging"); $("target").hidden = true; return; }
-    $("left").textContent = bar.left || "";
-    $("mid").textContent = bar.mid || "";
-    $("right").textContent = bar.right || "";
-    if (!drag) place(bar.fraction); // never yank the knob from under the finger
+    tv = { title: m.title || null, paused: !!m.paused, bar: m.bar || null, nowPlaying: m.nowPlaying || null };
+    $("playpause").textContent = !tv.bar ? "⏯" : tv.paused ? "▶" : "❚❚";
+    remoteScrub.show(tv.bar);
+    renderNowPlaying();
+    renderStrip();
   }
+
+  // ==== Now playing =================================================================================================
+  // A page about whatever the TV is playing (whoever started it), over everything; a strip above the tabs everywhere else.
+  // It shows only the controls the TV offers for this playback (null in nowPlaying = not offered). Its lists are asked for
+  // when it opens and whenever what plays changes; opening or scrolling it changes nothing on the TV.
+  const npPane = $("np-pane");
+  /** A play that never shows up on the TV stops saying "Starting…" after this long. */
+  const STARTING_MAX_MS = 20000;
+  /**
+   * The open page, else null: the play that opened it (openedBy), a play it is waiting for (starting: { id, title, ref }, the
+   * ref once Baird says what started), its lists, which ref they were asked for, the request answering them and its failure.
+   */
+  let np = null;
+
+  /** What the page goes back to: the Remote tab, the show page, or Search. */
+  function underneath() {
+    if (!$("remote-view").hidden) return "Remote";
+    if (page) return (page.show && page.show.title) || page.title || "Search";
+    return "Search";
+  }
+
+  function openNowPlaying() {
+    if (np) return;
+    letGo(true); // nothing stays held on a tab you can't see
+    $("kb").blur();
+    field.blur();
+    closeSheet();
+    np = { openedBy: 0, starting: null, startTimer: 0, lists: null, listsFor: undefined, listsId: 0, listsError: "", artKey: null };
+    $("np-back").textContent = "‹ " + underneath();
+    document.body.classList.add("np-open");
+    $("now-playing").hidden = false;
+    npPane.scrollTop = 0;
+    pushEntry();
+  }
+
+  function closeNowPlaying() {
+    clearTimeout(np.startTimer);
+    np = null;
+    npScrub.cancel();
+    $("now-playing").hidden = true;
+    npPane.style.transition = npPane.style.transform = "";
+    $("np-lists").replaceChildren();
+    document.body.classList.remove("np-open");
+    renderStrip();
+  }
+
+  /** The strip, or a row on its own page: Now playing, now. */
+  function showNowPlaying() {
+    openNowPlaying();
+    renderNowPlaying();
+    renderStrip();
+  }
+
+  /** A play just sent (its request id; 0 = not sent): Now playing at once, saying "Starting <title>…" until the TV is on it. */
+  function startPlay(id, title) {
+    if (!id) return;
+    if (!np) { openNowPlaying(); np.openedBy = id; }
+    clearTimeout(np.startTimer);
+    np.starting = { id: id, title: title || "", ref: null };
+    np.startTimer = setTimeout(() => {
+      if (!np || !np.starting || np.starting.id !== id) return;
+      np.starting = null;
+      renderNowPlaying();
+    }, STARTING_MAX_MS);
+    np.lists = null;
+    np.listsFor = undefined; // asked again for what starts, even if it was already playing
+    npPane.scrollTop = 0;
+    renderNowPlaying();
+    renderLists();
+    renderStrip();
+  }
+
+  /** Draws the page from the latest state (every push: only text and the bar change unless what plays does). */
+  function renderNowPlaying() {
+    if (!np) return;
+    const n = tv.nowPlaying;
+    if (np.starting && np.starting.ref && n && n.ref === np.starting.ref) { clearTimeout(np.startTimer); np.starting = null; }
+    const starting = np.starting, shown = starting ? null : n;
+
+    const artKey = starting ? "starting" : shown ? shown.kind + ":" + shown.ref : "none";
+    if (np.artKey !== artKey) {
+      np.artKey = artKey;
+      const box = $("np-art");
+      box.className = "np-art" + (shown ? " " + shown.kind : "");
+      box.replaceChildren();
+      if (shown && shown.ref) {
+        const img = art("", shown.ref, true).querySelector("img");
+        if (img) box.appendChild(img);
+      }
+      if (shown && shown.kind === "live") box.appendChild(el("span", "badge-live", "LIVE"));
+    }
+
+    const title = $("np-title");
+    title.textContent = starting ? "Starting " + (starting.title || "on the TV") + "…" : shown ? tv.title || "" : "Nothing playing";
+    title.classList.toggle("none", !starting && !shown);
+    $("np-sub").textContent = shown ? [shown.subtitle, shown.endsAt ? "ends " + shown.endsAt : null].filter(Boolean).join(" · ") : "";
+
+    npScrub.show(shown ? tv.bar : null);
+    const live = !!shown && shown.kind === "live", canSkip = !!shown && !!tv.bar && tv.bar.lengthS > 0;
+    $("np-transport").hidden = !shown;
+    $("np-pp").textContent = tv.paused ? "▶" : "❚❚";
+    $("np-back10").hidden = !canSkip;
+    $("np-fwd30").hidden = !canSkip || live;
+    $("np-live").hidden = !live || !shown.canJumpToLive;
+
+    $("np-chdown").hidden = $("np-chup").hidden = !live;
+    const subs = $("np-subs");
+    subs.hidden = !shown || shown.subtitlesOn == null;
+    subs.classList.toggle("on", !!shown && shown.subtitlesOn === true);
+    subs.querySelector("span").textContent = shown && shown.subtitlesOn != null ? (shown.subtitlesOn ? "On" : "Off") : "";
+    const audio = $("np-audio");
+    audio.hidden = !shown || shown.audio == null;
+    audio.querySelector("span").textContent = shown && shown.audio != null ? shown.audio : "";
+    $("np-startover").hidden = !shown || !shown.canStartOver;
+    $("np-stop").hidden = !shown;
+    $("np-buttons").hidden = !Array.from($("np-buttons").children).some(b => !b.hidden);
+
+    if (!starting && np.listsFor !== (shown ? shown.ref : null)) requestLists();
+  }
+
+  /** Asks for the lists of what plays now (again, after a failure: the Try again button). */
+  function requestLists() {
+    if (!np) return;
+    np.listsFor = tv.nowPlaying ? tv.nowPlaying.ref : null;
+    np.lists = null;
+    np.listsError = "";
+    np.listsId = request({ t: "nowplaying" }, { kind: "nowplaying" }, true);
+    if (!np.listsId) np.listsError = "Not connected to Baird — reconnecting…";
+    renderLists();
+  }
+
+  function onLists(m) {
+    requests.delete(m.id);
+    if (!np || m.id !== np.listsId) return; // asked for something that has stopped playing since
+    np.lists = m;
+    renderLists();
+  }
+
+  function onListsFailed(m) {
+    if (!np || m.id !== np.listsId) return;
+    np.listsError = m.message || "Couldn't load what's next.";
+    renderLists();
+  }
+
+  /** A section heading, with words or a link on the right. */
+  function section(root, text, aside) {
+    const h = el("div", "np-sec");
+    h.appendChild(el("b", null, text));
+    if (typeof aside === "string") h.appendChild(el("span", null, aside));
+    else if (aside) h.appendChild(aside);
+    root.appendChild(h);
+  }
+
+  function link(text, onClick) {
+    const b = el("button", null, text);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  /** A picture with its title under it, in a row that scrolls sideways; the one playing now does nothing. */
+  function tile(item, onTap) {
+    const t = el("button", "tile");
+    t.type = "button";
+    const pic = art("wide", item.ref, item.art, item.kind === "channel" ? initials(item.title) : "");
+    const bar = progressBar(item.progress);
+    if (bar) pic.appendChild(bar);
+    t.appendChild(pic);
+    t.appendChild(el("b", null, item.title));
+    const playing = item.badge === "playing";
+    const sub = playing ? "Playing" : item.sub;
+    if (sub) t.appendChild(el("span", null, sub));
+    if (playing) t.classList.add("playing");
+    else t.addEventListener("click", () => onTap(item));
+    return t;
+  }
+
+  function tiles(root, items, onTap) {
+    const row = el("div", "tiles");
+    for (const item of items) row.appendChild(tile(item, onTap));
+    root.appendChild(row);
+  }
+
+  const playItem = item => playOnTv(item.ref, item.title);
+
+  /** Up next, More from, what's next and on elsewhere (live), Continue watching and the watchlist; rows not held are left out. */
+  function renderLists() {
+    const root = $("np-lists");
+    root.replaceChildren();
+    if (!np || np.starting) return;
+    const L = np.lists, n = tv.nowPlaying;
+    if (!L) {
+      if (np.listsError) root.append(el("p", "loading", np.listsError), button("Try again", null, requestLists));
+      else root.appendChild(el("p", "loading", "Loading…"));
+      return;
+    }
+    if (L.upNext) {
+      section(root, "Up next", "plays automatically");
+      const card = el("div", "np-next");
+      card.appendChild(art("wide", L.upNext.ref, L.upNext.art, ""));
+      const meta = el("div", "meta");
+      meta.appendChild(el("b", null, L.upNext.title));
+      if (L.upNext.sub) meta.appendChild(el("span", null, L.upNext.sub));
+      card.append(meta, button("Play next", "primary go", () => playItem(L.upNext)));
+      root.appendChild(card);
+    }
+    const more = L.moreFrom;
+    if (more && more.items && more.items.length) {
+      const youtube = !!n && n.kind === "youtube";
+      const toPage = n && n.ref ? link(youtube ? "Channel ›" : "Show page ›", () => openPage({ ref: n.ref, title: more.title })) : null;
+      section(root, youtube ? "More from " + more.title : more.title, toPage);
+      // A channel's videos as results (newest first), a season as tiles; either way a tap plays it.
+      if (youtube) for (const item of more.items) root.appendChild(resultRow(item, playItem));
+      else tiles(root, more.items, playItem);
+    }
+    if (L.nextOnChannel && L.nextOnChannel.length) {
+      section(root, "Next on " + ((n && n.channel) || "this channel"));
+      for (const p of L.nextOnChannel) {
+        const row = el("div", "listing");
+        row.append(el("b", null, p.time), el("span", null, p.title));
+        root.appendChild(row);
+      }
+    }
+    if (L.onNowElsewhere && L.onNowElsewhere.length) {
+      section(root, "On now elsewhere");
+      for (const item of L.onNowElsewhere) root.appendChild(resultRow(item));
+    }
+    if (L.continueWatching && L.continueWatching.length) {
+      section(root, "Continue watching");
+      tiles(root, L.continueWatching, openItem);
+    }
+    if (L.watchlist && L.watchlist.length) {
+      section(root, "From your watchlist");
+      tiles(root, L.watchlist, openItem);
+    }
+  }
+
+  /** ↺10 and 30↻: a seek to that far along Baird's bar (live: further behind, or nearer, live). */
+  function skip(seconds) {
+    const b = tv.bar;
+    if (!b || !(b.lengthS > 0)) return;
+    send({ t: "seek", fraction: Math.min(Math.max(b.fraction + seconds / b.lengthS, 0), 1) });
+  }
+
+  /** A Now playing button: sends its command, lit for a moment. */
+  function npButton(id, onPress) {
+    const b = $(id);
+    b.addEventListener("click", () => { flash(b); onPress(); });
+  }
+  npButton("np-back10", () => skip(-10));
+  npButton("np-fwd30", () => skip(30));
+  npButton("np-live", () => send({ t: "live" }));
+  npButton("np-subs", () => send({ t: "subtitles" }));
+  npButton("np-audio", () => send({ t: "audio" }));
+  npButton("np-startover", () => send({ t: "startover" }));
+  npButton("np-stop", () => send({ t: "stop" }));
+  $("np-back").addEventListener("click", goBack);
+  swipesBack(npPane, () => !!np);
+
+  // ---- The strip ----------------------------------------------------------------------------------------------------
+  /** Above the tabs on every page and tab but Now playing itself, while something plays: tap → Now playing, ❚❚ → pause. */
+  function renderStrip() {
+    const n = tv.nowPlaying, strip = $("np-strip"), visible = !!n && !np;
+    strip.hidden = !visible;
+    document.body.classList.toggle("has-strip", visible);
+    if (!visible) return;
+    const key = n.kind + ":" + n.ref;
+    if (strip.dataset.key !== key) {
+      strip.dataset.key = key;
+      const pic = art("wide", n.ref, !!n.ref, "");
+      if (n.kind === "live") pic.classList.add("logo");
+      $("np-strip-art").replaceChildren(pic);
+    }
+    $("np-strip-title").textContent = tv.title || "Playing";
+    const from = (n.subtitle || "").split(" · ")[0];
+    $("np-strip-sub").textContent = (from ? from + " · " : "") + "on the TV";
+    $("np-strip-fill").style.width = (tv.bar ? Math.min(Math.max(tv.bar.fraction, 0), 1) * 100 : 0) + "%";
+    $("np-strip-pp").textContent = tv.paused ? "▶" : "❚❚";
+  }
+  $("np-strip").addEventListener("click", showNowPlaying);
+  $("np-strip").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showNowPlaying(); } });
+  $("np-strip-pp").addEventListener("click", e => {
+    e.stopPropagation();
+    flash($("np-strip-pp"));
+    press("playpause");
+  });
 
   // ---- Keyboard field -----------------------------------------------------------------------------------------------
   // The field only sends: the TV's text shows over it. It always holds one zero-width space so iOS still fires a delete when
