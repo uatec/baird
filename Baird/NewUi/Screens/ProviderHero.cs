@@ -183,7 +183,8 @@ namespace Baird.NewUi.Screens
             if (meta && Meta(skin, h, card, body) is { } m) { m.Margin = new Thickness(0, 0, 0, 12); stack.Children.Add(m); }
             if (synopsis && !string.IsNullOrEmpty(h.Synopsis))
                 stack.Children.Add(new TextBlock { Name = "heroSynopsis", Text = h.Synopsis, FontFamily = body, FontSize = T.Body, Foreground = Synopsis, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, MaxWidth = Math.Min(maxWidth, 820), HorizontalAlignment = HorizontalAlignment.Left });
-            if (card != null && Pills(skin, body) is { } pills) { pills.Margin = new Thickness(0, 24, 0, 0); stack.Children.Add(pills); }
+            // No buttons over a brand tile or a category pill: OK there opens a page or changes the rows, it plays nothing.
+            if (card is { Kind: not (CardKind.Brand or CardKind.Category) } && Pills(skin, body) is { } pills) { pills.Margin = new Thickness(0, 24, 0, 0); stack.Children.Add(pills); }
             return stack;
         }
 

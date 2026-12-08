@@ -638,6 +638,22 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task The_landing_hero_over_brand_tiles_and_category_pills_offers_no_play()
+        {
+            static bool Says(ProviderPage page, string text) => page.View.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
+            var disney = await PageOf(Providers.ByKey("disney")!, HomeScreenTests.Context().Ctx, new BrandTilesSource(), new FakeRows(NetflixRows()));
+            Assert.Equal(CardKind.Brand, ((Card)disney.LitElement!).Data.Kind);
+            Assert.False(Says(disney, "▶ Play"));
+            var iplayer = await PageOf(Providers.ByKey("iplayer")!, HomeScreenTests.Context().Ctx, new CategoryPillsSource(), new FakeRows(NetflixRows()));
+            Assert.Equal(CardKind.Category, ((Card)iplayer.LitElement!).Data.Kind);
+            Assert.False(Says(iplayer, "▶ Play"));
+            Assert.False(Says(iplayer, "+ Add"));
+            iplayer.OnAction(UiAction.Down, false); // a title: its buttons are back
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Says(iplayer, "▶ Play"));
+        }
+
+        [AvaloniaFact]
         public async Task Ok_on_a_live_channel_plays_it_and_back_returns_to_the_space()
         {
             var rig = HomeScreenTests.Context();
