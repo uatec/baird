@@ -28,6 +28,8 @@ namespace Baird.NewUi.Screens
         private const double EpStep = 384 + 36;
         private const double MoreStep = 216 + 36;
         private const double LowerTop = 640;
+        /// <summary>Where the top fade of a lifted page starts and ends (stage pixels): clear of the "Back to …" chip, above the title at rest.</summary>
+        public const double TopFadeFrom = 72, TopFadeTo = 100;
         /// <summary>On a film, the gap between the buttons and the More like this row.</summary>
         private const double FilmMoreGap = 56;
         /// <summary>Room left under the lit recommendation (it lifts as it's lit) when the page lifts to show it.</summary>
@@ -170,7 +172,18 @@ namespace Baird.NewUi.Screens
             Motion.Animate(_epTrack, Motion.Med);
             Motion.Animate(_moreTrack, Motion.Med);
             Motion.Animate(_tabs, Motion.Med);
-            _root.Children.Add(_content);
+            // The page lifts to keep a lower row on screen: what rises past the top fades out above the shell's "Back to …" chip
+            // (44 px down, about 56 px tall) instead of sliding under it. The mask stays put while the content moves beneath it.
+            _root.Children.Add(new Panel
+            {
+                Children = { _content },
+                OpacityMask = new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(0, TopFadeFrom, RelativeUnit.Absolute),
+                    EndPoint = new RelativePoint(0, TopFadeTo, RelativeUnit.Absolute),
+                    GradientStops = { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Black, 1) },
+                },
+            });
             if (_provider != null)
             {
                 var icon = ProviderIcon.Create(_provider, 72);
@@ -303,6 +316,7 @@ namespace Baird.NewUi.Screens
                 OnUi(() =>
                 {
                     if (!Backwards(d)) Apply(d);
+                    else KeepPolling();
                     AskExtras(settled: true);
                     // Settled still on "–" (the library or Seerr didn't answer within the budget): ask again a few times. The work carries
                     // on past the budget, so a later ask joins it (or starts again when it failed) and the page catches up.
@@ -327,7 +341,7 @@ namespace Baird.NewUi.Screens
             {
                 // Nothing at all in time: say so, and let OK try again (what's already on the page stays if there is any).
                 // (The extras aren't given up on: OK's retry may yet bring a Seerr ref.)
-                OnUi(() => { if (_details != null) return; _failure = FailureText; RenderBody(); });
+                OnUi(() => { if (_details != null) { KeepPolling(); return; } _failure = FailureText; RenderBody(); });
             }
             catch (Exception ex)
             {
@@ -415,7 +429,18 @@ namespace Baird.NewUi.Screens
                     break;
                 }
             Rebuild(keepLit: !landed);
+            KeepPolling();
+        }
+
+        /// <summary>
+        /// While what's on screen is downloading, read it again in <see cref="Poll"/>. Armed after every load, whether its answer was shown,
+        /// dropped as older than what's on screen, or never came: a refresh that learnt nothing must not stop the ones after it.
+        /// </summary>
+        private void KeepPolling()
+        {
             _poll?.Dispose();
+            _poll = null;
+            if (_details is not { } d || _life.IsCancellationRequested) return;
             var downloading = d.Seasons.Any(s => s.State == SeasonState.Requested || s.Episodes.Any(e => e.State == EpisodeState.Requested)) || d.FilmState == SeasonState.Requested;
             if (downloading) _poll = _ctx.Timers.After(Poll, () => { Loaded = LoadAsync(fresh: true); });
         }

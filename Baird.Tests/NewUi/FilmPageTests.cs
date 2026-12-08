@@ -299,6 +299,44 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_downloading_film_keeps_refreshing_after_a_refresh_that_got_no_answer()
+        {
+            var rig = HomeScreenTests.Context();
+            var w = CatalogueTests.Build();
+            var shows = new ShowData(w.Data, w.Seerr, w.Search, pieceTimeout: TimeSpan.FromSeconds(10), budget: TimeSpan.FromSeconds(1));
+            rig.Ctx.Search = w.Search; rig.Ctx.Shows = shows; rig.Ctx.Timers = rig.Timers;
+            w.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), new[] { new JellyseerrDownload(null, null, 100, 25) });
+            var page = new ShowPage(rig.Ctx, ShowData.FromCard(SeerrFilm(999, "The Simpsons Movie", year: "2007")));
+            await page.Loaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Contains(page.ButtonLabels, l => l.StartsWith("Requested", StringComparison.Ordinal));
+
+            // Seerr is slow: the 30 s refresh learns nothing in time.
+            var gate = new TaskCompletionSource();
+            w.Seerr.StatusGate = gate;
+            rig.Timers.Advance(TimeSpan.FromSeconds(30));
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await page.Loaded;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            // It answers in the end, and the download has moved on: the next refresh still comes and shows it.
+            w.Seerr.StatusGate = null;
+            w.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), new[] { new JellyseerrDownload(null, null, 100, 10) });
+            gate.SetResult();
+            await Task.Delay(50);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            rig.Timers.Advance(TimeSpan.FromSeconds(30));
+            for (var k = 0; k < 20 && !page.ButtonLabels.Contains("Requested · 90%"); k++)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                await page.Loaded;
+                await Task.Delay(15);
+            }
+            Assert.Contains("Requested · 90%", page.ButtonLabels);
+            page.Destroy();
+        }
+
+        [AvaloniaFact]
         public async Task Loaded_does_not_wait_for_the_details()
         {
             var (page, _, w) = await Open(SeerrFilm(348, "Alien", year: "1979"), setup: w => w.Seerr.HangAbout = true);

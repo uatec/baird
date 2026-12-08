@@ -78,6 +78,13 @@ namespace Baird.Tests.NewUi
             n.Back(); Assert.Equal(Place.Home, n.Top); Assert.False(n.State.AtVideo);
         }
         [Fact]
+        public void Back_from_a_trailer_returns_to_the_page_it_was_started_from()
+        {
+            var n = new Navigator(); n.SetPlace(Place.Search); n.OpenPage(Page("show")); n.Play(new("vod", "trailer:abc"));
+            n.Back(); Assert.Equal("show", TopName(n)); Assert.NotNull(n.State.Video); Assert.False(n.State.AtVideo);
+            n.Back(); Assert.Equal(Place.Search, n.Top);
+        }
+        [Fact]
         public void Back_to_a_provider_then_to_the_video_and_back_again_returns_to_it()
         {
             var n = new Navigator(); n.OpenPage(new PageRef(Navigator.ProviderPage, "netflix", "Netflix")); n.Play(new("vod", "n4"));
