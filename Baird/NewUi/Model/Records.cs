@@ -29,7 +29,7 @@ namespace Baird.NewUi.Model
         CardKind Kind, string Id, string Label, string? Sublabel, string? ImageUrl, double? Progress, string? Badge,
         string Source, PlayVia Via, string? StreamUrl = null, TimeSpan Resume = default, Channel? Channel = null, Programme? Programme = null,
         string? Synopsis = null, CatalogueTitle? Title = null, string? Show = null, CatalogueTitle? Series = null, string? Code = null,
-        string? BackdropUrl = null)
+        string? BackdropUrl = null, double? Rating = null)
     {
         /// <summary>What to call it while it loads: an episode under its show's name ("The Simpsons"), else its own.</summary>
         public string Heading => Kind == CardKind.Episode && Show is { Length: > 0 } s ? s : Label;

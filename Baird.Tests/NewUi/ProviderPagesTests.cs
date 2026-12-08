@@ -435,6 +435,33 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_key_that_moves_nothing_does_not_stop_the_page_landing_on_the_first_card()
+        {
+            var rig = HomeScreenTests.Context();
+            var history = new TaskCompletionSource();
+            var rows = NetflixRows();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new SlowRows(history.Task, rows[0]), new FakeRows(rows[1], rows[2]) });
+            var page = new ProviderPage(rig.Ctx, Netflix);
+            new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
+            await Wait(200);
+            page.OnAction(UiAction.Left, false); // already at the first card: nothing moves
+            history.SetResult();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("cw1", ((Card)page.LitElement!).Data.Id);
+        }
+
+        [AvaloniaFact]
+        public async Task The_page_draws_its_services_hero()
+        {
+            var page = await Page(HomeScreenTests.Context().Ctx, new FakeRows(NetflixRows()));
+            Dispatcher.UIThread.RunJobs();
+            var texts = page.View.GetLogicalDescendants().OfType<TextBlock>().ToList();
+            Assert.Contains(texts, t => t.Name == "heroTitle" && t.IsEffectivelyVisible);
+            Assert.Contains(texts, t => t.Text == "N" && t.IsEffectivelyVisible);
+        }
+
+        [AvaloniaFact]
         public async Task Back_from_video_returns_to_the_same_card()
         {
             var rig = HomeScreenTests.Context();

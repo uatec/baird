@@ -72,6 +72,8 @@ namespace Baird.NewUi.Screens
         private const double CardGap = 36;
         private bool _lit = true;
         private string? _heroKey;
+        private double _heroLimit;
+        private Control? _drawnHero;
         private IDisposable? _heroSwap;
 
         public Control View => _root;
@@ -102,11 +104,14 @@ namespace Baird.NewUi.Screens
         public Func<HomeCard, string, HeroContent>? HeroFor { get; set; }
         /// <summary>
         /// Draws the hero instead of Baird's own (a provider space's): given what the hero says and the lit card (null when the
-        /// hero isn't a card's: no rows yet, or <see cref="HeroOverride"/>). It owns the whole hero area, backdrop and fades
-        /// included (Baird's text, backdrop and scrims are hidden while it is set), and is asked again only when the hero's
-        /// <see cref="HeroContent.Key"/> changes (or after <see cref="ForgetHero"/>). Null draws nothing.
+        /// hero isn't a card's: no rows yet, or <see cref="HeroOverride"/>), and where it must end (just above the lit row's
+        /// heading). It owns the whole hero area, backdrop and fades included (Baird's text, backdrop and scrims are hidden while
+        /// it is set), and is asked again only when the hero's <see cref="HeroContent.Key"/> or where it must end changes (or
+        /// after <see cref="ForgetHero"/>); the one before fades out. Null draws nothing. Its height (measured with no limit) is
+        /// taken as where its text ends, for the peek of the row above: a picture running on behind the rows must not count
+        /// to it (draw it in a <see cref="Canvas"/>).
         /// </summary>
-        public Func<HeroContent, HomeCard?, Control?>? HeroRenderer { get; set; }
+        public Func<HeroContent, HomeCard?, double, Control?>? HeroRenderer { get; set; }
         /// <summary>How a row's tiles look, by the row's title; null (or no answer) for Baird's own cards.</summary>
         public Func<string, RowTiles?>? TilesFor { get; set; }
         /// <summary>What the hero says when there are no rows yet.</summary>
@@ -292,15 +297,11 @@ namespace Baird.NewUi.Screens
                 case UiAction.PageUp or UiAction.PageDown:
                     // Four cards along the row at a time.
                     var row = _rowList[_pos.Row];
-                    _pos = (_pos.Row, Math.Clamp(_pos.Col + (a == UiAction.PageDown ? 4 : -4), 0, row.Cards.Count - 1));
-                    Moved?.Invoke();
-                    Layout();
+                    MoveTo((_pos.Row, Math.Clamp(_pos.Col + (a == UiAction.PageDown ? 4 : -4), 0, row.Cards.Count - 1)));
                     return true;
                 case UiAction.Up or UiAction.Down or UiAction.Left or UiAction.Right:
                     var dir = a switch { UiAction.Up => Dir.Up, UiAction.Down => Dir.Down, UiAction.Left => Dir.Left, _ => Dir.Right };
-                    _pos = FocusMath.MoveInRows(_rowList.Select(r => r.Cards.Count).ToList(), _pos, dir, _memory);
-                    Moved?.Invoke();
-                    Layout();
+                    MoveTo(FocusMath.MoveInRows(_rowList.Select(r => r.Cards.Count).ToList(), _pos, dir, _memory));
                     return true;
                 case UiAction.Ok or UiAction.PlayPause:
                     _ctx.Warm?.From(Warmer.TitlesOf(_rowList[_pos.Row].Cards.Select(c => c.Data))); // the page it opens has the row beside it
@@ -313,6 +314,15 @@ namespace Baird.NewUi.Screens
             return false;
         }
 
+        /// <summary>Lights the card at <paramref name="to"/>; <see cref="Moved"/> only if that is somewhere else (a key at the edge moves nothing).</summary>
+        private void MoveTo((int Row, int Col) to)
+        {
+            var moved = to != _pos;
+            _pos = to;
+            if (moved) Moved?.Invoke();
+            Layout();
+        }
+
         // ------------------------------------------------------------------ the hero
 
         /// <summary>Where the hero's text ends, measured now (it was just filled in, so its laid-out bounds may be stale).</summary>
@@ -320,8 +330,9 @@ namespace Baird.NewUi.Screens
         {
             if (HeroRenderer != null)
             {
-                _customHero.Measure(new Size(T.W, T.H));
-                return _customHero.DesiredSize.Height;
+                if (_drawnHero == null) return 0;
+                _drawnHero.Measure(new Size(T.W, double.PositiveInfinity));
+                return _drawnHero.DesiredSize.Height;
             }
             _hero.Measure(new Size(_hero.Width + _hero.Margin.Left, double.PositiveInfinity));
             return _hero.DesiredSize.Height; // includes the top margin
@@ -338,10 +349,19 @@ namespace Baird.NewUi.Screens
             if (!Off("noscrim")) _scrim.IsVisible = _bottom.IsVisible = _top.IsVisible = !custom;
             if (custom)
             {
-                if (h.Key == _heroKey) return;
+                var limit = HeroLimit();
+                if (h.Key == _heroKey && limit == _heroLimit) return;
                 _heroKey = h.Key;
-                _customHero.Children.Clear();
-                if (HeroRenderer!(h, card) is { } drawn) _customHero.Children.Add(drawn);
+                _heroLimit = limit;
+                if (_drawnHero is { } old)
+                {
+                    // The hero before fades out, over the new one (beneath it), whose picture fades in as it loads.
+                    Motion.Animate(old, T.Fast);
+                    old.Opacity = 0;
+                    DispatcherTimer.RunOnce(() => _customHero.Children.Remove(old), T.Fast + TimeSpan.FromMilliseconds(50));
+                }
+                _drawnHero = HeroRenderer!(h, card, limit);
+                if (_drawnHero != null) _customHero.Children.Insert(0, _drawnHero);
                 return;
             }
             SetHero(h.Key, h.Image, h.Eyebrow, h.Title, h.Meta, h.Synopsis);

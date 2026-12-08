@@ -21,7 +21,7 @@ namespace Baird.NewUi.Screens
     /// <summary>
     /// A streaming service's own page, a "space" in its look (<see cref="ProviderSkin"/>): its ground, its wordmark (or logo)
     /// top left with its menu words, then its rows of titles (Continue watching, trending, new, genres), in its order and by its
-    /// names, as its own tiles, under a hero that describes the lit card. OK plays what can play and opens the rest inside the
+    /// names, as its own tiles, under its own style of hero (<see cref="ProviderHero"/>) describing the lit card. OK plays what can play and opens the rest inside the
     /// provider (its copy first). Back is the shell's (no Back chip here: the logo sits where it would); the lit card stays
     /// where it was when the page comes back.
     /// </summary>
@@ -58,6 +58,7 @@ namespace Baird.NewUi.Screens
             {
                 ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
+                HeroRenderer = (hero, card, limit) => ProviderHero.Build(_skin, hero, card, limit),
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1),
             };
             _browser.Activated += (card, _) => Open(card);
