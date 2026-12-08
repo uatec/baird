@@ -159,6 +159,38 @@ namespace Baird.Tests.NewUi
             Assert.DoesNotContain(everywhere.View.GetLogicalDescendants().OfType<Control>(), c => c.Name == "spaceLogo");
         }
 
+        private sealed class Recent(params string[] terms) : ISearchHistoryService
+        {
+            public Task AddSearchTermAsync(string term) => Task.CompletedTask;
+            public Task<IEnumerable<string>> GetSuggestedTermsAsync(int maxCount) => Task.FromResult<IEnumerable<string>>(terms);
+        }
+
+        [AvaloniaFact]
+        public async Task Search_inside_a_space_asks_seerr_nothing_and_recent_searches_do_not_wait()
+        {
+            var seerr = new HomeDataTests.Seerr { TrendingGate = new TaskCompletionSource().Task }; // a Seerr that never answers
+            var home = HomeScreenTests.Context(seerr);
+            var b = HomeDataTests.Build();
+            home.Ctx.Search = new CatalogueSearch(b.Data, b.Epg, null, new Recent("loki"));
+            var s = new SearchScreen(home.Ctx, home.Timers, Providers.ByKey("disney"));
+            Show(s.View);
+            s.OnShow();
+            await Wait(200);
+            Assert.Equal(0, seerr.TrendingCalls);
+            Assert.Equal(new[] { "loki" }, s.ResultRows.SelectMany(r => r).Select(h => h.Card.Label));
+        }
+
+        [AvaloniaFact]
+        public async Task Nothing_found_inside_a_space_says_so_without_a_channel_number()
+        {
+            var rig = Build();
+            var s = new SearchScreen(rig.Ctx, within: Providers.ByKey("disney"));
+            Show(s.View);
+            await Type(s, rig, "zzqx");
+            Assert.True(s.EmptyMessage.IsVisible);
+            Assert.Equal("Nothing on Disney+ matches “zzqx”. Try fewer letters.", s.EmptyMessage.Text);
+        }
+
         [AvaloniaFact]
         public void Opening_a_search_result_inside_disney_prefers_disney()
         {

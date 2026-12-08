@@ -253,7 +253,8 @@ namespace Baird.NewUi.Screens
             if (_searching && _rows.Count == 0) _spinner.Start(); else _spinner.Stop();
             var nothing = !_searching && _query.Trim().Length > 0 && _rows.Count == 0 && _shownQuery == _query.Trim();
             _empty.IsVisible = nothing;
-            if (nothing) _empty.Text = $"Nothing called “{_query.Trim()}” yet. Try fewer letters, or a channel number.";
+            if (nothing) _empty.Text = _within != null ? $"Nothing on {_within.Name} matches “{_query.Trim()}”. Try fewer letters." // no channels in a space
+                : $"Nothing called “{_query.Trim()}” yet. Try fewer letters, or a channel number.";
             if (_inDownloads)
             {
                 _empty.IsVisible = _dlHits is { Count: 0 } && !_searching;
@@ -631,7 +632,8 @@ namespace Baird.NewUi.Screens
             try
             {
                 var recent = _ctx.Search?.RecentAsync() ?? Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
-                var popular = _ctx.Home.DiscoverAsync();
+                // Inside a space there's nothing to request: Seerr isn't asked, and recent searches don't wait on it.
+                var popular = _within == null ? _ctx.Home.DiscoverAsync() : Task.FromResult<IReadOnlyList<HomeCard>>(Array.Empty<HomeCard>());
                 await Task.WhenAll(recent, popular);
                 OnUi(() =>
                 {
