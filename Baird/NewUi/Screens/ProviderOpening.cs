@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
@@ -17,8 +18,10 @@ namespace Baird.NewUi.Screens
 {
     /// <summary>
     /// A space's branded opening, full screen in its ground colour over the page on entry from Home. One <see cref="Timeline"/>
-    /// drives its picture, put at an exact time on every frame (from a stopwatch, so a late frame just jumps on); its sound
-    /// starts with the first frame, and both end together at its <see cref="Duration"/>. <see cref="Seek"/> draws any moment
+    /// drives its picture, put at an exact time on every frame (from a stopwatch, so a late frame just jumps on). Its parts are
+    /// built and put at t=0 before it shows; its clock and sound start once that first frame is on screen (never counting the
+    /// time the page took to build), and both end together at its <see cref="Duration"/>. <see cref="NearlyOver"/> tells the
+    /// page when it may start its own work. Each run logs how smoothly it ran. <see cref="Seek"/> draws any moment
     /// without playing (tests, frame comparison). Nothing runs once it's gone, its sound included. It removes itself at the
     /// end, or sooner when <see cref="Skip"/>ped.
     /// </summary>
@@ -37,6 +40,34 @@ namespace Baird.NewUi.Screens
 
         public OpeningStyle Style => _skin.Opening;
 
+        /// <summary>How long before its end the page behind may start its own work (it builds under the fade-out).</summary>
+        public static readonly TimeSpan NearlyOverLead = TimeSpan.FromSeconds(0.6);
+        /// <summary>Should no frame come (a headless or hidden top level), it starts on the wall clock after this.</summary>
+        private static readonly TimeSpan FirstFrameWait = TimeSpan.FromSeconds(0.5);
+        private readonly TaskCompletionSource _nearlyOver = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>The clock's time at OK, at its first frame and its last; NaN until then.</summary>
+        private double _okAt = double.NaN, _start = double.NaN, _last = double.NaN;
+        /// <summary>A frame callback has come (the frame it draws, t=0, is being laid out): the next one starts the clock.</summary>
+        private bool _firstCalled;
+        private int _frames, _slowFrames;
+        private double _slowest;
+        private bool _wallClock;
+
+        /// <summary>
+        /// Done when the page behind may start its own work: <see cref="NearlyOverLead"/> before the end, or at once when it's
+        /// skipped or stopped.
+        /// </summary>
+        public Task NearlyOver => _nearlyOver.Task;
+
+        /// <summary>When OK was pressed, on <see cref="Clock"/>'s scale (null: when it's played); for the log's start delay.</summary>
+        internal double? OkAt { get; set; }
+
+        /// <summary>Where each run's smoothness line goes.</summary>
+        internal Action<string> Log { get; set; } = Console.WriteLine;
+
+        /// <summary>The default <see cref="Clock"/>: a monotonic time in seconds.</summary>
+        public static double Now() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
         /// <summary>Its picture's tracks (each style's builder registers on it).</summary>
         internal Timeline Timeline { get; } = new();
 
@@ -46,7 +77,7 @@ namespace Baird.NewUi.Screens
         /// <summary>The time last drawn, in seconds.</summary>
         public double Time { get; private set; }
 
-        /// <summary>Seconds since <see cref="Play"/>; null: a stopwatch started there. Tests set it to drive <see cref="Frame"/>.</summary>
+        /// <summary>A time in seconds (its zero anywhere); null: <see cref="Now"/>, with wall-clock backstops. Tests set it to drive <see cref="Frame"/>.</summary>
         internal Func<double>? Clock { get; set; }
 
         /// <summary>Where its sound is looked for; null: <see cref="ProviderAssets.SoundDirectories"/>.</summary>
@@ -81,21 +112,23 @@ namespace Baird.NewUi.Screens
             Timeline.Seek(seconds);
         }
 
-        /// <summary>Starts it (with its sound, if the space has one); <paramref name="ended"/> runs once it's gone, however it ended.</summary>
+        /// <summary>
+        /// Puts it at t=0 and asks for frames; its clock and sound start on the first frame presented (see <see cref="Frame"/>).
+        /// <paramref name="ended"/> runs once it's gone, however it ended.
+        /// </summary>
         public void Play(Action? ended = null)
         {
             if (_playing || _over) return;
             _ended = ended;
-            Build();
+            Build(); // its parts and pictures, before it shows
             if (Clock == null)
             {
-                var watch = System.Diagnostics.Stopwatch.StartNew();
-                Clock = () => watch.Elapsed.TotalSeconds;
-                // The end on the wall clock too, should frames stop coming (a headless or hidden top level).
-                _timers.Add(DispatcherTimer.RunOnce(Finish, Duration));
+                Clock = Now;
+                _wallClock = true;
+                _timers.Add(DispatcherTimer.RunOnce(() => { if (double.IsNaN(_start)) Begin(); }, FirstFrameWait));
             }
+            _okAt = OkAt ?? Clock();
             _playing = true;
-            if (ProviderAssets.OpeningSound(_skin.Key, SoundDirectories) is { } sound) _sound = _sounds?.Play(sound);
             Seek(0);
             if (TopLevel.GetTopLevel(this) is { } top)
             {
@@ -116,13 +149,45 @@ namespace Baird.NewUi.Screens
             }
         }
 
-        /// <summary>One frame: the picture at the clock's time, or the end once that's reached.</summary>
+        /// <summary>
+        /// One frame: the picture at the clock's time, or the end once that's reached. The first call's frame (t=0) is still to
+        /// be laid out and drawn; the second finds it on screen and starts the clock (and the sound) there.
+        /// </summary>
         internal void Frame()
         {
             if (!_playing || Clock == null) return;
-            var t = Clock();
+            if (double.IsNaN(_start))
+            {
+                if (!_firstCalled) _firstCalled = true;
+                else Begin();
+                return;
+            }
+            var now = Clock();
+            var gap = now - _last;
+            _last = now;
+            _frames++;
+            if (gap > _slowest) _slowest = gap;
+            if (gap > 0.025) _slowFrames++;
+            var t = now - _start;
+            if (t >= Duration.TotalSeconds - NearlyOverLead.TotalSeconds) _nearlyOver.TrySetResult();
             if (t >= Duration.TotalSeconds) Finish();
             else Seek(t);
+        }
+
+        /// <summary>Its t=0 is on screen: the clock and the sound start now.</summary>
+        private void Begin()
+        {
+            if (!_playing || !double.IsNaN(_start)) return;
+            _start = _last = Clock!();
+            _frames = 1;
+            if (ProviderAssets.OpeningSound(_skin.Key, SoundDirectories) is { } sound) _sound = _sounds?.Play(sound);
+            if (_wallClock)
+            {
+                // The page's cue and the end on the wall clock too, should frames stop coming (a headless or hidden top level).
+                var cue = Duration - NearlyOverLead;
+                _timers.Add(DispatcherTimer.RunOnce(() => _nearlyOver.TrySetResult(), cue > TimeSpan.Zero ? cue : TimeSpan.FromMilliseconds(1)));
+                _timers.Add(DispatcherTimer.RunOnce(Finish, Duration));
+            }
         }
 
         /// <summary>Its last frame, then gone.</summary>
@@ -137,6 +202,7 @@ namespace Baird.NewUi.Screens
         public void Skip()
         {
             StopSound();
+            _nearlyOver.TrySetResult(); // the page needn't wait for the fade
             if (_over) return;
             _playing = false;
             Cancel();
@@ -980,10 +1046,14 @@ namespace Baird.NewUi.Screens
         private void End()
         {
             StopSound();
+            _nearlyOver.TrySetResult();
             if (_over) return;
             _over = true;
             _playing = false;
             Cancel();
+            if (!double.IsNaN(_start)) Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "[Opening] {0}: {1} frames in {2:0.00} s, slowest {3:0} ms, {4} over 25 ms, started {5:0} ms after OK",
+                _skin.Key, _frames, _last - _start, _slowest * 1000, _slowFrames, (_start - _okAt) * 1000));
             Transitions = null;
             (Parent as Panel)?.Children.Remove(this);
             foreach (var bitmap in _bitmaps) bitmap.Dispose(); // off screen now: nothing draws them again

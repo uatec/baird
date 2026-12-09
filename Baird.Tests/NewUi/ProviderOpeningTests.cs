@@ -202,6 +202,177 @@ namespace Baird.Tests.NewUi
                 Window.Show();
             }
             public void Play() => Opening.Play(() => Ended++);
+            /// <summary>Played, and its first frame on screen at <see cref="Now"/>: its clock starts there.</summary>
+            public void Start() { Play(); Opening.Frame(); Opening.Frame(); }
+        }
+
+        [AvaloniaFact]
+        public void The_clock_starts_on_the_first_presented_frame()
+        {
+            var solo = new Solo("disney");
+            solo.Play(); // OK at 0
+            solo.Now = 0.3; // the page took 300 ms to build: the first frame callback comes late
+            solo.Opening.Frame(); // that frame draws t=0 (its own layout is still to come)
+            Assert.Equal(0, solo.Opening.Time);
+            solo.Now = 0.33;
+            solo.Opening.Frame(); // the first frame is on screen: the clock starts here
+            Assert.Equal(0, solo.Opening.Time);
+            solo.Now = 0.346;
+            solo.Opening.Frame();
+            Assert.Equal(0.016, solo.Opening.Time, 6); // no stall time skipped
+            solo.Now = 0.33 + solo.Opening.Duration.TotalSeconds - 0.01;
+            solo.Opening.Frame();
+            Assert.Equal(0, solo.Ended); // it runs its whole length from the first frame
+            solo.Now = 0.33 + solo.Opening.Duration.TotalSeconds;
+            solo.Opening.Frame();
+            Assert.Equal(1, solo.Ended);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_sound_starts_with_the_first_frame()
+        {
+            var solo = new Solo("disney");
+            solo.Play();
+            Assert.Empty(solo.Sounds.Played); // not while the page is still being built
+            solo.Now = 0.3;
+            solo.Opening.Frame();
+            Assert.Empty(solo.Sounds.Played);
+            solo.Now = 0.33;
+            solo.Opening.Frame(); // the first frame presented: picture and sound start together
+            Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, solo.Sounds.Played);
+            solo.Opening.Stop();
+            Assert.Equal(1, solo.Sounds.Stopped);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Each_run_logs_its_smoothness()
+        {
+            var solo = new Solo("netflix");
+            var lines = new List<string>();
+            solo.Opening.Log = lines.Add;
+            solo.Play(); // OK at 0
+            solo.Now = 0.03;
+            solo.Opening.Frame();
+            solo.Now = 0.05;
+            solo.Opening.Frame(); // started 50 ms after OK
+            var duration = solo.Opening.Duration.TotalSeconds;
+            var frames = 1;
+            double t = 0;
+            var gaps = new List<double>();
+            void Step(double gap) { t += gap; gaps.Add(gap); solo.Now = 0.05 + t; solo.Opening.Frame(); frames++; }
+            Step(0.016);
+            Step(0.040); // over 25 ms
+            Step(0.016);
+            Step(0.120); // the slowest, and over 25 ms
+            while (t + 0.016 < duration) Step(0.016);
+            Assert.Empty(lines); // nothing until it's over
+            Step(duration - t + 0.004); // the last frame, past the end
+            Assert.Equal(1, solo.Ended);
+            Assert.Equal($"[Opening] netflix: {frames} frames in {t.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} s, slowest 120 ms, 2 over 25 ms, started 50 ms after OK", Assert.Single(lines));
+            solo.Opening.Stop();
+            Assert.Single(lines); // once per run
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task The_page_defers_its_rows_until_the_opening_is_nearly_over()
+        {
+            var (rig, source) = Counted();
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
+            var lead = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLead).TotalMilliseconds;
+            await Wait((int)lead - 400);
+            Assert.Equal(0, source.Asked); // no row, Seerr or picture work while it plays
+            Assert.Empty(page.RowTitles);
+            Assert.False(page.Loaded.IsCompleted);
+            await page.Loaded; // ≈0.6 s before the end, it loads, under the opening's fade-out
+            Assert.Equal(1, source.Asked);
+            Assert.True(HasOpening(page));
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.RowTitles);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_skipped_opening_lets_the_page_load_at_once()
+        {
+            var (rig, source) = Counted();
+            rig.Ctx.OpenProvider("prime", "Prime Video");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await Wait(200);
+            Assert.Equal(0, source.Asked);
+            Assert.True(page.OnAction(UiAction.Ok, false)); // skipped
+            await Wait(100);
+            Assert.Equal(1, source.Asked);
+            Assert.True(page.Loaded.IsCompleted);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_covered_mid_opening_still_loads()
+        {
+            var (rig, source) = Counted();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await Wait(200);
+            rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor")); // OnHide ends the opening
+            await Wait(100);
+            Assert.Equal(1, source.Asked);
+            Assert.True(page.Loaded.IsCompleted);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task The_page_loads_at_once_when_there_is_no_opening()
+        {
+            // a brand page (scoped): no opening, so nothing waits
+            var (rig, source) = Counted();
+            var pixar = BrandTilesSource.Brands.Single(b => b.Name == "Pixar").Scope;
+            rig.Ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams("disney", pixar), "Pixar"));
+            Dispatcher.UIThread.RunJobs();
+            await Wait(100);
+            Assert.Equal(1, source.Asked);
+            Assert.True(rig.Pages.Single().Loaded.IsCompleted);
+            rig.Window.Close();
+
+            // Back to a space whose opening has played: its refresh is at once
+            var (rig2, source2) = Counted();
+            rig2.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig2.Pages.Single();
+            Assert.True(page.OnAction(UiAction.Ok, false)); // skip
+            await page.Loaded;
+            await Wait(300);
+            rig2.Ctx.Nav.OpenPage(new PageRef("show", null, "Stranger Things"));
+            await Wait(400);
+            var before = source2.Asked;
+            rig2.Ctx.Nav.Back();
+            await Wait(100);
+            Assert.False(HasOpening(page));
+            Assert.Equal(before + 1, source2.Asked);
+            rig2.Window.Close();
+        }
+
+        /// <summary>Counts the times the page asks for its rows (any scope).</summary>
+        private sealed class CountingRows : IProviderRowSource
+        {
+            public int Asked { get; private set; }
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) { Asked++; return Task.FromResult<IReadOnlyList<ProviderRow>>(Rows()); }
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, System.Threading.CancellationToken ct) => RowsAsync(p, ct);
+        }
+
+        private static (Rig, CountingRows) Counted()
+        {
+            var rig = Shell();
+            var source = new CountingRows();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { source });
+            return (rig, source);
         }
 
         [AvaloniaTheory]
@@ -227,7 +398,7 @@ namespace Baird.Tests.NewUi
         {
             var solo = new Solo("disney");
             var seen = new List<double>();
-            solo.Play();
+            solo.Start();
             solo.Opening.Timeline.Add(seen.Add);
             solo.Now = 1.0; // a frame a whole second late (a slow Pi frame)
             solo.Opening.Frame();
@@ -241,7 +412,7 @@ namespace Baird.Tests.NewUi
         public void The_sound_starts_with_the_picture_and_stops_at_the_end()
         {
             var solo = new Solo("disney");
-            solo.Play();
+            solo.Start();
             Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, solo.Sounds.Played);
             Assert.Equal(0, solo.Opening.Time); // the first frame drawn as the sound starts
             Assert.Equal(0, solo.Sounds.Stopped);
@@ -271,7 +442,7 @@ namespace Baird.Tests.NewUi
             var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "baird-no-sounds-" + Guid.NewGuid().ToString("N"));
             // no sound file for it
             var missing = new Solo("netflix", soundDirectories: new[] { dir });
-            missing.Play();
+            missing.Start();
             Assert.Empty(missing.Sounds.Played);
             missing.Now = 2.8;
             missing.Opening.Frame();
@@ -280,7 +451,7 @@ namespace Baird.Tests.NewUi
 
             // no pw-play to play it with
             var mute = new Solo("netflix", new PwPlaySoundPlayer(searchPath: "/nonexistent-baird-dir"));
-            mute.Play();
+            mute.Start();
             mute.Now = 2.79;
             mute.Opening.Frame();
             Assert.Equal(0, mute.Ended);
@@ -342,7 +513,7 @@ namespace Baird.Tests.NewUi
         public void Stopped_mid_opening_it_ends_once()
         {
             var solo = new Solo("disney");
-            solo.Play();
+            solo.Start();
             solo.Now = 1.2;
             solo.Opening.Frame();
             solo.Opening.Stop();

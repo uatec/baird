@@ -74,6 +74,8 @@ namespace Baird.NewUi.Screens
         private ProviderOpening? _opening;
         /// <summary>The opening that played, kept so going stops its sound if it's still ringing on.</summary>
         private ProviderOpening? _played;
+        /// <summary>When the page was made (OK pressed on Home), on <see cref="ProviderOpening.Now"/>'s clock: the opening logs its start against it.</summary>
+        private readonly double _madeAt = ProviderOpening.Now();
         /// <summary>A key skipped the opening: its repeats (it's still held) are swallowed until a fresh press.</summary>
         private bool _skipKeyHeld;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
@@ -379,9 +381,14 @@ namespace Baird.NewUi.Screens
         /// <summary>
         /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in the space's order (see
         /// <see cref="Show"/> for which card is lit); the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
+        /// While the opening plays none of this starts (no fetching, no rows or pictures to build under it): it waits until the
+        /// opening is nearly over (or skipped, or ended), then builds under its fade-out. With no opening it starts at once.
         /// </summary>
         private async Task LoadAsync()
         {
+            // Shown first (the page is made and shown in the same pass): OnShow decides whether an opening plays.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (_opening is { } opening) await opening.NearlyOver;
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
             void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) Show(soFar); });
             try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, _scope, progress: Arrived); }
@@ -441,7 +448,7 @@ namespace Baird.NewUi.Screens
         /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
         private void PlayOpening()
         {
-            var opening = new ProviderOpening(_skin, _ctx.Sounds);
+            var opening = new ProviderOpening(_skin, _ctx.Sounds) { OkAt = _madeAt };
             _opening = _played = opening;
             _root.Children.Add(opening);
             opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
