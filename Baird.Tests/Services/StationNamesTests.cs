@@ -14,12 +14,14 @@ namespace Baird.Tests.Services
         [InlineData("UK - Classic FM", "Classic FM")]
         [InlineData("UK - Capital", "Capital FM")]
         [InlineData("UK - Heart 80s", "Heart 80s")]
+        [InlineData("UK - BBC R5SX", "BBC Radio 5 Sports Extra")]
         public void Same_station(string tvh, string internet) => Assert.True(StationNames.Same(tvh, internet));
 
         [Theory]
         [InlineData("UK - BBC R4", "BBC Radio 4 Extra")]
         [InlineData("UK - Heart", "Heart 80s")]
         [InlineData("UK - BBC R1", "BBC Radio 1Xtra")]
+        [InlineData("Radio X", "BBC Radio 1Xtra")]
         public void Different_stations(string a, string b) => Assert.False(StationNames.Same(a, b));
     }
 }

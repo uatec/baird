@@ -321,12 +321,13 @@ namespace Baird.NewUi.Adapters
 
             // Channels: the provider's live matches, as the channels we know (with what's on), else as they came.
             var chanHits = new List<SearchHit>();
-            var tvhNames = channels.Where(c => c.IsRadio).Select(c => c.Name)
-                .Concat(liveItems.Where(m => m.IsRadio && !m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal)).Select(m => m.Name)).ToList();
+            // Names of the channels that will be shown (any non-radio: channel with a number), whether or not they're tagged radio.
+            var tvhNames = channels.Where(c => c.Number is not ("" or "0")).Select(c => c.Name)
+                .Concat(liveItems.Where(m => !m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal) && m.ChannelNumber is not (null or "" or "0")).Select(m => m.Name)).ToList();
             foreach (var m in liveItems)
             {
                 var internet = m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal);
-                if (internet && tvhNames.Any(n => StationNames.Same(n, m.Name))) continue; // the Freesat channel is the same station
+                if (internet && (digits || tvhNames.Any(n => StationNames.Same(n, m.Name)))) continue; // a number typed doesn't find numberless stations; the Freesat channel is the same station
                 var c = channels.FirstOrDefault(x => x.Id == m.Id) ?? (m.StreamUrl is { Length: > 0 } s ? new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, s, m.IsRadio, m.SonosUrl) : null);
                 if (c == null || (!internet && c.Number is "" or "0")) continue;
                 var p = nowOn?.Invoke(c.Id) ?? listings.FirstOrDefault(l => l.Channel.Id == c.Id && l.Programme.Start <= now && now < l.Programme.End).Programme;

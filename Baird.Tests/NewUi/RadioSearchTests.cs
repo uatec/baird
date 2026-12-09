@@ -42,6 +42,21 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Twin_is_dropped_even_when_the_radio_tag_lookup_failed()
+        {
+            var tvh = new Channel("tvh1", "750", "UK - Classic FM", null, "http://tvh/tvh1");
+            var item = new MediaItemViewModel(new MediaItemData { Id = "tvh1", Name = "UK - Classic FM", Details = "", ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = "750", Source = "TV", StreamUrl = "http://tvh/tvh1" });
+            var hits = Channels(Assemble("classic", new[] { item, Station("radio:classic", "Classic FM") }, tvh));
+            Assert.Equal("tvh1", Assert.Single(hits).Card.Id);
+        }
+
+        [Fact]
+        public void A_number_typed_does_not_list_numberless_stations()
+        {
+            Assert.Empty(Channels(Assemble("750", new[] { Station("radio:kiss", "Kiss") })));
+        }
+
+        [Fact]
         public void Numberless_radio_station_is_a_channel_hit()
         {
             var hits = Channels(Assemble("kiss", new[] { Station("radio:kiss", "Kiss") }));
