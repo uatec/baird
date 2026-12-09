@@ -37,4 +37,12 @@ All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF 
   `ffmpeg -ar 48000 -ac 2` to WAV. 2026-12-08: trimmed from 3.60 s to 2.80 s with a 0.35 s raised-cosine fade-out
   (Python `wave`, 16-bit stereo 48 kHz) so it is audible (above -50 dBFS RMS, 25 ms windows) until ~2.725 s, matching the N
   opening (2.75 s). Beats: "ta" onset ~0.39 s, "dum" ~0.54 s, then a swell peaking ~2.2–2.5 s. Copied to the output directory as Content (not an Avalonia resource) so `pw-play` can open it.
-  No opening sounds sourced for the other services.
+  2026-12-09 (cinematic openings): re-cut to 0–2.8 s with a 0.3 s fade-out, the Netflix opening's length.
+- opening-disney.wav, opening-itvx.wav, opening-channel4.wav, opening-prime.wav (2026-12-09): cut with ffmpeg from the
+  YouTube idents used as the cinematic openings' references (personal project), 20 ms fade-in, fade-out of the given
+  length, 48 kHz stereo 16-bit WAV, each as long as its opening:
+  - disney: Disney+ EWxFJlPN8Iw, from 0.75 s for 3.5 s (0.6 s fade-out).
+  - itvx: ITVX iL6Os0J5oV8, from 0.45 s for 3.0 s (0.6 s fade-out).
+  - channel4: All 4 SyVglkHmAJA, from 1.3 s for 3.2 s (0.5 s fade-out).
+  - prime: Prime Video QJNynN61wHA, from 1.2 s for 3.4 s (0.6 s fade-out).
+  BBC iPlayer has none (its 2022 ident, G2230WJxX24, is silent). See `../2026-12-09-cinematic-openings-design.md` (Sources).

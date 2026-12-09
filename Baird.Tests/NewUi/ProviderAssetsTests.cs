@@ -45,6 +45,22 @@ namespace Baird.Tests.NewUi
             Assert.True(File.Exists(path));
         }
 
+        [Theory]
+        [InlineData("disney", "opening-disney.wav")]
+        [InlineData("itvx", "opening-itvx.wav")]
+        [InlineData("channel4", "opening-channel4.wav")]
+        [InlineData("prime", "opening-prime.wav")]
+        public void Each_service_with_an_opening_sound_has_its_own_file(string key, string file)
+        {
+            var path = ProviderAssets.OpeningSound(key);
+            Assert.NotNull(path);
+            Assert.Equal(file, Path.GetFileName(path));
+            Assert.True(File.Exists(path));
+        }
+
+        [Fact]
+        public void Iplayer_has_no_opening_sound() => Assert.Null(ProviderAssets.OpeningSound("iplayer")); // the real ident is silent
+
         [Fact]
         public void Opening_sound_is_looked_for_in_brew_libexec_before_beside_baird()
         {

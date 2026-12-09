@@ -16,11 +16,11 @@ using Baird.NewUi.Theme;
 namespace Baird.NewUi.Screens
 {
     /// <summary>
-    /// A space's branded opening, full screen in its ground colour over the page on entry from Home: Netflix's red N scaling
-    /// in on the "ta-dum"'s first beat and zooming out past the viewer as it dies away (~2.75 s, the clip's audible length),
-    /// Disney+'s wordmark fading in under a sweep of light seen only within the wordmark's letters (~1.2 s), the others' logo
-    /// fading and scaling in and out (~0.9 s). One short run of opacity and transform transitions (cheap on the Pi); nothing
-    /// runs once it's gone, its sound included. It removes itself at the end, or sooner when <see cref="Skip"/>ped.
+    /// A space's branded opening, full screen in its ground colour over the page on entry from Home. One <see cref="Timeline"/>
+    /// drives its picture, put at an exact time on every frame (from a stopwatch, so a late frame just jumps on); its sound
+    /// starts with the first frame, and both end together at its <see cref="Duration"/>. <see cref="Seek"/> draws any moment
+    /// without playing (tests, frame comparison). Nothing runs once it's gone, its sound included. It removes itself at the
+    /// end, or sooner when <see cref="Skip"/>ped.
     /// </summary>
     public sealed class ProviderOpening : Panel
     {
@@ -29,18 +29,37 @@ namespace Baird.NewUi.Screens
         private readonly ISoundPlayer? _sounds;
         private readonly List<IDisposable> _timers = new();
         private Action? _ended;
-        private bool _over;
+        private bool _built, _playing, _over;
         /// <summary>Its sound while it may still be playing (it ends with the picture, however that ends).</summary>
         private IDisposable? _sound;
 
         public OpeningStyle Style => _skin.Opening;
 
-        /// <summary>How long each style runs, start to gone. Netflix's is its sound's audible length (netflix-tadum.wav, trimmed to it).</summary>
-        public static TimeSpan DurationOf(OpeningStyle style) => style switch
+        /// <summary>Its picture's tracks (each style's builder registers on it).</summary>
+        internal Timeline Timeline { get; } = new();
+
+        /// <summary>How long it runs, start to gone.</summary>
+        public TimeSpan Duration => DurationOf(_skin.Key);
+
+        /// <summary>The time last drawn, in seconds.</summary>
+        public double Time { get; private set; }
+
+        /// <summary>Seconds since <see cref="Play"/>; null: a stopwatch started there. Tests set it to drive <see cref="Frame"/>.</summary>
+        internal Func<double>? Clock { get; set; }
+
+        /// <summary>Where its sound is looked for; null: <see cref="ProviderAssets.SoundDirectories"/>.</summary>
+        internal IEnumerable<string>? SoundDirectories { get; set; }
+
+        /// <summary>How long each space's opening runs, start to gone (the sounds are cut to the same lengths).</summary>
+        public static TimeSpan DurationOf(string key) => key switch
         {
-            OpeningStyle.NetflixN => TimeSpan.FromMilliseconds(2750),
-            OpeningStyle.Sparkle => TimeSpan.FromMilliseconds(1200),
-            _ => TimeSpan.FromMilliseconds(900),
+            "netflix" => TimeSpan.FromSeconds(2.8),
+            "disney" => TimeSpan.FromSeconds(3.5),
+            "iplayer" => TimeSpan.FromSeconds(2.6),
+            "itvx" => TimeSpan.FromSeconds(3.0),
+            "channel4" => TimeSpan.FromSeconds(3.2),
+            "prime" => TimeSpan.FromSeconds(3.4),
+            _ => TimeSpan.FromSeconds(0.9),
         };
 
         public ProviderOpening(ProviderSkin skin, ISoundPlayer? sounds)
@@ -52,17 +71,63 @@ namespace Baird.NewUi.Screens
             ClipToBounds = true;
         }
 
+        /// <summary>Draws the moment <paramref name="seconds"/> in (past the end: the last frame), without sound or ending it.</summary>
+        public void Seek(double seconds)
+        {
+            Build();
+            Time = seconds;
+            Timeline.Seek(seconds);
+        }
+
         /// <summary>Starts it (with its sound, if the space has one); <paramref name="ended"/> runs once it's gone, however it ended.</summary>
         public void Play(Action? ended = null)
         {
+            if (_playing || _over) return;
             _ended = ended;
-            if (ProviderAssets.OpeningSound(_skin.Key) is { } sound) _sound = _sounds?.Play(sound);
-            switch (_skin.Opening)
+            Build();
+            if (Clock == null)
             {
-                case OpeningStyle.NetflixN: NetflixN(); break;
-                case OpeningStyle.Sparkle: Sparkle(); break;
-                default: LogoFade(); break;
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Clock = () => watch.Elapsed.TotalSeconds;
+                // The end on the wall clock too, should frames stop coming (a headless or hidden top level).
+                _timers.Add(DispatcherTimer.RunOnce(Finish, Duration));
             }
+            _playing = true;
+            if (ProviderAssets.OpeningSound(_skin.Key, SoundDirectories) is { } sound) _sound = _sounds?.Play(sound);
+            Seek(0);
+            if (TopLevel.GetTopLevel(this) is { } top)
+            {
+                void OnFrame(TimeSpan _)
+                {
+                    if (!_playing) return;
+                    Frame();
+                    if (_playing) top.RequestAnimationFrame(OnFrame);
+                }
+                top.RequestAnimationFrame(OnFrame);
+            }
+            else
+            {
+                var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Frame());
+                timer.Start();
+                _timers.Add(new Disposer(timer.Stop));
+            }
+        }
+
+        /// <summary>One frame: the picture at the clock's time, or the end once that's reached.</summary>
+        internal void Frame()
+        {
+            if (!_playing || Clock == null) return;
+            var t = Clock();
+            if (t >= Duration.TotalSeconds) Finish();
+            else Seek(t);
+        }
+
+        /// <summary>Its last frame, then gone.</summary>
+        private void Finish()
+        {
+            if (!_playing) return;
+            Seek(Duration.TotalSeconds);
+            End();
         }
 
         /// <summary>A key: it fades away at once, its sound with it (the key is the caller's to swallow).</summary>
@@ -70,9 +135,11 @@ namespace Baird.NewUi.Screens
         {
             StopSound();
             if (_over) return;
+            _playing = false;
             Cancel();
-            Fade(this, 0, SkipFade);
-            After(SkipFade, End);
+            Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = SkipFade, Easing = T.Ease } };
+            Opacity = 0;
+            _timers.Add(DispatcherTimer.RunOnce(End, SkipFade));
         }
 
         /// <summary>The page is going: the opening ends (its sound with it), if it hadn't.</summary>
@@ -84,14 +151,26 @@ namespace Baird.NewUi.Screens
             _sound = null;
         }
 
-        // ------------------------------------------------------------------ the styles
+        private void Build()
+        {
+            if (_built) return;
+            _built = true;
+            var end = Duration.TotalSeconds;
+            switch (_skin.Opening)
+            {
+                case OpeningStyle.NetflixN: NetflixN(end); break;
+                case OpeningStyle.Sparkle: Sparkle(end); break;
+                default: LogoFade(end); break;
+            }
+        }
+
+        // ------------------------------------------------------------------ the styles (interim ports; the cinematic ones replace them)
 
         /// <summary>
-        /// The red N, timed to netflix-tadum.wav: the "ta" lands at ~0.39 s (and the "dum" ~0.54 s), so the N comes in (0.2 → 1)
-        /// on it; it holds through the swell (peaking ~2.2–2.5 s), then zooms on to 9× as it and the ground fade with the sound,
-        /// which has died away (below -50 dBFS) by 2.75 s.
+        /// The red N, timed to netflix-tadum.wav: the "ta" lands at ~0.39 s, so the N comes in (0.2 → 1) on it; it holds through
+        /// the swell, then zooms on to 9× as it and the ground fade with the sound.
         /// </summary>
-        private void NetflixN()
+        private void NetflixN(double end)
         {
             var n = new TextBlock
             {
@@ -104,21 +183,18 @@ namespace Baird.NewUi.Screens
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Children.Add(n);
-            From(n, 0, 0.2);
-            After(TimeSpan.FromMilliseconds(380), () => To(n, 1, 1, TimeSpan.FromMilliseconds(450), new CubicEaseOut()));
-            After(TimeSpan.FromMilliseconds(2300), () =>
-            {
-                To(n, 0, 9, TimeSpan.FromMilliseconds(450), new CubicEaseIn());
-                Fade(this, 0, TimeSpan.FromMilliseconds(450));
-            });
-            After(DurationOf(OpeningStyle.NetflixN), End);
+            Easing @in = new CubicEaseOut(), @out = new CubicEaseIn();
+            Timeline.Add(n, OpacityProperty, new Key<double>(0.38, 0), new Key<double>(0.83, 1, @in), new Key<double>(2.3, 1), new Key<double>(2.75, 0, @out));
+            Timeline.Add(n, new Key<TransformValue>(0.38, TransformValue.Scale(0.2)), new Key<TransformValue>(0.83, TransformValue.Scale(1), @in),
+                new Key<TransformValue>(2.3, TransformValue.Scale(1)), new Key<TransformValue>(2.75, TransformValue.Scale(9), @out));
+            FadeOut(2.3, Math.Min(2.75, end));
         }
 
         /// <summary>
-        /// The wordmark (else the logo) fades and grows in while a band of light sweeps across it, then the whole fades. The
-        /// light is drawn in a box the logo's size, masked by the logo itself, so it only shows on its letters.
+        /// The wordmark (else the logo) fades and grows in while a band of light sweeps across it; it holds, then the whole
+        /// fades. The light is drawn in a box the logo's size, masked by the logo itself, so it only shows on its letters.
         /// </summary>
-        private void Sparkle()
+        private void Sparkle(double end)
         {
             var logo = Wordmark(SparkleHeight) ?? Picture(ProviderAssets.Logo(_skin.Key), "openingLogo", SparkleHeight);
             var stage = new Panel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -134,8 +210,6 @@ namespace Baird.NewUi.Screens
             else stage.Width = stage.Height = glint.Width = glint.Height = 0; // nothing to shine on
             var sweep = new Border
             {
-                Width = 160,
-                HorizontalAlignment = HorizontalAlignment.Left,
                 Background = new LinearGradientBrush
                 {
                     StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
@@ -147,40 +221,37 @@ namespace Baird.NewUi.Screens
                         new GradientStop(Color.FromArgb(0, 255, 255, 255), 1),
                     },
                 },
-                RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translate(-200px, 0px) skewX(-20deg)"),
-                Opacity = 0,
+                RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("skewX(-20deg)"),
             };
-            glint.Children.Add(sweep);
+            var mover = new Panel { Width = 160, HorizontalAlignment = HorizontalAlignment.Left, Children = { sweep } };
+            glint.Children.Add(mover);
             stage.Children.Add(glint);
             Children.Add(stage);
-            From(stage, 0, 0.9);
-            After(TimeSpan.FromMilliseconds(16), () => To(stage, 1, 1, TimeSpan.FromMilliseconds(600), T.Ease));
-            After(TimeSpan.FromMilliseconds(300), () =>
-            {
-                sweep.Opacity = 1;
-                sweep.Transitions = new Transitions { new TransformOperationsTransition { Property = RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(600), Easing = new SineEaseInOut() } };
-                sweep.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse($"translate({glint.Width + 60}px, 0px) skewX(-20deg)");
-            });
-            After(TimeSpan.FromMilliseconds(900), () => Fade(this, 0, TimeSpan.FromMilliseconds(300)));
-            After(DurationOf(OpeningStyle.Sparkle), End);
+            Timeline.Add(stage, OpacityProperty, new Key<double>(0.016, 0), new Key<double>(0.616, 1, T.Ease));
+            Timeline.Add(stage, new Key<TransformValue>(0.016, TransformValue.Scale(0.9)), new Key<TransformValue>(0.616, TransformValue.Scale(1), T.Ease));
+            Timeline.Add(mover, OpacityProperty, new Key<double>(0.3, 0), new Key<double>(0.3, 1));
+            Timeline.Add(mover, new Key<TransformValue>(0.3, TransformValue.Translate(-200, 0)),
+                new Key<TransformValue>(0.9, TransformValue.Translate(glint.Width + 60, 0), new SineEaseInOut()));
+            FadeOut(end - 0.3, end);
         }
 
-        /// <summary>The wordmark (else the logo) fades and scales in, then out with the ground.</summary>
-        private void LogoFade()
+        /// <summary>The wordmark (else the logo) fades and scales in, holds, then goes out with the ground.</summary>
+        private void LogoFade(double end)
         {
             var logo = (Control?)(Wordmark() ?? Logo()) ?? new Panel();
             var stage = new Panel { Width = 600, Height = 340, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             stage.Children.Add(logo);
             Children.Add(stage);
-            From(stage, 0, 0.85);
-            After(TimeSpan.FromMilliseconds(16), () => To(stage, 1, 1, TimeSpan.FromMilliseconds(400), T.Ease));
-            After(TimeSpan.FromMilliseconds(500), () =>
-            {
-                To(stage, 0, 1.08, TimeSpan.FromMilliseconds(400), T.Ease);
-                Fade(this, 0, TimeSpan.FromMilliseconds(400));
-            });
-            After(DurationOf(OpeningStyle.LogoFade), End);
+            var leave = Math.Max(0.5, end - 0.4);
+            Timeline.Add(stage, OpacityProperty, new Key<double>(0.016, 0), new Key<double>(0.416, 1, T.Ease), new Key<double>(leave, 1), new Key<double>(end, 0, T.Ease));
+            Timeline.Add(stage, new Key<TransformValue>(0.016, TransformValue.Scale(0.85)), new Key<TransformValue>(0.416, TransformValue.Scale(1), T.Ease),
+                new Key<TransformValue>(leave, TransformValue.Scale(1)), new Key<TransformValue>(end, TransformValue.Scale(1.08), T.Ease));
+            FadeOut(leave, end);
         }
+
+        /// <summary>The whole opening, ground and all, fades out over [from, to].</summary>
+        private void FadeOut(double from, double to) =>
+            Timeline.Add(this, OpacityProperty, new Key<double>(from, 1), new Key<double>(to, 0, T.Ease));
 
         // ------------------------------------------------------------------ helpers
 
@@ -206,32 +277,6 @@ namespace Baird.NewUi.Screens
             catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} {name}: {ex.Message}"); return null; }
         }
 
-        private static void From(Visual v, double opacity, double scale)
-        {
-            v.Transitions = null;
-            v.Opacity = opacity;
-            v.RenderTransform = Motion.Scale(scale);
-        }
-
-        private static void To(Visual v, double opacity, double scale, TimeSpan duration, Easing easing)
-        {
-            v.Transitions = new Transitions
-            {
-                new DoubleTransition { Property = OpacityProperty, Duration = duration, Easing = easing },
-                new TransformOperationsTransition { Property = RenderTransformProperty, Duration = duration, Easing = easing },
-            };
-            v.Opacity = opacity;
-            v.RenderTransform = Motion.Scale(scale);
-        }
-
-        private static void Fade(Visual v, double opacity, TimeSpan duration)
-        {
-            v.Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = duration, Easing = T.Ease } };
-            v.Opacity = opacity;
-        }
-
-        private void After(TimeSpan delay, Action run) => _timers.Add(DispatcherTimer.RunOnce(run, delay));
-
         private void Cancel()
         {
             foreach (var t in _timers) t.Dispose();
@@ -243,10 +288,16 @@ namespace Baird.NewUi.Screens
             StopSound();
             if (_over) return;
             _over = true;
+            _playing = false;
             Cancel();
             Transitions = null;
             (Parent as Panel)?.Children.Remove(this);
             _ended?.Invoke();
+        }
+
+        private sealed class Disposer(Action dispose) : IDisposable
+        {
+            public void Dispose() => dispose();
         }
     }
 }

@@ -87,7 +87,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(OpeningStyle.NetflixN, opening.Style);
             Assert.Equal(new[] { ProviderAssets.OpeningSound("netflix")! }, rig.Sounds.Played);
 
-            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.False(HasOpening(page)); // it removes itself at the end
             rig.Window.Close();
         }
@@ -100,7 +100,7 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
             await page.Loaded;
-            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.False(HasOpening(page));
 
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Stranger Things"));
@@ -148,7 +148,7 @@ namespace Baird.Tests.NewUi
             Assert.True(HasOpening(page));
             Assert.Equal(0, rig.Sounds.Stopped);
 
-            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.False(HasOpening(page));
             Assert.Equal(1, rig.Sounds.Stopped); // picture and sound end together
 
@@ -158,12 +158,181 @@ namespace Baird.Tests.NewUi
             rig.Window.Close();
         }
 
-        [Fact]
-        public void The_netflix_opening_lasts_as_long_as_its_sound_is_audible()
+        [Theory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void Each_opening_lasts_as_long_as_its_sound_is_audible(string key)
         {
-            var audible = AudibleLength(ProviderAssets.OpeningSound("netflix")!);
-            var opening = ProviderOpening.DurationOf(OpeningStyle.NetflixN);
+            var audible = AudibleLength(ProviderAssets.OpeningSound(key)!);
+            var opening = ProviderOpening.DurationOf(key);
             Assert.InRange(Math.Abs((opening - audible).TotalMilliseconds), 0, 150);
+        }
+
+        [Theory]
+        [InlineData("netflix", 2.8)]
+        [InlineData("disney", 3.5)]
+        [InlineData("iplayer", 2.6)]
+        [InlineData("itvx", 3.0)]
+        [InlineData("channel4", 3.2)]
+        [InlineData("prime", 3.4)]
+        public void Durations_match_the_spec(string key, double seconds)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(seconds), ProviderOpening.DurationOf(key));
+            Assert.Equal(TimeSpan.FromSeconds(seconds), new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), null).Duration);
+        }
+
+        /// <summary>An opening on its own in a window, its clock in the test's hands.</summary>
+        private sealed class Solo
+        {
+            public ProviderOpening Opening { get; }
+            public Panel Host { get; } = new();
+            public Window Window { get; }
+            public FakeSounds Sounds { get; } = new();
+            public double Now { get; set; }
+            public int Ended { get; private set; }
+            public Solo(string key, ISoundPlayer? sounds = null, IEnumerable<string>? soundDirectories = null)
+            {
+                Opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), sounds ?? Sounds) { Clock = () => Now };
+                if (soundDirectories != null) Opening.SoundDirectories = soundDirectories;
+                Host.Children.Add(Opening);
+                Window = new Window { Width = 1920, Height = 1080, Content = Host };
+                Window.Show();
+            }
+            public void Play() => Opening.Play(() => Ended++);
+        }
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void Seek_past_the_end_is_the_last_frame(string key)
+        {
+            var solo = new Solo(key);
+            solo.Opening.Seek(solo.Opening.Duration.TotalSeconds + 10);
+            solo.Window.UpdateLayout();
+            Assert.Equal(0, solo.Opening.Opacity); // the last frame: gone to nothing
+            Assert.Contains(solo.Opening, solo.Host.Children); // seeking never ends it
+            Assert.Empty(solo.Sounds.Played); // nor sounds it
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Late_frames_jump_to_the_right_time()
+        {
+            var solo = new Solo("disney");
+            var seen = new List<double>();
+            solo.Play();
+            solo.Opening.Timeline.Add(seen.Add);
+            solo.Now = 1.0; // a frame a whole second late (a slow Pi frame)
+            solo.Opening.Frame();
+            Assert.Equal(1.0, seen[^1], 6);
+            Assert.Equal(1.0, solo.Opening.Time, 6);
+            solo.Opening.Stop();
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_sound_starts_with_the_picture_and_stops_at_the_end()
+        {
+            var solo = new Solo("disney");
+            solo.Play();
+            Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, solo.Sounds.Played);
+            Assert.Equal(0, solo.Opening.Time); // the first frame drawn as the sound starts
+            Assert.Equal(0, solo.Sounds.Stopped);
+
+            solo.Now = 3.49;
+            solo.Opening.Frame();
+            Assert.Equal(0, solo.Sounds.Stopped);
+            Assert.Equal(0, solo.Ended);
+
+            solo.Now = 3.5;
+            solo.Opening.Frame();
+            Assert.Equal(1, solo.Sounds.Stopped);
+            Assert.Equal(1, solo.Ended);
+            Assert.DoesNotContain(solo.Opening, solo.Host.Children);
+
+            solo.Now = 4;
+            solo.Opening.Frame(); // a stray frame after the end does nothing
+            solo.Opening.Stop();
+            Assert.Equal(1, solo.Ended);
+            Assert.Equal(1, solo.Sounds.Stopped);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void A_missing_sound_is_a_silent_opening()
+        {
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "baird-no-sounds-" + Guid.NewGuid().ToString("N"));
+            // no sound file for it
+            var missing = new Solo("netflix", soundDirectories: new[] { dir });
+            missing.Play();
+            Assert.Empty(missing.Sounds.Played);
+            missing.Now = 2.8;
+            missing.Opening.Frame();
+            Assert.Equal(1, missing.Ended); // same timing
+            missing.Window.Close();
+
+            // no pw-play to play it with
+            var mute = new Solo("netflix", new PwPlaySoundPlayer(searchPath: "/nonexistent-baird-dir"));
+            mute.Play();
+            mute.Now = 2.79;
+            mute.Opening.Frame();
+            Assert.Equal(0, mute.Ended);
+            mute.Now = 2.8;
+            mute.Opening.Frame();
+            Assert.Equal(1, mute.Ended);
+            mute.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task Skip_stops_the_sound_and_consumes_the_key()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+            Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, rig.Sounds.Played);
+
+            await Wait(300); // mid-opening
+            Assert.True(page.OnAction(UiAction.Right, false));
+            Assert.Equal(1, rig.Sounds.Stopped); // at once
+            Assert.Single(rig.Ctx.Nav.State.Pages);
+            await Wait(400); // the 150 ms fade
+            Assert.False(HasOpening(page));
+            Assert.Equal(1, rig.Sounds.Stopped);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_held_key_skips_once()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+
+            // OK held down from Home: its repeats keep coming
+            Assert.True(page.OnAction(UiAction.Ok, true));
+            for (var i = 0; i < 5; i++) { Assert.True(page.OnAction(UiAction.Ok, true)); await Wait(60); }
+            Assert.Single(rig.Ctx.Nav.State.Pages); // nothing opened
+            Assert.False(HasOpening(page));
+            Assert.Equal(1, rig.Sounds.Stopped);
+
+            Assert.True(page.OnAction(UiAction.Ok, false)); // a fresh press is the page's
+            Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
+            rig.Window.Close();
         }
 
         /// <summary>
