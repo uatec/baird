@@ -369,6 +369,102 @@ SUDOERS_CONF
     rm -f "$SUDOERS_TMP"
 fi
 
+# --- 10. TvHeadend converts radio to AAC-LC so a Sonos speaker can play it ---
+# Freesat radio is MPEG-TS with MP2 audio, which a Sonos can't play. A TvHeadend transcode stream profile
+# (baird-radio-aac) turns it into AAC-LC (ADTS). It must be AAC *LC*: the Sonos accepts AAC Main but plays silence.
+# This TvHeadend build has no api/profile/create (and api/codec_profile/create answers 400), so the JSON files are
+# written under /var/lib/tvheadend with TvHeadend stopped, then it is started again. Idempotent: fixed uuids, the
+# files are rewritten with the same content each run.
+# HAZARD: a stream profile whose codec profile doesn't exist crashes TvHeadend (abort) when a stream uses it, so the
+# codec file is written before the stream profile file.
+# Access: TvHeadend silently falls back to pass-through for a profile the access rules don't allow, and the `*` entry
+# only allows `pass`. With SONOS_HOST set in ~/.baird/config.ini a new entry (uuid 6a1f3c0e8b7d4e52a9c4d1e0f2b3a4c5)
+# lets only that address stream with this profile; without it the profile is added to the `*` entry's list.
+baird_tvheadend_radio_profiles() {
+    local tvh_dir="${1:-/var/lib/tvheadend}" sonos_host="${2:-}"
+    TVH_DIR="$tvh_dir" SONOS_HOST="$sonos_host" python3 - <<'TVH_PY'
+import json, os, glob
+
+d = os.environ["TVH_DIR"]
+host = os.environ["SONOS_HOST"].strip()
+CODEC = "5ec0a1b9a1c64d2e9b7f0c3d2a1b0c01"
+PROFILE = "e72aa1b9529f4c46a60eb4a9a33267e9"
+SPEAKER = "6a1f3c0e8b7d4e52a9c4d1e0f2b3a4c5"
+WEBTV_AAC = "08a6b3fbb5082eeeee29ee52cb0b88d4"
+
+def write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".baird-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+# Codec profile first (see the hazard above).
+write(f"{d}/codec/{CODEC}", {
+    "name": "baird-aac-lc", "description": "Baird: AAC-LC for Sonos", "codec_name": "aac", "profile": 1,
+    "tracks": 1, "sample_fmt": -1, "sample_rate": 48000, "channel_layout": 3, "bit_rate": 192, "qscale": 0})
+write(f"{d}/profile/{PROFILE}", {
+    "class": "profile-transcode", "enabled": True, "name": "baird-radio-aac", "container": 10,
+    "shield": False, "pro_vcodec": "", "pro_acodec": "baird-aac-lc"})
+
+# An earlier spike set the built-in webtv-aac to profile 1; put it back to the default (Main).
+webtv = f"{d}/codec/{WEBTV_AAC}"
+if os.path.exists(webtv):
+    c = json.load(open(webtv))
+    if c.get("profile") != 0:
+        c["profile"] = 0
+        write(webtv, c)
+
+speaker_path = f"{d}/accesscontrol/{SPEAKER}"
+if host:
+    write(speaker_path, {
+        "enabled": True, "username": "*", "prefix": f"{host}/32", "streaming": ["basic"], "profile": [PROFILE],
+        "webui": False, "admin": False, "dvr": [], "comment": "Baird: the Sonos may stream radio"})
+else:
+    if os.path.exists(speaker_path):
+        os.remove(speaker_path)
+    for path in sorted(glob.glob(f"{d}/accesscontrol/*")):
+        if path.endswith(".baird-tmp"):
+            continue
+        try:
+            e = json.load(open(path))
+        except (ValueError, OSError):
+            continue
+        if e.get("username") == "*" and "profile" in e and PROFILE not in e["profile"]:
+            e["profile"].append(PROFILE)
+            write(path, e)
+TVH_PY
+}
+
+TVH_DIR="/var/lib/tvheadend"
+if [ -d "$TVH_DIR" ] && command -v systemctl >/dev/null 2>&1; then
+    # config.ini mixes key=value and [Section] lines, so read the one key rather than source it.
+    TVH_CONFIG_HOME="$(getent passwd "${TARGET_USER:-}" 2>/dev/null | cut -d: -f6)"
+    SONOS_HOST_VALUE=""
+    if [ -n "$TVH_CONFIG_HOME" ] && [ -f "$TVH_CONFIG_HOME/.baird/config.ini" ]; then
+        SONOS_HOST_VALUE="$(sed -n 's/^[[:space:]]*SONOS_HOST[[:space:]]*=[[:space:]]*//p' "$TVH_CONFIG_HOME/.baird/config.ini" | head -n1 | tr -d '[:space:]"'"'")"
+    fi
+    echo "[Radio] Writing the AAC-LC radio profile for the Sonos (stopping tvheadend briefly)..."
+    systemctl stop tvheadend || true
+    if baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE"; then
+        # Same owner/group as the files TvHeadend already keeps there.
+        TVH_OWNER="$(stat -c '%U:%G' "$TVH_DIR")"
+        chown -R "$TVH_OWNER" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol"
+        if [ -n "$SONOS_HOST_VALUE" ]; then
+            echo "[Radio] Only $SONOS_HOST_VALUE may stream the radio profile."
+        else
+            echo "[Radio] SONOS_HOST not set in ~/.baird/config.ini; the profile is allowed for the '*' access entry."
+        fi
+    else
+        echo "[Radio] ERROR: could not write the TvHeadend radio profile."
+    fi
+    systemctl start tvheadend || echo "[Radio] ERROR: tvheadend did not start."
+else
+    echo "[Radio] TvHeadend not installed here; skipping the Sonos radio profile."
+fi
+
 echo ""
 echo "=== Configuration complete ==="
 echo "Please reboot the Raspberry Pi for all changes to take effect:"
