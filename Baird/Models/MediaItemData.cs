@@ -22,6 +22,12 @@ namespace Baird.Models
         public required string Subtitle { get; init; }
         public TimeSpan Duration { get; init; }
 
+        /// <summary>An internet radio station (live, audio only).</summary>
+        public bool IsRadio { get; init; }
+
+        /// <summary>A stream URL a Sonos can play itself (plain MP3/AAC/OGG/FLAC, not HLS), or null when it cannot.</summary>
+        public string? SonosUrl { get; init; }
+
         /// <summary>For an episode: the show it belongs to (its id in <see cref="Source"/>, as the provider lists it, and its name). Null for anything else.</summary>
         public string? SeriesId { get; init; }
         public string? SeriesName { get; init; }

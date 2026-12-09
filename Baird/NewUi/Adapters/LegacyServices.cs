@@ -33,7 +33,7 @@ namespace Baird.NewUi.Adapters
         {
             Tvh = new TvHeadendService(config);
             Jellyfin = new JellyfinService(config);
-            var providers = new List<IMediaProvider> { Tvh, Jellyfin, new BbcIPlayerService(), new YouTubeService() };
+            var providers = new List<IMediaProvider> { Tvh, Jellyfin, new BbcIPlayerService(), new YouTubeService(), new RadioBrowserService() };
             var engines = new List<IBrowserPlaybackEngine>();
 
             // One shared browser (one signed-in profile, one tab) for every browser service; one service at a time.

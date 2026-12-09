@@ -53,6 +53,8 @@ namespace Baird.ViewModels
         public string? StreamUrl => _data.StreamUrl;
         public string Source => _data.Source;
         public string? ChannelNumber => _data.ChannelNumber;
+        public bool IsRadio => _data.IsRadio;
+        public string? SonosUrl => _data.SonosUrl;
         public MediaType Type => _data.Type;
         public string Synopsis => _data.Synopsis;
         public string Subtitle => _data.Subtitle;
