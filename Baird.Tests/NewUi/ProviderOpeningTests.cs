@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
@@ -56,7 +57,7 @@ namespace Baird.Tests.NewUi
         private sealed record Rig(NewUiContext Ctx, FakeSounds Sounds, List<ProviderPage> Pages, Window Window);
 
         /// <summary>A shell whose pages are real provider pages (and fake show pages), in a window.</summary>
-        private static Rig Shell()
+        private static Rig Shell(Action<ProviderPage>? made = null)
         {
             var ctx = HomeScreenTests.Context().Ctx;
             var sounds = new FakeSounds();
@@ -65,7 +66,7 @@ namespace Baird.Tests.NewUi
             var pages = new List<ProviderPage>();
             var shell = new Baird.NewUi.Shell.Shell(new Baird.NewUi.Shell.ShellDeps(new Border(), ctx.Nav, _ => new FakeScreen(),
                 pr => ProviderPage.For(ctx, pr) is { } made ? Add(made) : new FakeScreen(), _ => new FakeScreen(), (_, _) => true, () => "x"));
-            ProviderPage Add(ProviderPage made) { pages.Add(made); return made; }
+            ProviderPage Add(ProviderPage page) { made?.Invoke(page); pages.Add(page); return page; }
             var w = new Window { Width = 1920, Height = 1080, Content = shell };
             w.Show();
             return new Rig(ctx, sounds, pages, w);
@@ -279,17 +280,25 @@ namespace Baird.Tests.NewUi
         [AvaloniaFact]
         public async Task The_page_defers_its_rows_until_the_opening_is_nearly_over()
         {
-            var (rig, source) = Counted();
+            double now = 0;
+            var (rig, source) = Counted(page => page.OpeningClock = () => now);
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
             var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
-            var lead = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLead).TotalMilliseconds;
-            await Wait((int)lead - 400);
+            opening.Frame();
+            opening.Frame(); // its first frame on screen: its clock starts at 0
+            var cue = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLead).TotalSeconds;
+            for (now = 0; now < cue - 0.01; now += 0.1) { opening.Frame(); await Wait(20); }
+            now = cue - 0.001; // right up to the cue
+            opening.Frame();
+            await Wait(100);
             Assert.Equal(0, source.Asked); // no row, Seerr or picture work while it plays
             Assert.Empty(page.RowTitles);
             Assert.False(page.Loaded.IsCompleted);
-            await page.Loaded; // ≈0.6 s before the end, it loads, under the opening's fade-out
+            now = cue;
+            opening.Frame(); // 0.6 s before the end it loads, under the opening's fade-out
+            await page.Loaded;
             Assert.Equal(1, source.Asked);
             Assert.True(HasOpening(page));
             Dispatcher.UIThread.RunJobs();
@@ -359,6 +368,65 @@ namespace Baird.Tests.NewUi
             rig2.Window.Close();
         }
 
+        [AvaloniaFact]
+        public async Task Warming_already_queued_waits_until_the_opening_is_nearly_over()
+        {
+            double now = 0;
+            var (rig, _) = Counted(page => page.OpeningClock = () => now);
+            var gate = new WarmGate(() => false, () => 0, () => false, () => DateTimeOffset.Now, () => rig.Ctx.OpeningPlaying);
+            using var work = new WorkQueue(rig.Ctx.Timers, gate);
+            rig.Ctx.Work = work;
+            Assert.Equal(WarmMode.Run, gate.Mode);
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
+            Assert.Equal(WarmMode.Paused, gate.Mode); // from the moment it's on
+            var ran = 0;
+            work.Submit(new[] { new WorkItem("home-warm", Rank.Page, _ => { Interlocked.Increment(ref ran); return Task.CompletedTask; }) }); // Home's warming, still queued
+            opening.Frame();
+            opening.Frame();
+            var cue = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLead).TotalSeconds;
+            now = cue - 0.001;
+            opening.Frame();
+            await Wait(300);
+            Assert.Equal(0, ran);
+            Assert.Equal(WarmMode.Paused, gate.Mode);
+            now = cue;
+            opening.Frame(); // nearly over: the queue goes on at once
+            await Wait(300);
+            Assert.Equal(WarmMode.Run, gate.Mode);
+            Assert.Equal(1, ran);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_skipped_opening_lets_warming_go_on()
+        {
+            var (rig, _) = Counted();
+            rig.Ctx.OpenProvider("prime", "Prime Video");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.True(rig.Ctx.OpeningPlaying);
+            Assert.True(page.OnAction(UiAction.Ok, false));
+            await Wait(50);
+            Assert.False(rig.Ctx.OpeningPlaying);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_covered_mid_opening_lets_warming_go_on()
+        {
+            var (rig, _) = Counted();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(rig.Ctx.OpeningPlaying);
+            rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor"));
+            await Wait(50);
+            Assert.False(rig.Ctx.OpeningPlaying);
+            rig.Window.Close();
+        }
+
         /// <summary>Counts the times the page asks for its rows (any scope).</summary>
         private sealed class CountingRows : IProviderRowSource
         {
@@ -367,9 +435,9 @@ namespace Baird.Tests.NewUi
             public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, System.Threading.CancellationToken ct) => RowsAsync(p, ct);
         }
 
-        private static (Rig, CountingRows) Counted()
+        private static (Rig, CountingRows) Counted(Action<ProviderPage>? made = null)
         {
-            var rig = Shell();
+            var rig = Shell(made);
             var source = new CountingRows();
             rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { source });
             return (rig, source);

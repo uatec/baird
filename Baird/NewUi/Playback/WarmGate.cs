@@ -7,6 +7,7 @@ namespace Baird.NewUi.Playback
     /// Tells the work queue how hard it may work, so background fetching never costs the viewer a frame.
     /// Idle: Run. Video playing: Slow. Video playing and the player's cumulative dropped-frame count went up within
     /// <see cref="DropWindow"/>: Paused. Video playing full-screen with Home closed: Paused (nothing on screen needs data).
+    /// A space's opening playing: Paused (nothing may cost it a frame), whatever else is going on.
     /// Inputs are plain delegates reading values the shell samples, so this never touches the player itself.
     /// </summary>
     public sealed class WarmGate : IWarmGate
@@ -17,13 +18,16 @@ namespace Baird.NewUi.Playback
         private readonly Func<long> _droppedFrames;
         private readonly Func<bool> _fullScreenPlayback;
         private readonly Func<DateTimeOffset> _now;
+        private readonly Func<bool>? _openingPlaying;
         private readonly object _lock = new();
         private long? _lastCount;
         private DateTimeOffset? _lastIncrease;
 
         /// <param name="fullScreenPlayback">True when the video fills the screen and Home is not showing (the viewer is only watching).</param>
-        public WarmGate(Func<bool> isPlaying, Func<long> droppedFrames, Func<bool> fullScreenPlayback, Func<DateTimeOffset> now)
+        /// <param name="openingPlaying">True while a space's opening plays (until it's nearly over); null: never.</param>
+        public WarmGate(Func<bool> isPlaying, Func<long> droppedFrames, Func<bool> fullScreenPlayback, Func<DateTimeOffset> now, Func<bool>? openingPlaying = null)
         {
+            _openingPlaying = openingPlaying;
             _isPlaying = isPlaying;
             _droppedFrames = droppedFrames;
             _fullScreenPlayback = fullScreenPlayback;
@@ -46,6 +50,7 @@ namespace Baird.NewUi.Playback
             {
                 try
                 {
+                    if (_openingPlaying?.Invoke() == true) return WarmMode.Paused;
                     lock (_lock)
                     {
                         if (!_isPlaying()) { _lastCount = null; _lastIncrease = null; return WarmMode.Run; }

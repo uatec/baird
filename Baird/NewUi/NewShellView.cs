@@ -112,7 +112,7 @@ namespace Baird.NewUi
                 if (playing && router.ActiveBrowser == null) _ = avSampler.TickAsync();
             };
             sampler.Start();
-            var warmGate = new WarmGate(() => gateInputs.Playing, () => gateInputs.Drops, () => gateInputs.FullScreen, () => DateTimeOffset.Now);
+            var warmGate = new WarmGate(() => gateInputs.Playing, () => gateInputs.Drops, () => gateInputs.FullScreen, () => DateTimeOffset.Now, () => _ctx.OpeningPlaying);
             _ctx.Work = new WorkQueue(timers, warmGate);
             _ctx.WorkCostly = new WorkQueue(timers, warmGate);   // the browser's and yt-dlp's work: one job at a time, apart from the rest
             _ctx.Sounds = new PwPlaySoundPlayer();   // a space's opening sound (pw-play is on the Pi)

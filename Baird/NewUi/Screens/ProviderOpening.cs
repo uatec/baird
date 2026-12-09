@@ -42,13 +42,19 @@ namespace Baird.NewUi.Screens
 
         /// <summary>How long before its end the page behind may start its own work (it builds under the fade-out).</summary>
         public static readonly TimeSpan NearlyOverLead = TimeSpan.FromSeconds(0.6);
-        /// <summary>Should no frame come (a headless or hidden top level), it starts on the wall clock after this.</summary>
+        /// <summary>
+        /// Should no frame come (a headless or hidden top level), it starts on the wall clock once two waits this long pass in a
+        /// row with no frame callback: the first wait may end only because a stall did (its timer runs late, after the stall), so
+        /// it never starts the clock itself.
+        /// </summary>
         private static readonly TimeSpan FirstFrameWait = TimeSpan.FromSeconds(0.5);
         private readonly TaskCompletionSource _nearlyOver = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>The clock's time at OK, at its first frame and its last; NaN until then.</summary>
         private double _okAt = double.NaN, _start = double.NaN, _last = double.NaN;
         /// <summary>A frame callback has come (the frame it draws, t=0, is being laid out): the next one starts the clock.</summary>
         private bool _firstCalled;
+        /// <summary>Frame callbacks so far (the wall-clock fallback starts it only while none come).</summary>
+        private int _callbacks;
         private int _frames, _slowFrames;
         private double _slowest;
         private bool _wallClock;
@@ -125,7 +131,7 @@ namespace Baird.NewUi.Screens
             {
                 Clock = Now;
                 _wallClock = true;
-                _timers.Add(DispatcherTimer.RunOnce(() => { if (double.IsNaN(_start)) Begin(); }, FirstFrameWait));
+                WaitForFirstFrame(_callbacks, false);
             }
             _okAt = OkAt ?? Clock();
             _playing = true;
@@ -156,6 +162,7 @@ namespace Baird.NewUi.Screens
         internal void Frame()
         {
             if (!_playing || Clock == null) return;
+            _callbacks++;
             if (double.IsNaN(_start))
             {
                 if (!_firstCalled) _firstCalled = true;
@@ -173,6 +180,17 @@ namespace Baird.NewUi.Screens
             if (t >= Duration.TotalSeconds) Finish();
             else Seek(t);
         }
+
+        /// <summary>
+        /// The fallback for frames that never come: a wait that saw frame callbacks (or that may have ended with a stall) waits
+        /// again; a second quiet one starts it.
+        /// </summary>
+        private void WaitForFirstFrame(int seen, bool waitedOnce) => _timers.Add(DispatcherTimer.RunOnce(() =>
+        {
+            if (!_playing || !double.IsNaN(_start)) return;
+            if (waitedOnce && _callbacks == seen) Begin();
+            else WaitForFirstFrame(_callbacks, true);
+        }, FirstFrameWait));
 
         /// <summary>Its t=0 is on screen: the clock and the sound start now.</summary>
         private void Begin()

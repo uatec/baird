@@ -76,6 +76,8 @@ namespace Baird.NewUi.Screens
         private ProviderOpening? _played;
         /// <summary>When the page was made (OK pressed on Home), on <see cref="ProviderOpening.Now"/>'s clock: the opening logs its start against it.</summary>
         private readonly double _madeAt = ProviderOpening.Now();
+        /// <summary>The clock its opening runs on (null: the real one); tests set it before the page is shown.</summary>
+        internal Func<double>? OpeningClock { get; set; }
         /// <summary>A key skipped the opening: its repeats (it's still held) are swallowed until a fresh press.</summary>
         private bool _skipKeyHeld;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
@@ -448,8 +450,13 @@ namespace Baird.NewUi.Screens
         /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
         private void PlayOpening()
         {
-            var opening = new ProviderOpening(_skin, _ctx.Sounds) { OkAt = _madeAt };
+            var opening = OpeningClock is { } clock
+                ? new ProviderOpening(_skin, _ctx.Sounds) { Clock = clock, OkAt = clock() }
+                : new ProviderOpening(_skin, _ctx.Sounds) { OkAt = _madeAt };
             _opening = _played = opening;
+            // Background work already queued (Home's warming) waits too, until the opening is nearly over or ends however it ends.
+            var hold = _ctx.HoldForOpening();
+            _ = opening.NearlyOver.ContinueWith(_ => hold.Dispose(), TaskScheduler.Default);
             _root.Children.Add(opening);
             opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
         }

@@ -126,6 +126,28 @@ namespace Baird.NewUi
         public ProviderData? Providers { get; set; }
         /// <summary>Plays short sounds (a space's opening); null: openings are silent.</summary>
         public ISoundPlayer? Sounds { get; set; }
+        private int _openings;
+        /// <summary>A space's opening is playing (until it's nearly over): the warm gate pauses background work for it. Read from any thread.</summary>
+        public bool OpeningPlaying => System.Threading.Volatile.Read(ref _openings) > 0;
+
+        /// <summary>
+        /// Marks an opening playing until the returned handle is disposed (once; later disposals do nothing), then nudges the work
+        /// queues so what waited goes on at once.
+        /// </summary>
+        public IDisposable HoldForOpening()
+        {
+            System.Threading.Interlocked.Increment(ref _openings);
+            var released = 0;
+            return new Release(() =>
+            {
+                if (System.Threading.Interlocked.Exchange(ref released, 1) != 0) return;
+                System.Threading.Interlocked.Decrement(ref _openings);
+                Work?.Nudge();
+                WorkCostly?.Nudge();
+            });
+        }
+
+        private sealed class Release(Action release) : IDisposable { public void Dispose() => release(); }
         /// <summary>Show pages' data and requests (null until wired: series cards then toast).</summary>
         public ShowData? Shows { get; set; }
         /// <summary>A title's details and More like this from Seerr (null until wired: the page shows nothing extra).</summary>
