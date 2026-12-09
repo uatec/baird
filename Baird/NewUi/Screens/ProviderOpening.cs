@@ -41,8 +41,9 @@ namespace Baird.NewUi.Screens
         public OpeningStyle Style => _skin.Opening;
 
         /// <summary>
-        /// How long before its end the page behind may start its own rows (they build under the fade-out): 0.6 s, where each
-        /// opening holds still; Netflix moves until its closing ribbon is gone (3.95), so its page waits until then.
+        /// How long before its end the page behind may ask for its rows (off the UI thread; it builds them once the opening is
+        /// <see cref="Gone"/>): 0.6 s, where each opening holds still; Netflix moves until its closing ribbon is gone (3.95), so
+        /// its page waits until then.
         /// </summary>
         public static TimeSpan NearlyOverLeadOf(string key) => key == "netflix" ? TimeSpan.FromSeconds(0.05) : TimeSpan.FromSeconds(0.6);
 

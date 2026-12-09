@@ -389,23 +389,48 @@ namespace Baird.NewUi.Screens
         /// <summary>
         /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in the space's order (see
         /// <see cref="Show"/> for which card is lit); the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
-        /// While the opening plays none of this starts (no fetching, no rows or pictures to build under it): it waits until the
-        /// opening is nearly over (or skipped, or ended), then builds under its fade-out. With no opening it starts at once.
+        /// While the opening plays none of this starts (no fetching, no rows or pictures to build under it): the rows are asked
+        /// for once it's nearly over (off the UI thread), and built once it's gone (or skipped, or ended): building them is one
+        /// long pass on the UI thread, a frozen frame had it run while the opening moved. With no opening it starts at once.
         /// </summary>
         private async Task LoadAsync()
         {
             // Shown first (the page is made and shown in the same pass): OnShow decides whether an opening plays.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            if (_opening is { } opening) await opening.NearlyOver;
-            IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
-            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) Show(soFar); });
-            try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, _scope, progress: Arrived); }
-            catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} failed: {ex.Message}"); }
+            var opening = _opening;
+            if (opening != null) await opening.NearlyOver;
+            var gone = opening?.Gone ?? Task.CompletedTask;
+            // Rows that came while the opening was still on: the latest, built once it's gone (on the UI thread, as are these).
+            IReadOnlyList<ProviderRow>? early = null;
+            void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() =>
+            {
+                if (soFar.Count == 0) return;
+                if (!gone.IsCompleted) { early = soFar; return; }
+                early = null;
+                Show(soFar);
+            });
+            var fetch = FetchAsync(Arrived);
+            await gone;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (fetch.IsCompleted || early is not { } soFar) return; // all in: built once, below
+                early = null;
+                Show(soFar);
+            });
+            var rows = await fetch;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 Show(rows);
                 ShowEmpty();
             });
+        }
+
+        /// <summary>The page's rows from every source (none, should they fail), each source's as it comes to <paramref name="arrived"/>.</summary>
+        private async Task<IReadOnlyList<ProviderRow>> FetchAsync(Action<IReadOnlyList<ProviderRow>> arrived)
+        {
+            try { if (_ctx.Providers is { } data) return await data.RowsAsync(_p, _scope, progress: arrived); }
+            catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} failed: {ex.Message}"); }
+            return Array.Empty<ProviderRow>();
         }
 
         /// <summary>No rows: the message instead of the hero and rows.</summary>
