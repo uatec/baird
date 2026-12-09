@@ -331,10 +331,15 @@ namespace Baird.NewUi.Adapters
             {
                 var internet = m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal);
                 if (internet && (digits || tvhNames.Any(n => StationNames.Same(n, m.Name)))) continue; // a number typed doesn't find numberless stations; the Freesat channel is the same station
-                var c = channels.FirstOrDefault(x => x.Id == m.Id) ?? (m.StreamUrl is { Length: > 0 } s ? new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, s, m.IsRadio, m.SonosUrl) : null);
+                // TvHeadend's search is a substring of its short names ("UK - BBC R4"), so "radio 4" finds only the internet
+                // station: show the Freesat radio channel we know in its place.
+                var twin = internet ? channels.FirstOrDefault(x => x.IsRadio && x.Number is not ("" or "0") && StationNames.Same(x.Name, m.Name)) : null;
+                if (twin != null) internet = false;
+                var c = twin ?? channels.FirstOrDefault(x => x.Id == m.Id) ?? (m.StreamUrl is { Length: > 0 } s ? new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, s, m.IsRadio, m.SonosUrl) : null);
                 if (c == null || (!internet && c.Number is "" or "0")) continue;
+                if (chanHits.Any(h => h.Card.Id == c.Id)) continue;
                 var p = nowOn?.Invoke(c.Id) ?? listings.FirstOrDefault(l => l.Channel.Id == c.Id && l.Programme.Start <= now && now < l.Programme.End).Programme;
-                var score = digits ? (c.Number == q ? 100 : c.Number.StartsWith(q, StringComparison.Ordinal) ? 90 - c.Number.Length : 0) : SearchRelevance.Score(c.Name, q);
+                var score = digits ? (c.Number == q ? 100 : c.Number.StartsWith(q, StringComparison.Ordinal) ? 90 - c.Number.Length : 0) : SearchRelevance.Score(twin != null ? m.Name : c.Name, q); // a twin scores by the name that was searched for
                 if (score <= 0 && !digits) score = 1;
                 chanHits.Add(new SearchHit(HitKind.Channel, ChannelCard(c, p, now, internet ? m.Details : null), Score: score));
             }

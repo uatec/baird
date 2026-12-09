@@ -62,11 +62,45 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public void A_channel_the_search_did_not_return_does_not_hide_its_twin()
+        public void A_freesat_channel_the_search_did_not_return_is_shown_in_place_of_its_twin()
         {
             var r = new Channel("tvh1", "750", "UK - Classic FM", null, "http://tvh/tvh1", true);
             var hits = Channels(Assemble("classic", new[] { Station("radio:classic", "Classic FM") }, r));
-            Assert.Contains(hits, h => h.Card.Id == "radio:classic");
+            Assert.Equal("tvh1", Assert.Single(hits).Card.Id);
+        }
+
+        [Fact]
+        public void Radio_4_finds_the_freesat_channel_and_it_can_be_the_top_hit()
+        {
+            var r4 = new Channel("r4", "704", "UK - BBC R4", null, "http://tvh/r4", true);
+            var r = Assemble("radio 4", new[] { Station("radio:r4", "BBC Radio 4") }, r4);
+            Assert.Equal("r4", Assert.Single(Channels(r)).Card.Id);
+            Assert.Equal("r4", r.Top?.Card.Id);
+        }
+
+        [Fact]
+        public void A_twin_and_the_tvh_hit_for_its_channel_are_listed_once()
+        {
+            var r4 = new Channel("r4", "704", "UK - BBC R4", null, "http://tvh/r4", true);
+            var hits = Channels(Assemble("r4", new[] { Station("radio:r4", "BBC Radio 4"), Tvh("r4", "UK - BBC R4", "704") }, r4));
+            Assert.Equal("r4", Assert.Single(hits).Card.Id);
+        }
+
+        [Fact]
+        public void A_tv_channel_not_in_the_search_does_not_swallow_a_station()
+        {
+            var tv = new Channel("tv1", "101", "Kiss", null, "http://tvh/tv1");
+            var hits = Channels(Assemble("kiss", new[] { Station("radio:kiss", "Kiss") }, tv));
+            Assert.Contains(hits, h => h.Card.Id == "radio:kiss");
+            Assert.DoesNotContain(hits, h => h.Card.Id == "tv1");
+        }
+
+        [Fact]
+        public void A_numberless_radio_channel_does_not_take_a_stations_place()
+        {
+            var hidden = new Channel("tvh1", "0", "UK - Classic FM", null, "http://tvh/tvh1", true);
+            var hits = Channels(Assemble("classic", new[] { Station("radio:classic", "Classic FM") }, hidden));
+            Assert.Equal("radio:classic", Assert.Single(hits).Card.Id);
         }
 
         [Fact]
