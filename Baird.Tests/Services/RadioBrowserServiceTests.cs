@@ -99,6 +99,16 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task GetItemAsync_throws_when_no_server_can_answer_but_is_null_when_the_station_is_not_there()
+        {
+            var http = new FakeRadioHttp { Reply = _ => (HttpStatusCode.InternalServerError, "oops") };
+            await Assert.ThrowsAsync<HttpRequestException>(() => http.Service("https://one.test", "https://two.test").GetItemAsync("radio:a"));
+
+            http.Reply = _ => (HttpStatusCode.OK, "[]");
+            Assert.Null(await http.Service("https://one.test").GetItemAsync("radio:a"));
+        }
+
+        [Fact]
         public async Task Search_failure_returns_empty_not_throw()
         {
             var http = new FakeRadioHttp

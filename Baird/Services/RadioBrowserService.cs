@@ -64,8 +64,8 @@ namespace Baird.Services
             var q = Uri.EscapeDataString(query);
             var common = $"/json/stations/search?name={q}";
             var tail = "&hidebroken=true&order=clickcount&reverse=true&limit=30";
-            var uk = await GetStationsAsync($"{common}&countrycode=GB{tail}", cancellationToken);
-            var world = await GetStationsAsync($"{common}{tail}", cancellationToken);
+            var uk = await GetStationsAsync($"{common}&countrycode=GB{tail}", cancellationToken) ?? Array.Empty<RadioBrowserStation>();
+            var world = await GetStationsAsync($"{common}{tail}", cancellationToken) ?? Array.Empty<RadioBrowserStation>();
 
             var seen = new HashSet<string>();
             return uk.Concat(world)
@@ -82,6 +82,8 @@ namespace Baird.Services
             var uuid = id.Substring(IdPrefix.Length);
             if (uuid.Length == 0) return null;
             var stations = await GetStationsAsync($"/json/stations/byuuid/{Uri.EscapeDataString(uuid)}", CancellationToken.None);
+            // DataService's contract: null means "not here", a throw means "can't tell" (so the station is not forgotten).
+            if (stations == null) throw new HttpRequestException("No radio-browser server answered; cannot tell whether the station exists.");
             return stations.Select(ToItem).FirstOrDefault(i => i != null);
         }
 
@@ -120,8 +122,8 @@ namespace Baird.Services
             return !string.IsNullOrWhiteSpace(s.Country) ? s.Country : s.CountryCode ?? "";
         }
 
-        /// <summary>Asks each server in turn; the first that answers with a station list wins. Never throws (except to cancel): a failure is an empty list.</summary>
-        private async Task<IReadOnlyList<RadioBrowserStation>> GetStationsAsync(string path, CancellationToken ct)
+        /// <summary>Asks each server in turn; the first that answers with a station list wins. Returns null when no server could answer (failed, timed out or cancelled); an empty list means a server answered with no stations.</summary>
+        private async Task<IReadOnlyList<RadioBrowserStation>?> GetStationsAsync(string path, CancellationToken ct)
         {
             foreach (var server in _servers)
             {
@@ -137,14 +139,14 @@ namespace Baird.Services
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    return Array.Empty<RadioBrowserStation>();
+                    return null;
                 }
                 catch (Exception)
                 {
                     // try the next server
                 }
             }
-            return Array.Empty<RadioBrowserStation>();
+            return null;
         }
     }
 }
