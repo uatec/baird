@@ -368,32 +368,92 @@ namespace Baird.Tests.NewUi
             return TimeSpan.FromSeconds((lastLoud + 1) * (double)window / rate);
         }
 
-        [AvaloniaFact]
-        public void The_disney_opening_shows_its_wordmark_with_the_glint_inside_it()
-        {
-            var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey("disney")!), null);
-            var w = new Window { Width = 1920, Height = 1080, Content = new Panel { Children = { opening } } };
-            w.Show();
-            opening.Play();
-            Dispatcher.UIThread.RunJobs();
-            w.UpdateLayout();
-            Assert.Equal(OpeningStyle.Sparkle, opening.Style);
-            var images = opening.GetLogicalDescendants().OfType<Image>().ToList();
-            Assert.DoesNotContain(images, i => i.Name == "openingLogo"); // no square app icon
-            var wordmark = Assert.Single(images, i => i.Name == "openingWordmark");
-            Assert.NotNull(wordmark.Source);
+        /// <summary>A named part of an opening (its Name, as the builders give it).</summary>
+        private static T Part<T>(ProviderOpening opening, string name) where T : Control =>
+            opening.GetLogicalDescendants().OfType<T>().Single(c => c.Name == name);
 
-            var glint = opening.GetLogicalDescendants().OfType<Control>().Single(c => c.Name == "openingGlint");
-            Assert.True(glint.ClipToBounds);
-            Assert.IsType<Avalonia.Media.ImageBrush>(glint.OpacityMask); // the light only shows where the logo is
-            Assert.True(glint.Bounds.Width > 0 && glint.Bounds.Height > 0);
-            Assert.True(glint.Bounds.Width <= wordmark.Bounds.Width + 0.5, $"{glint.Bounds} vs {wordmark.Bounds}");
-            Assert.True(glint.Bounds.Height <= wordmark.Bounds.Height + 0.5, $"{glint.Bounds} vs {wordmark.Bounds}");
-            // the logo's drawn size is the bitmap's shape, not a 600x340 box
-            var px = ((Avalonia.Media.Imaging.Bitmap)wordmark.Source!).Size;
-            Assert.Equal(px.Width / px.Height, wordmark.Bounds.Width / wordmark.Bounds.Height, 0.01);
-            opening.Stop();
-            w.Close();
+        private static Avalonia.Matrix TransformOf(Control c) => c.RenderTransform?.Value ?? Avalonia.Matrix.Identity;
+
+        /// <summary>The opening at <paramref name="seconds"/>, drawn (seeked) in a 1920×1080 window.</summary>
+        private static Solo At(string key, double seconds)
+        {
+            var solo = new Solo(key);
+            solo.Opening.Seek(seconds);
+            solo.Window.UpdateLayout();
+            return solo;
+        }
+
+        [AvaloniaFact]
+        public void Netflix_at_0_2_shows_the_left_stem_only()
+        {
+            var solo = At("netflix", 0.2);
+            var o = solo.Opening;
+            Assert.Equal(Avalonia.Media.Colors.Black, ((Avalonia.Media.ISolidColorBrush)o.Background!).Color); // black, edge to edge
+            Assert.Equal(1, o.Opacity);
+            var left = Part<Avalonia.Controls.Shapes.Rectangle>(o, "netflixLeft");
+            var right = Part<Avalonia.Controls.Shapes.Rectangle>(o, "netflixRight");
+            var diagonal = Part<Avalonia.Controls.Shapes.Path>(o, "netflixDiagonal");
+            Assert.Equal(Avalonia.Media.Color.Parse("#B1060F"), ((Avalonia.Media.ISolidColorBrush)left.Fill!).Color);
+            Assert.Equal(Avalonia.Media.Color.Parse("#E50914"), ((Avalonia.Media.ISolidColorBrush)diagonal.Fill!).Color);
+            Assert.True(TransformOf(left).M22 > 0.95, $"left stem at {TransformOf(left).M22} of its height"); // up, from its foot
+            Assert.Equal(0, TransformOf(right).M22); // the right stem hasn't started (0.26)
+            var revealed = ((Avalonia.Media.RectangleGeometry)diagonal.Clip!).Rect.Height / diagonal.Bounds.Height;
+            Assert.InRange(revealed, 0.05, 0.5); // the diagonal is only starting down from the top
+            Assert.All(o.GetLogicalDescendants().OfType<Control>().Where(c => c.Name == "netflixRibbon"), r => Assert.Equal(0, r.Opacity));
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Netflix_at_2_4_is_ribbons_with_no_N()
+        {
+            var solo = At("netflix", 2.4);
+            var o = solo.Opening;
+            Assert.Equal(0, Part<Canvas>(o, "netflixN").Opacity); // the dive is over: no N, no stem
+            var ribbons = o.GetLogicalDescendants().OfType<Border>().Where(c => c.Name == "netflixRibbon").ToList();
+            Assert.InRange(ribbons.Count, 36, 44);
+            Assert.All(ribbons, r => Assert.IsType<Avalonia.Media.LinearGradientBrush>(r.Background)); // light with transparent ends
+            Assert.True(ribbons.Count(r => r.Opacity > 0.5) >= 30, "most ribbons are lit");
+            // spread outward from the centre: the outermost have moved further than the inner ones
+            var first = TransformOf(ribbons[0]).M31; // i = 0 (left edge) moves left
+            var last = TransformOf(ribbons[^1]).M31; // i = 39 moves right
+            Assert.True(first < -200 && last > 200, $"{first} {last}");
+            Assert.Equal(1, o.Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Disney_at_1_0_is_the_gold_arc_alone()
+        {
+            var solo = At("disney", 1.0);
+            var o = solo.Opening;
+            var arc = Part<Avalonia.Controls.Shapes.Path>(o, "disneyArc");
+            Assert.Equal(Avalonia.Media.Color.Parse("#FFC46B"), ((Avalonia.Media.ISolidColorBrush)arc.Stroke!).Color);
+            Assert.Equal(1, arc.Opacity);
+            var dash = arc.StrokeDashArray![0];
+            var drawn = 1 - arc.StrokeDashOffset / dash;
+            Assert.InRange(drawn, 0.5, 0.95); // drawing itself (0.10–1.50)
+            Assert.Equal(0, Part<Control>(o, "disneyGlow").Opacity);
+            Assert.Equal(0, Part<Control>(o, "disneySilhouette").Opacity);
+            Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
+            Assert.Equal(0, Part<Control>(o, "disneyHaze").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Disney_at_3_0_is_the_silver_wordmark_on_teal()
+        {
+            var solo = At("disney", 3.0);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 3.2–3.5
+            Assert.Equal(1, Part<Control>(o, "disneyHaze").Opacity);
+            var word = Part<Image>(o, "openingWordmark");
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(0, Part<Avalonia.Controls.Shapes.Path>(o, "disneyArc").Opacity);
+            Assert.Equal(0, Part<Control>(o, "disneyGlow").Opacity);
+            // never scaled above its bitmap
+            var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
+            Assert.True(word.Bounds.Width <= px.Width + 0.5 && word.Bounds.Height <= px.Height + 0.5, $"{word.Bounds} vs {px}");
+            solo.Window.Close();
         }
 
         [AvaloniaTheory]

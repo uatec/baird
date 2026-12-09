@@ -12,7 +12,7 @@ namespace Baird.NewUi.Theme
     public enum HeroStyle { FullBleed, Banner, Split, FullWidth }
 
     /// <summary>The branded opening played on entering a space.</summary>
-    public enum OpeningStyle { NetflixN, Sparkle, LogoFade }
+    public enum OpeningStyle { NetflixN, DisneyArc, LogoFade }
 
     /// <summary>What a space's menu word opens: the space itself (Home), search inside it, or a page of part of it.</summary>
     public enum MenuTarget { Home, Series, Films, Watchlist, Originals, Live, Categories, Search }
@@ -60,7 +60,7 @@ namespace Baird.NewUi.Theme
                 Names("Continue Watching", "Trending Now", "New Releases", top10: "Top 10 TV Shows in the UK Today"), "N {0}", OpeningStyle.NetflixN),
             ["disney"] = new("disney", C("#1F2A4D"), C("#040714"), true, C("#FFFFFF"), Menu(("HOME", MHome), ("SEARCH", MSearch), ("WATCHLIST", MWatchlist), ("ORIGINALS", MOriginals), ("MOVIES", MFilms), ("SERIES", MSeries)),
                 HeroStyle.Banner, new TileStyle(8, C("#FFFFFF"), true, true, C("#FFFFFF")), new[] { Brands, CW, Trending, New, Genre },
-                Names("Continue Watching", "Trending", "New to Disney+"), null, OpeningStyle.Sparkle),
+                Names("Continue Watching", "Trending", "New to Disney+"), null, OpeningStyle.DisneyArc),
             ["iplayer"] = new("iplayer", C("#0D0D0D"), C("#0D0D0D"), false, C("#FF4C98"), new MenuItem[0], // its category pills are the menu
                 HeroStyle.Split, new TileStyle(0, C("#FF4C98"), false, false, C("#FF4C98")), new[] { Pills, Live, CW, Trending, New, Genre },
                 Names("Continue Watching", "Most Popular", "New", live: "Channels"), null, OpeningStyle.LogoFade),

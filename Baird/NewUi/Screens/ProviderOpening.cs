@@ -159,81 +159,312 @@ namespace Baird.NewUi.Screens
             var end = Duration.TotalSeconds;
             switch (_skin.Opening)
             {
-                case OpeningStyle.NetflixN: NetflixN(end); break;
-                case OpeningStyle.Sparkle: Sparkle(end); break;
+                case OpeningStyle.NetflixN: Netflix(Timeline); break;
+                case OpeningStyle.DisneyArc: Disney(Timeline); break;
                 default: LogoFade(end); break;
             }
         }
 
-        // ------------------------------------------------------------------ the styles (interim ports; the cinematic ones replace them)
+        // ------------------------------------------------------------------ the styles
+        // Netflix and Disney+ follow the approved mockup (docs/superpowers/specs/2026-12-09-cinematic-openings/gen_mockup.py),
+        // its 960×540 stage scaled ×2 onto a 1920×1080 one. Where the mockup's WAAPI eases a whole multi-offset animation,
+        // the track computes that global ease itself (Ease, then Piece) rather than easing each segment.
 
         /// <summary>
-        /// The red N, timed to netflix-tadum.wav: the "ta" lands at ~0.39 s, so the N comes in (0.2 → 1) on it; it holds through
-        /// the swell, then zooms on to 9× as it and the ground fade with the sound.
+        /// CSS's cubic-bezier(x1, y1, x2, y2). Built from a <see cref="KeySpline"/>: Avalonia 11.3's
+        /// <c>SplineEasing(x1, y1, x2, y2)</c> constructor stores y2 as y1, so it is not that curve.
         /// </summary>
-        private void NetflixN(double end)
+        private static Easing CubicBezier(double x1, double y1, double x2, double y2) => new SplineEasing(new KeySpline(x1, y1, x2, y2));
+
+        // CSS's named timing functions, as the mockup uses them.
+        private static readonly Easing CssEase = CubicBezier(0.25, 0.1, 0.25, 1);
+        private static readonly Easing CssEaseOut = CubicBezier(0, 0, 0.58, 1);
+        private static readonly Easing CssEaseInOut = CubicBezier(0.42, 0, 0.58, 1);
+        private static readonly Easing Snap = CubicBezier(0.2, 0.8, 0.2, 1);
+
+        /// <summary>A 1920×1080 stage, centred, that the cinematic styles place their parts on in absolute pixels.</summary>
+        private Canvas Stage()
         {
-            var n = new TextBlock
-            {
-                Text = "N",
-                FontFamily = ProviderAssets.TitleFont(_skin.Key),
-                FontWeight = FontWeight.Black,
-                FontSize = 360,
-                Foreground = new SolidColorBrush(_skin.Accent),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Children.Add(n);
-            Easing @in = new CubicEaseOut(), @out = new CubicEaseIn();
-            Timeline.Add(n, OpacityProperty, new Key<double>(0.38, 0), new Key<double>(0.83, 1, @in), new Key<double>(2.3, 1), new Key<double>(2.75, 0, @out));
-            Timeline.Add(n, new Key<TransformValue>(0.38, TransformValue.Scale(0.2)), new Key<TransformValue>(0.83, TransformValue.Scale(1), @in),
-                new Key<TransformValue>(2.3, TransformValue.Scale(1)), new Key<TransformValue>(2.75, TransformValue.Scale(9), @out));
-            FadeOut(2.3, Math.Min(2.75, end));
+            var stage = new Canvas { Width = 1920, Height = 1080, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            Children.Add(stage);
+            return stage;
         }
 
-        /// <summary>
-        /// The wordmark (else the logo) fades and grows in while a band of light sweeps across it; it holds, then the whole
-        /// fades. The light is drawn in a box the logo's size, masked by the logo itself, so it only shows on its letters.
-        /// </summary>
-        private void Sparkle(double end)
+        private static T Place<T>(Canvas stage, T part, double left, double top) where T : Control
         {
-            var logo = Wordmark(SparkleHeight) ?? Picture(ProviderAssets.Logo(_skin.Key), "openingLogo", SparkleHeight);
-            var stage = new Panel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var glint = new Panel { Name = "openingGlint", ClipToBounds = true };
-            if (logo is { Source: Bitmap shape })
+            Canvas.SetLeft(part, left);
+            Canvas.SetTop(part, top);
+            stage.Children.Add(part);
+            return part;
+        }
+
+        private static readonly double[] RibbonOffsets = { 0, 0.3, 0.8, 1 };
+        private static readonly double[] RibbonOpacity = { 0, 1, 0.9, 0 };
+        private static readonly double[] RibbonTravel = { 0, 0.4, 1, 1.3 };
+        private static readonly double[] RibbonWidth = { 0.3, 1, 1.4, 0.6 };
+        private static readonly string[] RibbonColours =
+        {
+            "#e50914", "#ff3d00", "#ff7a59", "#b81d24", "#ffb3c1", "#e50914", "#ff4d6d", "#ffd1dc", "#8b0000", "#ff9e80",
+            "#e50914", "#5b8cff", "#1e6bff", "#9bc1ff", "#3a86ff", "#ff4d6d", "#e50914", "#7ab8ff", "#ff6f91", "#c9184a",
+            "#e50914", "#4361ee", "#ffb3c1", "#ff3d00", "#4cc9f0", "#b81d24", "#ff7a59", "#3a0ca3", "#e50914", "#ffd1dc",
+            "#ff4d6d", "#1e6bff", "#e50914", "#9bc1ff", "#ff9e80", "#c9184a", "#4cc9f0", "#e50914", "#ff6f91", "#7ab8ff",
+        };
+
+        /// <summary>
+        /// Netflix (2.8 s), on black: the N builds in three parts on the "ta-dum" (left stem up from its foot, the diagonal down
+        /// from the top, the right stem down from its top, landing at 0.39), pushes in slowly, then the camera dives into the
+        /// left stem (1.70–2.15) as the diagonal and right stem fade, so one red stem fills the screen and fades; 40 light
+        /// ribbons burst outward from the centre (2.05–2.84).
+        /// </summary>
+        private void Netflix(Timeline tl)
+        {
+            Background = new SolidColorBrush(Colors.Black);
+            var stage = Stage();
+            Color stem = Color.Parse("#B1060F"), diagonalRed = Color.Parse("#E50914");
+
+            // The N: a 380×600 box; it scales about the left stem's centre (the dive's target).
+            var n = Place(stage, new Canvas { Name = "netflixN", Width = 380, Height = 600, RenderTransformOrigin = new RelativePoint(52, 300, RelativeUnit.Absolute) }, 770, 240);
+            var left = new Avalonia.Controls.Shapes.Rectangle { Name = "netflixLeft", Width = 104, Height = 600, Fill = new SolidColorBrush(stem), RenderTransformOrigin = new RelativePoint(0.5, 1, RelativeUnit.Relative) };
+            var right = new Avalonia.Controls.Shapes.Rectangle { Name = "netflixRight", Width = 104, Height = 600, Fill = new SolidColorBrush(stem), RenderTransformOrigin = new RelativePoint(0.5, 0, RelativeUnit.Relative) };
+            var reveal = new RectangleGeometry(new Rect(0, 0, 380, 0));
+            var diagonal = new Avalonia.Controls.Shapes.Path
             {
-                stage.Width = glint.Width = logo.Width;
-                stage.Height = glint.Height = logo.Height;
-                glint.OpacityMask = new ImageBrush(shape) { Stretch = Stretch.Fill };
-                logo.Opacity = 0.72; // a little dim, so the (white) light passing over it shows
-                stage.Children.Add(logo);
-            }
-            else stage.Width = stage.Height = glint.Width = glint.Height = 0; // nothing to shine on
-            var sweep = new Border
+                Name = "netflixDiagonal",
+                Width = 380,
+                Height = 600,
+                Fill = new SolidColorBrush(diagonalRed),
+                Data = Geometry.Parse("M 0,0 L 104,0 L 380,600 L 276,600 Z"),
+                Clip = reveal, // revealed top to bottom
+            };
+            Canvas.SetLeft(right, 276);
+            n.Children.Add(left);
+            n.Children.Add(right);
+            n.Children.Add(diagonal); // over both stems
+
+            tl.Add(left, new Key<TransformValue>(0.05, new TransformValue(ScaleY: 0)), new Key<TransformValue>(0.21, new TransformValue(), Snap));
+            tl.Add(t => reveal.Rect = new Rect(0, 0, 380, 600 * Timeline.Progress(t, 0.15, 0.35, CssEaseOut)));
+            tl.Add(right, new Key<TransformValue>(0.26, new TransformValue(ScaleY: 0)), new Key<TransformValue>(0.39, new TransformValue(), Snap));
+            tl.Add(diagonal, OpacityProperty, new Key<double>(1.72, 1), new Key<double>(1.90, 0, CssEase));
+            tl.Add(right, OpacityProperty, new Key<double>(1.72, 1), new Key<double>(1.87, 0, CssEase));
+
+            // The push-in (0.39–1.70, linear), then the dive (1.70–2.15, one ease-in over its three keyframes): to screen
+            // centre at ×14 by 85 %, then stretched tall (×4, ×16) as it fades.
+            var nMatrix = new MatrixTransform();
+            n.RenderTransform = nMatrix;
+            Easing dive = CubicBezier(0.6, 0, 0.9, 0.6);
+            tl.Add(t =>
             {
-                Background = new LinearGradientBrush
+                double sx, sy, x = 0, opacity = 1;
+                if (t < 1.7) sx = sy = Timeline.Lerp(1, 1.07, Timeline.Progress(t, 0.39, 1.7));
+                else
                 {
-                    StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+                    var g = Timeline.Progress(t, 1.7, 2.15, dive);
+                    if (g <= 0.85)
+                    {
+                        var q = g / 0.85;
+                        sx = sy = Timeline.Lerp(1.07, 14, q);
+                        x = 138 * q;
+                    }
+                    else
+                    {
+                        var q = (g - 0.85) / 0.15;
+                        sx = Timeline.Lerp(14, 4, q);
+                        sy = Timeline.Lerp(14, 16, q);
+                        x = 138;
+                        opacity = Math.Max(0, 1 - q);
+                    }
+                }
+                nMatrix.Matrix = new TransformValue(x, 0, sx, sy).ToMatrix();
+                n.Opacity = opacity;
+            });
+
+            // The burst: ribbons of light (transparent ends) spreading out from the centre, each widening then fading.
+            var ribbons = new Border[RibbonColours.Length];
+            var moves = new MatrixTransform[ribbons.Length];
+            for (var i = 0; i < ribbons.Length; i++)
+            {
+                var c = Color.Parse(RibbonColours[i]);
+                var clear = Color.FromArgb(0, c.R, c.G, c.B);
+                ribbons[i] = Place(stage, new Border
+                {
+                    Name = "netflixRibbon",
+                    Width = 2 * (6 + (i * 7) % 18),
+                    Height = 1160,
+                    Opacity = 0,
+                    RenderTransform = moves[i] = new MatrixTransform(),
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                        EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
+                        GradientStops = { new GradientStop(clear, 0), new GradientStop(c, 0.15), new GradientStop(c, 0.85), new GradientStop(clear, 1) },
+                    },
+                }, 960 + (i - 20) * 22, -40);
+            }
+            tl.Add(t =>
+            {
+                for (var i = 0; i < ribbons.Length; i++)
+                {
+                    var from = 2.05 + (i % 7) * 0.015;
+                    var g = Timeline.Progress(t, from, from + 0.7, CssEaseOut);
+                    var dx = 2 * (i - 20) * (18 + (i % 5) * 6);
+                    ribbons[i].Opacity = Piece(g, RibbonOffsets, RibbonOpacity);
+                    moves[i].Matrix = new TransformValue(dx * Piece(g, RibbonOffsets, RibbonTravel), 0, Piece(g, RibbonOffsets, RibbonWidth), 1).ToMatrix();
+                }
+            });
+            FadeOut(2.6, 2.8);
+        }
+
+        private static readonly double[] GlowOffsets = { 0, 0.45, 1 };
+        private static readonly double[] GlowOpacity = { 0, 1, 0.55 };
+        private static readonly double[] GlowScale = { 0.2, 1.3, 1.6 };
+
+        /// <summary>
+        /// Disney+ (3.5 s), on near-black navy: a gold arc of light draws itself where the wordmark's arc will be (0.10–1.50);
+        /// a cyan glow bursts behind the "+" (1.45–2.25) as the wordmark appears as a black silhouette against it (1.50–1.85);
+        /// a teal haze rises (2.0–2.7) as the wordmark turns silver-white with a soft glow and the arc and glow fade; it holds,
+        /// then fades out 3.2–3.5. The wordmark is drawn at its bitmap's size, never larger.
+        /// </summary>
+        private void Disney(Timeline tl)
+        {
+            Background = new SolidColorBrush(_skin.GroundEnd); // #040714, the haze's own edge
+            var stage = Stage();
+
+            // The haze: CSS radial-gradient(ellipse at 50% 120%) on 1920×1080. Its farthest-corner ellipse keeps the farthest-side
+            // aspect (960:1296, as Chrome draws it) and passes through the top corners: radii 1358×1833 from (960, 1296).
+            var haze = Place(stage, new Border
+            {
+                Name = "disneyHaze",
+                Width = 1920,
+                Height = 1080,
+                Opacity = 0,
+                Background = new RadialGradientBrush
+                {
+                    Center = new RelativePoint(960, 1296, RelativeUnit.Absolute),
+                    GradientOrigin = new RelativePoint(960, 1296, RelativeUnit.Absolute),
+                    RadiusX = new RelativeScalar(1358, RelativeUnit.Absolute),
+                    RadiusY = new RelativeScalar(1833, RelativeUnit.Absolute),
                     GradientStops =
                     {
-                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 0),
-                        new GradientStop(Color.FromArgb(220, 255, 255, 255), 0.5),
-                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 1),
+                        new GradientStop(Color.Parse("#3FB6C9"), 0), new GradientStop(Color.Parse("#1B6F86"), 0.3),
+                        new GradientStop(Color.Parse("#0B2C45"), 0.6), new GradientStop(Color.Parse("#040714"), 1),
                     },
                 },
-                RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("skewX(-20deg)"),
+            }, 0, 0);
+            tl.Add(haze, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.7, 1, CssEaseInOut));
+
+            // The glow behind the "+": a 520 px disc, its CSS stops (on a farthest-corner radius of 368) mapped onto its own 260.
+            var cyan = Color.FromRgb(30, 160, 190);
+            var glow = Place(stage, new Avalonia.Controls.Shapes.Ellipse
+            {
+                Name = "disneyGlow",
+                Width = 520,
+                Height = 520,
+                Opacity = 0,
+                Fill = new RadialGradientBrush
+                {
+                    GradientStops =
+                    {
+                        new GradientStop(Color.Parse("#C8FBFF"), 0), new GradientStop(Color.Parse("#4FE3F0"), 0.354),
+                        new GradientStop(Color.FromArgb(128, cyan.R, cyan.G, cyan.B), 0.707), new GradientStop(Color.FromArgb(0, cyan.R, cyan.G, cyan.B), 0.99),
+                    },
+                },
+            }, 1060, 340);
+            var glowScale = new MatrixTransform();
+            glow.RenderTransform = glowScale;
+            tl.Add(t =>
+            {
+                var g = Timeline.Progress(t, 1.45, 2.25, CssEaseOut);
+                glowScale.Matrix = TransformValue.Scale(Piece(g, GlowOffsets, GlowScale)).ToMatrix();
+                glow.Opacity = t >= 2.3 ? Timeline.Lerp(0.55, 0, Timeline.Progress(t, 2.3, 2.9, CssEase)) : Piece(g, GlowOffsets, GlowOpacity);
+            });
+
+            // The wordmark, centred where the mockup's is (centre 960, 538): a black silhouette of it first, then the white
+            // wordmark fading in over it (as CSS brightness 0 → 1 would), its cool glow with it.
+            if (Load(ProviderAssets.Wordmark(_skin.Key)) is { } mark)
+            {
+                double w = mark.Size.Width, h = mark.Size.Height, x = 960 - w / 2, y = 538 - h / 2;
+                // CSS's drop-shadow(0 0 16px rgba(200,250,255,.6)), drawn once offline: the wordmark's shape blurred (σ 8 px) and
+                // tinted, with 32 px of room each side (see ASSETS.md).
+                var halo = Load(new Uri("avares://Baird/Assets/Providers/disney-wordmark-glow.png")) is { } shine
+                    ? Place(stage, new Image { Name = "disneyHalo", Source = shine, Width = shine.Size.Width, Height = shine.Size.Height, Stretch = Stretch.Fill, Opacity = 0 },
+                        960 - shine.Size.Width / 2, 538 - shine.Size.Height / 2)
+                    : null;
+                var silhouette = Place(stage, new Border
+                {
+                    Name = "disneySilhouette",
+                    Width = w,
+                    Height = h,
+                    Opacity = 0,
+                    Background = new SolidColorBrush(Colors.Black),
+                    OpacityMask = new ImageBrush(mark) { Stretch = Stretch.Fill },
+                }, x, y);
+                var word = Place(stage, new Image { Name = "openingWordmark", Source = mark, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = 0 }, x, y);
+                tl.Add(silhouette, OpacityProperty, new Key<double>(1.5, 0), new Key<double>(1.85, 1, CssEase));
+                tl.Add(word, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.6, 1, CssEaseInOut));
+                if (halo != null) tl.Add(halo, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.6, 1, CssEaseInOut));
+            }
+
+            // The arc of light: a quadratic curve drawn on by its dash, a soft orange glow under it.
+            var curve = Geometry.Parse("M 744,476 Q 1040,240 1336,500");
+            var length = QuadLength(new Point(744, 476), new Point(1040, 240), new Point(1336, 500));
+            var light = new[]
+            {
+                // CSS's drop-shadow(0 0 12px #ff9d2e) without a blur: stacked strokes, fainter as they widen.
+                Arc(stage, curve, "disneyArcGlow", Color.FromArgb(14, 255, 157, 46), 30),
+                Arc(stage, curve, "disneyArcGlow", Color.FromArgb(26, 255, 157, 46), 24),
+                Arc(stage, curve, "disneyArcGlow", Color.FromArgb(40, 255, 157, 46), 18),
+                Arc(stage, curve, "disneyArcGlow", Color.FromArgb(64, 255, 157, 46), 13),
+                Arc(stage, curve, "disneyArc", Color.Parse("#FFC46B"), 8),
             };
-            var mover = new Panel { Width = 160, HorizontalAlignment = HorizontalAlignment.Left, Children = { sweep } };
-            glint.Children.Add(mover);
-            stage.Children.Add(glint);
-            Children.Add(stage);
-            Timeline.Add(stage, OpacityProperty, new Key<double>(0.016, 0), new Key<double>(0.616, 1, T.Ease));
-            Timeline.Add(stage, new Key<TransformValue>(0.016, TransformValue.Scale(0.9)), new Key<TransformValue>(0.616, TransformValue.Scale(1), T.Ease));
-            Timeline.Add(mover, OpacityProperty, new Key<double>(0.3, 0), new Key<double>(0.3, 1));
-            Timeline.Add(mover, new Key<TransformValue>(0.3, TransformValue.Translate(-200, 0)),
-                new Key<TransformValue>(0.9, TransformValue.Translate(glint.Width + 60, 0), new SineEaseInOut()));
-            FadeOut(end - 0.3, end);
+            foreach (var path in light) path.StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { length / path.StrokeThickness, 2 * length / path.StrokeThickness };
+            Easing draw = CubicBezier(0.4, 0, 0.2, 1);
+            tl.Add(t =>
+            {
+                var p = Timeline.Progress(t, 0.1, 1.5, draw);
+                var opacity = p <= 0 ? 0 : 1 - Timeline.Progress(t, 2.1, 2.6, CssEase);
+                foreach (var path in light)
+                {
+                    // Dash units are stroke thicknesses: a dash the curve's length, offset back so only p of it is on the curve.
+                    path.StrokeDashOffset = (1 - p) * length / path.StrokeThickness;
+                    path.Opacity = opacity;
+                }
+            });
+            FadeOut(3.2, 3.5);
+        }
+
+        private static Avalonia.Controls.Shapes.Path Arc(Canvas stage, Geometry curve, string name, Color colour, double thickness) =>
+            Place(stage, new Avalonia.Controls.Shapes.Path
+            {
+                Name = name,
+                Data = curve,
+                Stroke = new SolidColorBrush(colour),
+                StrokeThickness = thickness,
+                StrokeLineCap = PenLineCap.Round,
+                Opacity = 0,
+            }, 0, 0);
+
+        /// <summary>A quadratic Bézier's length (summed over short chords).</summary>
+        private static double QuadLength(Point a, Point c, Point b)
+        {
+            double length = 0;
+            var last = a;
+            for (var i = 1; i <= 200; i++)
+            {
+                var u = i / 200.0;
+                var p = a * ((1 - u) * (1 - u)) + c * (2 * u * (1 - u)) + b * (u * u);
+                length += Point.Distance(last, p);
+                last = p;
+            }
+            return length;
+        }
+
+        /// <summary>A CSS keyframe list (linear between keyframes) at overall progress g: offsets ascending from 0 to 1.</summary>
+        private static double Piece(double g, double[] offsets, double[] values)
+        {
+            var i = 1;
+            while (i < offsets.Length - 1 && g > offsets[i]) i++;
+            var p = (g - offsets[i - 1]) / (offsets[i] - offsets[i - 1]);
+            return Timeline.Lerp(values[i - 1], values[i], Math.Clamp(p, 0, 1));
         }
 
         /// <summary>The wordmark (else the logo) fades and scales in, holds, then goes out with the ground.</summary>
@@ -252,30 +483,27 @@ namespace Baird.NewUi.Screens
 
         /// <summary>The whole opening, ground and all, fades out over [from, to].</summary>
         private void FadeOut(double from, double to) =>
-            Timeline.Add(this, OpacityProperty, new Key<double>(from, 1), new Key<double>(to, 0, T.Ease));
+            Timeline.Add(this, OpacityProperty, new Key<double>(from, 1), new Key<double>(to, 0, CssEase));
 
         // ------------------------------------------------------------------ helpers
 
-        /// <summary>The Disney+ wordmark's height in the sparkle (its width follows its shape).</summary>
-        private const double SparkleHeight = 240;
-
         private Image? Logo() => Picture(ProviderAssets.Logo(_skin.Key), "openingLogo");
 
-        /// <summary>The service's wordmark (ITVX's, Prime Video's, Disney+'s), not its square app icon; null where none is bundled.</summary>
-        /// <param name="height">Sized to exactly this height and its own shape; null: fitted within 600×340.</param>
-        private Image? Wordmark(double? height = null) => ProviderAssets.Wordmark(_skin.Key) is { } uri ? Picture(uri, "openingWordmark", height) : null;
+        /// <summary>The service's wordmark (ITVX's, Prime Video's), not its square app icon, fitted within 600×340; null where none is bundled.</summary>
+        private Image? Wordmark() => ProviderAssets.Wordmark(_skin.Key) is { } uri ? Picture(uri, "openingWordmark") : null;
 
-        private Image? Picture(Uri uri, string name, double? height = null)
+        private Image? Picture(Uri uri, string name) =>
+            Load(uri) is { } bitmap ? new Image { Name = name, Source = bitmap, Stretch = Stretch.Uniform, Width = 600, Height = 340 } : null;
+
+        private Bitmap? Load(Uri? uri)
         {
+            if (uri == null) return null;
             try
             {
                 using var stream = AssetLoader.Open(uri);
-                var bitmap = new Bitmap(stream);
-                return height is { } h
-                    ? new Image { Name = name, Source = bitmap, Stretch = Stretch.Fill, Height = h, Width = h * bitmap.Size.Width / bitmap.Size.Height }
-                    : new Image { Name = name, Source = bitmap, Stretch = Stretch.Uniform, Width = 600, Height = 340 };
+                return new Bitmap(stream);
             }
-            catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} {name}: {ex.Message}"); return null; }
+            catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} {uri}: {ex.Message}"); return null; }
         }
 
         private void Cancel()

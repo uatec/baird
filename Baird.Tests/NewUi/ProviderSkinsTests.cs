@@ -40,7 +40,7 @@ namespace Baird.Tests.NewUi
             Assert.True(disney.RadialGround);
             Assert.Equal(Color.Parse("#1F2A4D"), disney.Ground);
             Assert.Equal(Color.Parse("#040714"), disney.GroundEnd);
-            Assert.Equal(OpeningStyle.Sparkle, disney.Opening);
+            Assert.Equal(OpeningStyle.DisneyArc, disney.Opening);
             Assert.Equal(ProviderRowKind.BrandTiles, disney.RowOrder[0]);
             Assert.Null(disney.Eyebrow);
             var iplayer = ProviderSkins.For(Providers.ByKey("iplayer")!);
