@@ -360,3 +360,13 @@ button.set:active { background: #1d1d22; }
 .hold-head { margin: 0 0 12px; }
 .hold-head h2 { margin: 0 0 2px; }
 .hold-head span { color: #8a8a92; font-size: 13px; }
+
+/* ---- Press and hold ---------------------------------------------------------------------------------------------- */
+/* Sinks while held (after a beat, so a quick tap or a scroll doesn't wobble), pops when the hold counts. */
+.holding { transform: scale(.95); transition: transform .4s ease-out .1s; }
+.held-pop { animation: held-pop .3s cubic-bezier(.2, .9, .3, 1.4); }
+@keyframes held-pop {
+  0% { transform: scale(.95); filter: brightness(1); }
+  45% { transform: scale(1.06); filter: brightness(1.5); }
+  100% { transform: scale(1); filter: brightness(1); }
+}

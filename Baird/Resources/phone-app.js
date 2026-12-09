@@ -244,53 +244,36 @@
   const HOLD_MS = 500, HOLD_SLOP_PX = 10;
   let holdId = 0, holdItem = null;
 
-  /**
-   * A haptic tick. Android: the vibration API. iPhone (iOS 18+): Safari has no vibration API, but toggling a switch-style checkbox
-   * gives the system's own tick, so a hidden one is toggled by clicking its label.
-   */
-  /**
-   * The hold's tick. Android vibrates as the menu opens; iOS only lets the switch tick happen inside a tap, and the hold isn't
-   * one until the finger lifts, so it ticks then.
-   */
-  let tickOnLift = false;
+  /** Android ticks as a hold counts (iPhone Safari can't tick a web page mid-press: the pop is what says it there). */
   function holdTick() {
-    if (navigator.vibrate) { tick(); return; }
-    tickOnLift = true;
-  }
-  function lifted() { if (tickOnLift) { tickOnLift = false; tick(); } }
-  document.addEventListener("touchend", lifted, true);
-  document.addEventListener("pointerup", lifted, true);
-  document.addEventListener("touchcancel", () => { tickOnLift = false; }, true);
-
-  let tickLabel = null;
-  function tick() {
-    if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} return; }
-    if (!tickLabel) {
-      tickLabel = document.createElement("label");
-      tickLabel.setAttribute("aria-hidden", "true");
-      tickLabel.style.cssText = "position:fixed;left:-100px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none";
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.setAttribute("switch", "");
-      box.tabIndex = -1;
-      tickLabel.appendChild(box);
-      document.body.appendChild(tickLabel);
-    }
-    try { tickLabel.click(); } catch (_) {}
+    if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
   }
 
+  /** How long the pop shows before the menu comes up over it. */
+  const POP_MS = 160;
+
+  /**
+   * Press and hold: the thing sinks a little while the finger stays down, then pops the instant the hold counts (iOS's own long
+   * press feel), and its menu comes up.
+   */
   function holdable(node, item) {
     let timer = 0, x = 0, y = 0;
-    const cancel = () => { clearTimeout(timer); timer = 0; };
+    const cancel = () => { clearTimeout(timer); timer = 0; node.classList.remove("holding"); };
     node.addEventListener("pointerdown", e => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       x = e.clientX; y = e.clientY;
       cancel();
+      node.classList.add("holding");
       timer = setTimeout(() => {
         timer = 0;
         node._heldAt = Date.now();
+        node.classList.remove("holding");
+        node.classList.remove("held-pop");
+        void node.offsetWidth; // restart the pop if it's still on from last time
+        node.classList.add("held-pop");
+        setTimeout(() => node.classList.remove("held-pop"), 400);
         holdTick();
-        openHold(item);
+        setTimeout(() => openHold(item), POP_MS);
       }, HOLD_MS);
     });
     node.addEventListener("pointermove", e => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > HOLD_SLOP_PX) cancel(); });
