@@ -78,8 +78,11 @@ namespace Baird.Tests.Services
         [InlineData(14, 5, 19)]
         public async Task Volume_change_is_clamped(int current, int delta, int expected)
         {
-            var http = new FakeSonosHttp { Reply = a => a.Contains("GetVolume")
-                ? $"<CurrentVolume>{current}</CurrentVolume>" : "<s:Envelope/>" };
+            var http = new FakeSonosHttp
+            {
+                Reply = a => a.Contains("GetVolume")
+                ? $"<CurrentVolume>{current}</CurrentVolume>" : "<s:Envelope/>"
+            };
             var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
 
             Assert.True(await speaker.ChangeVolumeAsync(delta));
@@ -102,9 +105,12 @@ namespace Baird.Tests.Services
         [Fact]
         public async Task State_reads_transport_and_uri()
         {
-            var http = new FakeSonosHttp { Reply = a => a.Contains("GetTransportInfo")
+            var http = new FakeSonosHttp
+            {
+                Reply = a => a.Contains("GetTransportInfo")
                 ? "<CurrentTransportState>PLAYING</CurrentTransportState>"
-                : "<CurrentURI>x-rincon-mp3radio://a:1/b?c=d&amp;e=f</CurrentURI>" };
+                : "<CurrentURI>x-rincon-mp3radio://a:1/b?c=d&amp;e=f</CurrentURI>"
+            };
             var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
 
             var (state, uri) = await speaker.GetStateAsync();
