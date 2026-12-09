@@ -429,10 +429,7 @@ elif os.path.exists(speaker_path):
 for path in sorted(glob.glob(f"{d}/accesscontrol/*")):
     if path.endswith(".baird-tmp") or path == speaker_path:
         continue
-    try:
-        e = json.load(open(path))
-    except (ValueError, OSError):
-        continue
+    e = json.load(open(path))  # a file we can't parse is an error: better to warn than to guess
     if e.get("username") != "*" or "profile" not in e:
         continue
     if host and PROFILE in e["profile"]:
@@ -453,9 +450,9 @@ if [ -d "$TVH_DIR" ] && command -v systemctl >/dev/null 2>&1; then
     else
         TVH_CONFIG_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
         if [ -f "$TVH_CONFIG_HOME/.baird/config.ini" ]; then
-            SONOS_HOST_VALUE="$(sed -n 's/^[[:space:]]*SONOS_HOST[[:space:]]*=[[:space:]]*//p' "$TVH_CONFIG_HOME/.baird/config.ini" | head -n1 | sed 's/#.*//' | tr -d '[:space:]"'"'")"
+            SONOS_HOST_VALUE="$(sed -n 's/^[[:space:]]*SONOS_HOST[[:space:]]*=[[:space:]]*//p' "$TVH_CONFIG_HOME/.baird/config.ini" | head -n1 | sed 's/[#;].*//' | tr -d '[:space:]"'"'")"
         fi
-        if [ -n "$SONOS_HOST_VALUE" ] && ! printf '%s\n' "$SONOS_HOST_VALUE" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+        if [ -n "$SONOS_HOST_VALUE" ] && ! printf '%s\n' "$SONOS_HOST_VALUE" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$'; then
             echo "[Radio] SONOS_HOST must be an IP address (got '$SONOS_HOST_VALUE'); allowing the radio profile for any address instead."
             SONOS_HOST_VALUE=""
         fi
@@ -467,10 +464,10 @@ if [ -d "$TVH_DIR" ] && command -v systemctl >/dev/null 2>&1; then
     if [ "$TVH_WAS_ACTIVE" = 1 ] && ! systemctl stop tvheadend; then
         echo "[Radio] WARNING: could not stop tvheadend; the radio profile was not written."
     elif (
-        set -e
-        baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE"
-        # Same owner/group as the files TvHeadend already keeps there.
-        chown -R "$(stat -c '%U:%G' "$TVH_DIR")" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol"
+        # Chained with && because errexit is off inside an if condition. Owner/group as TvHeadend's own files.
+        baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE" &&
+        TVH_OWNER="$(stat -c '%U:%G' "$TVH_DIR")" &&
+        chown -R "$TVH_OWNER" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol"
     ); then
         if [ -n "$SONOS_HOST_VALUE" ]; then
             echo "[Radio] Only $SONOS_HOST_VALUE may stream the radio profile."
