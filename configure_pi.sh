@@ -437,6 +437,8 @@ for path in sorted(glob.glob(f"{d}/accesscontrol/*")):
     e = json.load(open(path))  # a file we can't parse is an error: better to warn than to guess
     if e.get("username") != "*" or "profile" not in e:
         continue
+    if not e["profile"]:
+        continue  # an empty list allows every profile in TvHeadend: adding one would restrict it to that one
     if host and PROFILE in e["profile"]:
         e["profile"] = [x for x in e["profile"] if x != PROFILE]
         write(path, e)
