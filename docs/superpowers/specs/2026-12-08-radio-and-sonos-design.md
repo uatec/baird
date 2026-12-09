@@ -59,11 +59,35 @@ as a channel; nothing radio-specific on Home.
   Search, Continue watching or Watchlist all go to the Sonos. Anything with a picture, or a stream the Sonos can't
   play, goes to the TV instead, with a brief "Playing on the TV" notice; the output then is the TV until chosen again.
 
+## Screens (agreed with the owner 2026-12-09, from mockups)
+
+- **Radio screen (`RadioCard`):** a quiet hint at the bottom left, `[Hold OK] Listen on Living Room` (a key-cap
+  outline plus text, Text2 colour), when the Sonos option is available; while on the Sonos it reads
+  `[Hold OK] Listen on the TV`, and a pill under the channel line says `● Playing on Living Room` (green dot, Pill
+  background). Hold OK opens the existing actions panel, whose first item is the switch. (Option A; the owner
+  rejected an OK-opens-a-button-bar variant.)
+- **Search:** radio stations are **mixed into the Channels row** with TV channels, ordered by match. A station's card
+  has a grey `Radio` pill (Pill colour) where TV channels have the red `● Live` pill; its sub-line is
+  `Radio · <country>` (e.g. `Radio · UK`, `Radio · Germany`). A station with no logo shows its name on a colour
+  (as `RadioCard` already does for channels without logos).
+- **Home:** a station tile in Continue watching / Watchlist has the grey `Radio` pill and the sub-line `Radio`
+  (option A). The Now playing tile, while the Sonos plays, carries a small dark badge bottom-left: green dot +
+  `Living Room`.
+- **Fallback notice:** the existing toast, text `Playing on the TV`.
+- **Phone app (my call, proposed to the owner, not mocked):** the Now playing page gets a `Listen on Living Room` /
+  `Listen on the TV` button when the TV's actions panel would offer it; the phone's volume buttons already become
+  the remote's volume keys, so they follow the Sonos automatically.
+
+## Next, separately (owner 2026-12-09)
+
+Search reorder, to start once this is deploying: fixed sections, same on TV and phone, empty ones hidden, no
+"Top result" — **Live** (TV + radio) · **On demand** · **On TV** (guide listings) · **YouTube** (own row, last).
+Its own design note and branch work; not part of this plan.
+
 ## Non-goals
 
 - TV, films, YouTube, or any stream with a picture on the Sonos.
 - A "Radio" row or page on Home, genre browsing, podcasts, Spotify, music libraries, Sonos grouping/multi-room.
-- Sonos controls on the phone app (later).
 - Following what someone starts from the Sonos app (Baird only reflects what Baird started).
 
 ## Anti-goals

@@ -160,6 +160,7 @@ public void Different_stations(string a, string b) => Assert.False(StationNames.
 [Fact] public void Gb_order_from_the_provider_is_kept_among_equal_scores()
 ```
 
+- Also: the channel card for a `radio:` station (`CatalogueSearch.ChannelCard` and Home's channel cards) uses `Badge = "radio"`, rendered by `Card.cs:303` as a grey `Radio` pill (`T.Pill` background, `T.Text` ink); search sub-line `Radio · <country name>` (from the station's `countrycode`; carry it as `MediaItemData.Details`, e.g. "UK", "Germany"; GB → "UK"); Home rows' sub-line `Radio`. Add tests `Station_card_has_a_radio_pill_and_country` (search) and `Station_tile_in_home_rows_says_radio` (HomeData).
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.** `Normalize`: lower-case; strip leading `"uk - "`; expand `r1x`→`radio 1xtra`, `r5l`→`radio 5 live`, `r5sx`→`radio 5 sports extra`, `r<n>`→`radio <n>`, `ex`→`extra` (as a whole word); drop the words `fm`, `uk`, `hd`, `the` and punctuation; collapse spaces. `Same` = normalised equality. In `Assemble`: skip the "number is empty or 0" rule for ids starting `RadioBrowserService.IdPrefix`; drop a `radio:` item when any TvHeadend channel in `channels` or `liveItems` is `Same` by name.
 - [ ] **Step 4: Run** → PASS.
@@ -344,7 +345,7 @@ public event Action<string>? Notice;    // UI shows as a toast
 
 **Files:**
 - Modify: `Baird/NewUi/Screens/PlaybackOverlays.cs:319-326` (`ActionsPanel.Build`) — when `p.CanListenOnSonos`: `($"Listen on {p.Speaker!.Room}", () => _ = p.ListenOnSonosAsync())` first; when `p.Output == Sonos`: `("Listen on the TV", p.ListenOnTv)` first and omit "Subtitles"/"Next audio track".
-- Modify: `RadioCard.cs` — `Update(…, string? song = null, string? playingOn = null)`; non-null `playingOn` shows a line `$"Playing on {playingOn}"` under the channel line. `NewShellView.cs:252` passes `playback.Output == Sonos ? playback.Speaker!.Room : null`, and keeps the card visible while on the Sonos (the condition on `IsAudioOnly && !IsLoading` already holds because Task 9 sets them).
+- Modify: `RadioCard.cs` — `Update(…, string? song = null, string? playingOn = null, string? hint = null)`; non-null `playingOn` shows a pill `● Playing on {playingOn}` (green `T.Ready` dot, `T.Pill` background) under the channel line; non-null `hint` shows bottom-left a key-cap `Hold OK` (1 px Text3 outline, radius 6) followed by the hint text in `T.Text2`. NewShellView passes hint `$"Listen on {room}"` when `CanListenOnSonos`, `"Listen on the TV"` when on the Sonos, else null. `NewShellView.cs:252` passes `playback.Output == Sonos ? playback.Speaker!.Room : null`, and keeps the card visible while on the Sonos (the condition on `IsAudioOnly && !IsLoading` already holds because Task 9 sets them).
 - Modify: `NewShellView.cs` — `playback.Notice += m => _ctx.Toast(m)`; discover the speaker at startup in the background (`SonosDiscovery.FindAsync(config["SONOS_HOST"], 3 s)`) and set `playback.Speaker`; pass `() => playback.Output == AudioOutput.Sonos ? playback.Speaker : null` to `TvLifecycle`.
 - Test: `Baird.Tests/NewUi/RadioCardTests.cs`, `Baird.Tests/NewUi/ItemActionsTests.cs` (or a new `ActionsPanelSonosTests.cs`)
 
@@ -354,9 +355,13 @@ public event Action<string>? Notice;    // UI shows as a toast
 [AvaloniaFact] public void Actions_offer_listen_on_living_room_for_radio()       // Items[0] == "Listen on Living Room"
 [AvaloniaFact] public void Actions_offer_listen_on_the_tv_while_on_sonos()      // Items[0] == "Listen on the TV"; no "Subtitles on/off"
 [AvaloniaFact] public void Actions_offer_no_sonos_for_tv_channels()
-[AvaloniaFact] public void Radio_card_says_where_it_is_playing()               // contains "Playing on Living Room"
+[AvaloniaFact] public void Radio_card_says_where_it_is_playing()               // contains "● Playing on Living Room"
+[AvaloniaFact] public void Radio_card_hints_hold_ok()                          // contains "Hold OK" and "Listen on Living Room"; hint null → neither
 [AvaloniaFact] public void Home_now_playing_tile_stays_while_on_sonos()        // NewUiContext.NowPlaying non-null after leaving the player
+[AvaloniaFact] public void Now_playing_tile_shows_living_room_badge()           // HomeCard gains `string? PlayingOn`; Card draws dark badge: green dot + "Living Room"
+[Fact] public void Phone_now_playing_offers_listen_on_living_room()           // NowPlayingSnapshot gains `string? ListenOn` ("Listen on Living Room"/"Listen on the TV", null when not offered); NowPlayingControls gains `Action SwitchOutput`; PhoneRemote command "output" calls it
 ```
+- Also modify: `Baird/NewUi/Remote/INowPlayingSource.cs` (`NowPlayingSnapshot` + `string? ListenOn = null` last), `ShellNowPlaying.cs` (fill it and `SwitchOutput`), `PhoneRemote.cs:15,83` (`SwitchOutput` + command `"output"`), `Baird/Resources/phone-app.js:1155` area (a Now playing button labelled from `ListenOn`, sending `{ t: "output" }`), `Card.cs` (the badge), `NewUiContext.NowPlaying` (sets `PlayingOn` from `Playback.Output`).
 
 - [ ] **Step 2–4:** FAIL → implement → `dotnet test Baird.Tests` all PASS; `dotnet build Baird` 0 warnings added.
 - [ ] **Step 5: Commit** — `"Sonos: Listen on Living Room from the player's menu"`
