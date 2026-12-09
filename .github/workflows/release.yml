@@ -35,7 +35,7 @@ jobs:
           sudo apt-get install -y libmpv-dev
 
       - name: Test
-        run: dotnet test Baird.Tests/Baird.Tests.csproj
+        run: dotnet test Baird.Tests/Baird.Tests.csproj --blame-hang --blame-hang-timeout 5m
 
   # Runs on a native arm64 runner so the binary that is smoke-tested is the
   # very same binary that gets zipped and released. The tag is only created

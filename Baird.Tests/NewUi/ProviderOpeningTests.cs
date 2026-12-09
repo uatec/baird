@@ -173,7 +173,7 @@ namespace Baird.Tests.NewUi
             Assert.InRange(audible.TotalSeconds, opening.TotalSeconds - 0.7, opening.TotalSeconds);
         }
 
-        [Theory]
+        [AvaloniaTheory] // builds an opening (Avalonia controls): on Avalonia's thread, not whichever one xUnit picks
         [InlineData("netflix", 4.0)]
         [InlineData("disney", 4.9)]
         [InlineData("iplayer", 3.2)]
