@@ -64,10 +64,63 @@ namespace Baird.NewUi.Playback
         public event Action<string>? Notice;
         /// <summary>Bumped by every new play or output change, so a speaker answer that arrives late is dropped.</summary>
         private int _generation;
+        /// <summary>A hand-over to the Sonos is waiting for the speaker's answer (a second OK must not send it twice).</summary>
+        private bool _handingOver;
+
+        // Every speaker command goes through one ordered queue: the speaker doesn't serialise calls itself, and a Play
+        // (two requests, each up to 3 s) still in flight must not land after the Stop that followed it.
+        private readonly System.Collections.Generic.Queue<Func<Task>> _speakerCommands = new();
+        private bool _speakerBusy;
+        /// <summary>How many commands have been queued; a late answer only acts if nothing was queued after it.</summary>
+        private int _speakerQueued;
+
+        /// <summary>Queues a speaker command behind the earlier ones; false if there is no speaker or it failed.</summary>
+        private Task<bool> Speak(Func<ISonosSpeaker, Task<bool>> command)
+        {
+            if (Speaker is not { } speaker) return Task.FromResult(false);
+            var answer = new TaskCompletionSource<bool>();
+            bool start;
+            lock (_speakerCommands)
+            {
+                _speakerQueued++;
+                _speakerCommands.Enqueue(async () =>
+                {
+                    bool ok;
+                    try { ok = await command(speaker).ConfigureAwait(false); }
+                    catch (Exception ex) { Console.WriteLine($"[Playback] {speaker.Room}: {ex.Message}"); ok = false; }
+                    answer.SetResult(ok); // the caller sees the answer before the next command goes
+                });
+                start = !_speakerBusy;
+                _speakerBusy = true;
+            }
+            if (start) _ = SendSpeakerCommands();
+            return answer.Task;
+        }
+
+        /// <summary>Sends queued speaker commands one at a time, each after the previous one has been answered.</summary>
+        private async Task SendSpeakerCommands()
+        {
+            while (true)
+            {
+                Func<Task> next;
+                lock (_speakerCommands)
+                {
+                    if (_speakerCommands.Count == 0) { _speakerBusy = false; return; }
+                    next = _speakerCommands.Dequeue();
+                }
+                await next().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>A Play the speaker accepted after the viewer moved on: stop it, unless a later command already decides what it does.</summary>
+        private void UndoStalePlay(int queuedAt)
+        {
+            if (!OnSonos && _speakerQueued == queuedAt) _ = Speak(s => s.StopAsync());
+        }
 
         /// <summary>What plays is a live sound-only stream the Sonos can fetch, and it is on the TV now.</summary>
         public bool CanListenOnSonos =>
-            Speaker != null && !OnSonos && Current is { Kind: "live", Channel: { SonosUrl: not null } ch } && (ch.IsRadio || IsAudioOnly);
+            Speaker != null && !OnSonos && !_handingOver && Current is { Kind: "live", Channel: { SonosUrl: not null } ch } && (ch.IsRadio || IsAudioOnly);
 
         public NowPlaying? Current { get; private set; }
         public bool IsLoading { get; private set; }
@@ -183,13 +236,18 @@ namespace Baird.NewUi.Playback
         {
             if (!CanListenOnSonos || Speaker is not { } speaker || Current?.Channel is not { SonosUrl: { } url } ch) return;
             var generation = ++_generation;
-            var ok = await speaker.PlayAsync(url, ch.Name).ConfigureAwait(false);
+            _handingOver = true;
+            var played = Speak(s => s.PlayAsync(url, ch.Name));
+            var queuedAt = _speakerQueued;
+            var ok = await played.ConfigureAwait(false);
             await OnUi(() =>
             {
+                _handingOver = false;
                 if (generation != _generation)
                 {
                     // Something else started meanwhile, on the TV: the speaker must not play over it.
-                    if (ok) _ = speaker.StopAsync();
+                    if (ok) UndoStalePlay(queuedAt);
+                    Changed?.Invoke();
                     return;
                 }
                 if (!ok)
@@ -238,18 +296,25 @@ namespace Baird.NewUi.Playback
             if (Speaker is not { } speaker) return;
             var generation = ++_generation;
             Started?.Invoke();
-            var ok = await speaker.PlayAsync(url, title).ConfigureAwait(false);
+            var played = Speak(s => s.PlayAsync(url, title));
+            var queuedAt = _speakerQueued;
+            var ok = await played.ConfigureAwait(false);
             await OnUi(() =>
             {
-                if (generation != _generation || !OnSonos || Current == null) return;
+                if (generation != _generation || !OnSonos || Current == null)
+                {
+                    // Left for the TV (or stopped) while the speaker was taking it.
+                    if (ok) UndoStalePlay(queuedAt);
+                    return;
+                }
                 if (ok) { OnSonosPlaying(); return; }
                 // The speaker isn't answering: the station plays on the TV instead.
                 Console.WriteLine($"[Playback] {speaker.Room} didn't take {title}; playing it on the TV.");
-                _ = speaker.StopAsync();
+                _ = Speak(s => s.StopAsync());
                 Output = AudioOutput.Tv;
                 IsAudioOnly = false;
                 Start(Current.Url, null);
-                Notice?.Invoke($"{speaker.Room} isn't answering");
+                Notice?.Invoke("Playing on the TV");
             });
         }
 
@@ -268,14 +333,14 @@ namespace Baird.NewUi.Playback
         {
             if (!OnSonos) return false;
             Output = AudioOutput.Tv;
-            _ = Speaker?.StopAsync();
+            _ = Speak(s => s.StopAsync());
             return true;
         }
 
         /// <summary>Runs on the UI thread (through <c>post</c>), completing once it has run.</summary>
         private Task OnUi(Action action)
         {
-            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = new TaskCompletionSource();
             _post(() => { try { action(); } finally { done.TrySetResult(); } });
             return done.Task;
         }
@@ -408,17 +473,19 @@ namespace Baird.NewUi.Playback
             Changed?.Invoke();
         }
 
-        /// <summary>Play/pause on the Sonos: <see cref="IsPaused"/> follows what the speaker did.</summary>
+        /// <summary>Play/pause on the Sonos: shown at once, and put back if the speaker didn't do it.</summary>
         private async Task ToggleSonosPauseAsync()
         {
-            if (Speaker is not { } speaker) return;
+            if (Speaker == null) return;
             var generation = _generation;
             var pause = !IsPaused;
-            var ok = await (pause ? speaker.PauseAsync() : speaker.ResumeAsync()).ConfigureAwait(false);
+            IsPaused = pause;
+            Changed?.Invoke();
+            var ok = await Speak(s => pause ? s.PauseAsync() : s.ResumeAsync()).ConfigureAwait(false);
             await OnUi(() =>
             {
-                if (!ok || generation != _generation || !OnSonos) return;
-                IsPaused = pause;
+                if (ok || generation != _generation || !OnSonos || IsPaused != pause) return;
+                IsPaused = !pause;
                 Changed?.Invoke();
             });
         }

@@ -254,5 +254,137 @@ namespace Baird.Tests.NewUi
             c4.PlayItem("ep1", "http://jf/ep1", TimeSpan.Zero, "Loki");
             Assert.False(c4.CanListenOnSonos); // not live
         }
+
+        /// <summary>A speaker whose answers are released by hand, so slow answers and overlapping commands can be tested.</summary>
+        private sealed class SlowSpeaker : ISonosSpeaker
+        {
+            public readonly List<(string Call, TaskCompletionSource<bool> Answer)> Pending = new();
+            public readonly List<string> Calls = new();
+            public string Room => "Living Room";
+            private Task<bool> Call(string c) { var t = new TaskCompletionSource<bool>(); Calls.Add(c); Pending.Add((c, t)); return t.Task; }
+            /// <summary>Answers the oldest unanswered call. Done outside the test framework's SynchronizationContext, so what
+            /// follows the answer runs here and now instead of being sent to the thread pool.</summary>
+            public void Answer(bool ok)
+            {
+                var p = Pending[0]; Pending.RemoveAt(0);
+                var context = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(null);
+                try { p.Answer.SetResult(ok); }
+                finally { SynchronizationContext.SetSynchronizationContext(context); }
+            }
+            public Task<bool> PlayAsync(string url, string title, CancellationToken ct = default) => Call($"play {title}");
+            public Task<bool> PauseAsync(CancellationToken ct = default) => Call("pause");
+            public Task<bool> ResumeAsync(CancellationToken ct = default) => Call("resume");
+            public Task<bool> StopAsync(CancellationToken ct = default) => Call("stop");
+            public Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default) => Task.FromResult((SonosState.Playing, (string?)null));
+            public Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default) => Call($"vol {delta}");
+            public Task<bool> ToggleMuteAsync(CancellationToken ct = default) => Call("mute");
+        }
+
+        private static (PlaybackController C, FakeEngine E, FakeTimers T, SlowSpeaker S, List<string> Notices) BuildSlow()
+        {
+            var e = new FakeEngine(); var t = new FakeTimers(); var notices = new List<string>();
+            var c = new PlaybackController(e, a => a(), t, () => t.Now, null);
+            var s = new SlowSpeaker();
+            c.Speaker = s;
+            c.Notice += notices.Add;
+            c.PlayLive(Radio("701")); t.Advance(PastDebounce); e.IsAudioOnly = true; e.Loaded();
+            return (c, e, t, s, notices);
+        }
+
+        private static async Task<(PlaybackController C, FakeEngine E, FakeTimers T, SlowSpeaker S, List<string> Notices)> OnSonosSlow()
+        {
+            var b = BuildSlow();
+            var listen = b.C.ListenOnSonosAsync();
+            b.S.Answer(true);
+            await listen;
+            Assert.Equal(AudioOutput.Sonos, b.C.Output);
+            b.S.Calls.Clear(); b.E.Plays.Clear(); b.E.Calls.Clear();
+            return b;
+        }
+
+        [Fact]
+        public async Task A_play_the_speaker_takes_after_leaving_for_the_tv_is_stopped_after_it()
+        {
+            var (c, e, t, s, _) = await OnSonosSlow();
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+            Assert.Equal(new[] { "play Radio 702" }, s.Calls); // still on its way
+            c.PlayLive(Tv("101")); t.Advance(PastDebounce);
+            Assert.Equal(new[] { "play Radio 702" }, s.Calls); // the stop waits its turn behind the play
+
+            s.Answer(true);
+
+            Assert.Equal(new[] { "play Radio 702", "stop" }, s.Calls);
+            s.Answer(true);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Equal("http://tvh/101", e.Plays.Single().Url);
+        }
+
+        [Fact]
+        public async Task A_hand_over_that_lands_after_something_else_started_on_the_tv_is_stopped()
+        {
+            var (c, _, _, s, _) = BuildSlow();
+            var listen = c.ListenOnSonosAsync();
+            c.PlayLive(Radio("702")); // on the TV, while the speaker is still answering
+
+            s.Answer(true); await listen;
+
+            Assert.Equal(new[] { "play Radio 701", "stop" }, s.Calls);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+        }
+
+        [Fact]
+        public async Task Listening_twice_while_the_speaker_answers_sends_one_play()
+        {
+            var (c, _, _, s, _) = BuildSlow();
+            var first = c.ListenOnSonosAsync();
+            Assert.False(c.CanListenOnSonos);
+            var second = c.ListenOnSonosAsync();
+
+            s.Answer(true); await first; await second;
+
+            Assert.Equal(new[] { "play Radio 701" }, s.Calls);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+        }
+
+        [Fact]
+        public async Task Speaker_failing_on_a_station_change_plays_it_on_the_tv()
+        {
+            var (c, e, t, s, notices) = await OnSonosSlow();
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+
+            s.Answer(false);
+
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Equal("http://tvh/702", e.Plays.Single().Url);
+            Assert.Equal(new[] { "Playing on the TV" }, notices);
+        }
+
+        [Fact]
+        public async Task Flicking_stations_on_the_sonos_ends_on_the_last_one()
+        {
+            var (c, e, t, s, _) = await OnSonosSlow();
+            c.PlayLive(Radio("702")); t.Advance(TimeSpan.FromMilliseconds(300));
+            c.PlayLive(Radio("703")); t.Advance(TimeSpan.FromMilliseconds(300));
+            Assert.Equal(new[] { "play Radio 702" }, s.Calls);
+
+            s.Answer(true);
+            s.Answer(true);
+
+            Assert.Equal(new[] { "play Radio 702", "play Radio 703" }, s.Calls);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.Equal("r703", c.Current!.ItemId);
+            Assert.Empty(e.Plays);
+        }
+
+        [Fact]
+        public async Task Pause_shows_at_once_and_comes_back_if_the_speaker_fails()
+        {
+            var (c, _, _, s, _) = await OnSonosSlow();
+            c.TogglePause();
+            Assert.True(c.IsPaused);
+            s.Answer(false);
+            Assert.False(c.IsPaused);
+        }
     }
 }
