@@ -90,6 +90,30 @@ namespace Baird.NewUi.Core
         public static int? DigitOf(UiAction a) => a >= UiAction.Digit0 && a <= UiAction.Digit9 ? a - UiAction.Digit0 : null;
     }
 
+    /// <summary>
+    /// Is a key-down a held key's repeat? Each key is tracked on its own: a key that's down (no release yet, and heard from within
+    /// <see cref="HoldDetector.Stale"/>) is repeating, whatever other keys are pressed meanwhile. Tracking only the last key made a
+    /// stuck key (a USB remote's Play/Pause held down for hours, auto-repeated by the X server) count as a new press after every
+    /// other key, so Home played the lit tile and the video paused and resumed by itself.
+    /// </summary>
+    public sealed class KeyRepeats
+    {
+        private readonly Func<DateTime> _now;
+        private readonly Dictionary<Key, DateTime> _down = new();
+        public KeyRepeats(Func<DateTime>? now = null) => _now = now ?? (() => DateTime.UtcNow);
+
+        /// <summary>A key went down: true if it is the repeat of a press still held.</summary>
+        public bool Down(Key key)
+        {
+            var now = _now();
+            var repeat = _down.TryGetValue(key, out var seen) && now - seen <= HoldDetector.Stale;
+            _down[key] = now;
+            return repeat;
+        }
+
+        public void Up(Key key) => _down.Remove(key);
+    }
+
     /// <summary>OK down/up → Ok (short press, on release) or HoldOk (fires once at the threshold).</summary>
     public sealed class HoldDetector
     {

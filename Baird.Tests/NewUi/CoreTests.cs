@@ -261,6 +261,32 @@ namespace Baird.Tests.NewUi
         [Fact] public void Configured_voice_key() => Assert.Equal(UiAction.Voice, new InputMap((Key)242).Map((Key)242));
 
         [Fact]
+        public void A_stuck_key_repeating_between_other_presses_stays_a_repeat()
+        {
+            // A USB remote's Play/Pause stuck down: the X server repeats it every ~75 ms, never releasing it, and every other
+            // key pressed in between made its next repeat count as a new press (Home then played the lit tile).
+            var t = DateTime.UnixEpoch;
+            var keys = new KeyRepeats(() => t);
+            Assert.False(keys.Down(Key.MediaPlayPause));   // the first press counts
+            t = t.AddMilliseconds(75); Assert.True(keys.Down(Key.MediaPlayPause));
+            t = t.AddMilliseconds(10); Assert.False(keys.Down(Key.Right));
+            t = t.AddMilliseconds(65); Assert.True(keys.Down(Key.MediaPlayPause)); // still the same held key
+            keys.Up(Key.Right);
+            t = t.AddMilliseconds(75); Assert.True(keys.Down(Key.MediaPlayPause));
+        }
+
+        [Fact]
+        public void A_key_pressed_again_after_its_release_or_after_a_lost_release_is_a_new_press()
+        {
+            var t = DateTime.UnixEpoch;
+            var keys = new KeyRepeats(() => t);
+            Assert.False(keys.Down(Key.Down));
+            t = t.AddMilliseconds(120); keys.Up(Key.Down);
+            t = t.AddMilliseconds(50); Assert.False(keys.Down(Key.Down));   // released, then pressed again
+            t = t.AddSeconds(5); Assert.False(keys.Down(Key.Down));         // its release went missing: silence ends the hold
+        }
+
+        [Fact]
         public void Hold_detector_short_and_long()
         {
             var t = DateTime.UnixEpoch; var d = new HoldDetector(TimeSpan.FromMilliseconds(500), () => t);

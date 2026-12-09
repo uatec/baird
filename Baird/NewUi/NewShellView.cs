@@ -33,7 +33,7 @@ namespace Baird.NewUi
         private readonly DispatcherTimer _holdTick = new() { Interval = TimeSpan.FromMilliseconds(50) };
         private readonly Shell.Shell _shell;
         private readonly NewUiContext _ctx;
-        private Key? _lastKey;
+        private readonly KeyRepeats _repeats = new();
         private readonly TvLifecycle _life;
         private int _saverMinutes = 10;
         private readonly ICecService _cec;
@@ -640,8 +640,7 @@ namespace Baird.NewUi
             }
             if (_input.Map(e.Key) is not { } action) return;
             e.Handled = true;
-            var repeat = _lastKey == e.Key;
-            _lastKey = e.Key;
+            var repeat = _repeats.Down(e.Key);
             // OK is decided on release: a tap is OK, a hold (500 ms) is "more options".
             if (action == UiAction.Ok) { _hold.Down(); _holdTick.Start(); return; }
             Dispatch(action, repeat);
@@ -650,7 +649,7 @@ namespace Baird.NewUi
         private void OnKeyUp(object? sender, KeyEventArgs e)
         {
             if (_voice != null && e.Key == _voiceKey) { e.Handled = true; _ = _voice.ReleaseAsync(); return; }
-            if (_lastKey == e.Key) _lastKey = null;
+            _repeats.Up(e.Key);
             if (_input.Map(e.Key) is not { } action) return;
             e.Handled = true;
             if (action == UiAction.Ok)
