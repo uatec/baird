@@ -131,7 +131,10 @@ The owner picked A.
 ### One tile per station
 - A name normaliser (lower-case; strip "BBC", punctuation, "radio", "FM", "UK", "HD"... exact rules are the builder's,
   tested against the Pi's real TvHeadend channel list) compares internet stations with TvHeadend channel names.
-- In search results, an internet station that matches a TvHeadend channel is dropped; the TvHeadend channel stays.
+- In search results, an internet station that matches a TvHeadend radio channel is dropped; the TvHeadend channel stays.
+  TvHeadend's own search is a substring of its short names, so "radio 4" finds no TvHeadend hit: an internet station
+  matching a known, numbered radio channel is shown **as that Freesat channel** (once). A TV channel never swallows a
+  station.
 - Matching is only for search de-duplication; the Sonos never needs a Freesat station's internet twin. TvHeadend's
   names are abbreviated ("UK - BBC R4", "UK - BBC R4 Ex", "UK - Classic FM"), so the normaliser must strip the "UK - "
   prefix and expand "R1".."R6"/"R4 Ex"/"R5L" style abbreviations.
@@ -140,7 +143,9 @@ The owner picked A.
 - `CardActions.For` adds the Watchlist action for `CardKind.Channel` when `inWatchlist` is known. Watchlist row builds
   channel tiles the way Continue watching does (`ChannelCardAsync`), for both TvHeadend and `radio:` ids.
 
-### Sonos (`SonosService`)
+### Sonos (`SonosSpeaker`, `SonosDiscovery`, `SonosFinder`)
+- `ISonosSpeaker`/`SonosSpeaker` drives one speaker; `SonosDiscovery` finds it; `SonosFinder` (in the shell) keeps
+  looking in the background until it's found. All speaker commands go through one ordered queue in `PlaybackController`.
 - Finds speakers with SSDP (`urn:schemas-upnp-org:device:ZonePlayer:1`); `config.ini` may set the speaker's address to
   skip discovery. Reads the room name for the menu label.
 - Play: `SetAVTransportURI` with `x-rincon-mp3radio://<host:port/path>` and DIDL-Lite metadata (title = station name,
@@ -155,9 +160,13 @@ The owner picked A.
   playing); `IsAudioOnly` must survive mpv stopping. Switching back starts mpv on the same stream.
 - `Park`/`Release`, standby-pause, the idle prompt, the screensaver and key-wakes-TV get an exception while the output
   is Sonos (see Goals).
-- `TvLifecycle` routes volume/mute to `SonosService` while the output is Sonos, falling back to CEC if the call fails.
+- `TvLifecycle` routes volume/mute to the Sonos through `PlaybackController` (as `ISonosVolume`, so they queue behind
+  plays and stops) while the output is Sonos, falling back to CEC if the call fails.
 - Baird notices the Sonos stopped or was taken over (someone pressed stop on the speaker, or used the Sonos app) and
-  clears its Now playing / output state; polling transport state every few seconds is fine.
+  clears its Now playing / output state; polling transport state every few seconds is fine. A poll that says STOPPED
+  while Baird has it paused is ignored (a Sonos may report a paused stream as stopped), as is a poll answered across a
+  play/pause press. On "stopped elsewhere" the TV shows "Living Room stopped" and goes back to where the viewer started;
+  a speaker that stopped answering is also told to stop (best effort).
 
 ### TvHeadend setup (`configure_pi.sh`)
 Owned by provisioning so a reinstall keeps it; idempotent:
