@@ -248,6 +248,20 @@
    * A haptic tick. Android: the vibration API. iPhone (iOS 18+): Safari has no vibration API, but toggling a switch-style checkbox
    * gives the system's own tick, so a hidden one is toggled by clicking its label.
    */
+  /**
+   * The hold's tick. Android vibrates as the menu opens; iOS only lets the switch tick happen inside a tap, and the hold isn't
+   * one until the finger lifts, so it ticks then.
+   */
+  let tickOnLift = false;
+  function holdTick() {
+    if (navigator.vibrate) { tick(); return; }
+    tickOnLift = true;
+  }
+  function lifted() { if (tickOnLift) { tickOnLift = false; tick(); } }
+  document.addEventListener("touchend", lifted, true);
+  document.addEventListener("pointerup", lifted, true);
+  document.addEventListener("touchcancel", () => { tickOnLift = false; }, true);
+
   let tickLabel = null;
   function tick() {
     if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} return; }
@@ -275,7 +289,7 @@
       timer = setTimeout(() => {
         timer = 0;
         node._heldAt = Date.now();
-        tick();
+        holdTick();
         openHold(item);
       }, HOLD_MS);
     });
