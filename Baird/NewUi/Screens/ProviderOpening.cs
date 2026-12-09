@@ -329,10 +329,14 @@ namespace Baird.NewUi.Screens
             _sound = null;
         }
 
+        /// <summary>Runs as it builds (tests: an opening whose build fails).</summary>
+        internal Action? Building { get; set; }
+
         private void Build()
         {
             if (_built) return;
             _built = true;
+            Building?.Invoke();
             var end = Duration.TotalSeconds;
             switch (_skin.Opening)
             {

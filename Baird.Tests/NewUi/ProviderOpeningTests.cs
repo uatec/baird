@@ -590,6 +590,29 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task An_opening_that_fails_to_build_leaves_the_page_drawn_and_loaded()
+        {
+            var (rig, source) = Counted(page =>
+            {
+                page.OpeningClock = () => 0;
+                page.OpeningMade = o => o.Building = () => throw new InvalidOperationException("broken opening");
+            });
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.False(HasOpening(page));
+            Assert.True(Content(page).IsVisible);
+            Assert.NotNull(((Panel)page.View).Background);
+            await Loads(page);
+            Assert.False(rig.Ctx.OpeningPlaying); // its hold on warming is let go
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.RowTitles);
+            Assert.Equal(1, source.Asked);
+            Assert.False(page.OnAction(UiAction.Back, false)); // keys are the page's: no opening left to skip
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
         public async Task A_page_with_no_opening_is_drawn_from_the_start()
         {
             var (rig, _) = Counted();

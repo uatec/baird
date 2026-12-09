@@ -81,6 +81,8 @@ namespace Baird.NewUi.Screens
         private ProviderOpening? _played;
         /// <summary>When the page was made (OK pressed on Home), on <see cref="ProviderOpening.Now"/>'s clock: the opening logs its start against it.</summary>
         private readonly double _madeAt = ProviderOpening.Now();
+        /// <summary>Told of its opening once made, before it plays (tests).</summary>
+        internal Action<ProviderOpening>? OpeningMade { get; set; }
         /// <summary>The clock its opening runs on (null: the real one); tests set it before the page is shown.</summary>
         internal Func<double>? OpeningClock { get; set; }
         /// <summary>A key skipped the opening: its repeats (it's still held) are swallowed until a fresh press.</summary>
@@ -484,13 +486,14 @@ namespace Baird.NewUi.Screens
             var opening = OpeningClock is { } clock
                 ? new ProviderOpening(_skin, _ctx.Sounds) { Clock = clock, OkAt = clock() }
                 : new ProviderOpening(_skin, _ctx.Sounds) { OkAt = _madeAt };
+            OpeningMade?.Invoke(opening);
             _opening = _played = opening;
             // Background work already queued (Home's warming, yt-dlp) waits until it's gone however it ends: only the page's
             // own rows build under its fade-out.
             var hold = _ctx.HoldForOpening();
             _ = opening.Gone.ContinueWith(_ => hold.Dispose(), TaskScheduler.Default);
             // Its ground is opaque until it starts to fade: nothing of the page beneath (its ground included) is drawn till then.
-            var ground = _root.Background;
+            var ground = _root.Background; // Uncovering puts it back: nothing else may set _root.Background while it's covered
             _content.IsVisible = false;
             _root.Background = null;
             opening.Uncovering += () =>
@@ -499,7 +502,14 @@ namespace Baird.NewUi.Screens
                 _root.Background = ground;
             };
             _root.Children.Add(opening);
-            opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
+            try { opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; }); }
+            catch (Exception ex)
+            {
+                // An opening that fails never leaves the page blank: it ends (the page uncovered, Gone, so the rows build).
+                Console.WriteLine($"[Opening] {_skin.Key} failed: {ex.Message}");
+                if (ReferenceEquals(_opening, opening)) _opening = null;
+                opening.Stop();
+            }
         }
 
         public bool OnAction(UiAction a, bool repeat)
