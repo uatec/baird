@@ -46,6 +46,25 @@ namespace Baird.Tests.Services
             Assert.Contains("<Speed>1</Speed>", http.Calls[1].Body);
         }
 
+        [Fact]
+        public async Task Loopback_url_with_no_local_address_fails_without_sending()
+        {
+            var http = new FakeSonosHttp();
+            var speaker = new SonosSpeaker("h", "r", new HttpClient(http), () => null);
+
+            Assert.False(await speaker.PlayAsync("http://127.0.0.1:9981/x", "t"));
+            Assert.Empty(http.Calls);
+        }
+
+        [Fact]
+        public async Task Lan_url_does_not_need_a_local_address()
+        {
+            var http = new FakeSonosHttp();
+            var speaker = new SonosSpeaker("h", "r", new HttpClient(http), () => null);
+
+            Assert.True(await speaker.PlayAsync("http://192.168.50.203:9981/x", "t"));
+        }
+
         [Theory]
         [InlineData("http://127.0.0.1:9981/x", "x-rincon-mp3radio://192.168.50.203:9981/x")]
         [InlineData("http://localhost:9981/x", "x-rincon-mp3radio://192.168.50.203:9981/x")]

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security;
@@ -32,11 +33,13 @@ namespace Baird.Services.Sonos
 
         private readonly string _host;
         private readonly HttpClient _http;
+        private readonly Func<string?> _localAddress;
 
         public string Room { get; }
 
-        public SonosSpeaker(string host, string room, HttpClient? http = null)
+        public SonosSpeaker(string host, string room, HttpClient? http = null, Func<string?>? localAddress = null)
         {
+            _localAddress = localAddress ?? LocalAddress;
             _host = host;
             Room = room;
             _http = http ?? new HttpClient();
@@ -49,7 +52,9 @@ namespace Baird.Services.Sonos
             {
                 using var s = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
                     System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp);
-                s.Connect(IPAddress.Parse(_host), 1400);
+                var addrs = IPAddress.TryParse(_host, out var ip) ? new[] { ip } : Dns.GetHostAddresses(_host);
+                var target = addrs.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ?? addrs[0];
+                s.Connect(target, 1400);
                 return (s.LocalEndPoint as IPEndPoint)?.Address.ToString();
             }
             catch (Exception ex)
@@ -71,7 +76,17 @@ namespace Baird.Services.Sonos
         {
             try
             {
-                var uri = ToSonosUri(url, LocalAddress() ?? "127.0.0.1");
+                string? local = null;
+                if (new Uri(url).IsLoopback)
+                {
+                    local = _localAddress();
+                    if (local == null)
+                    {
+                        Console.WriteLine("[Sonos] Play skipped: stream URL is loopback and no local address could be found");
+                        return false;
+                    }
+                }
+                var uri = ToSonosUri(url, local ?? "");
                 var didl = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">"
                     + "<item id=\"R:0/0/0\" parentID=\"R:0/0\" restricted=\"true\">"
                     + $"<dc:title>{Esc(title)}</dc:title>"
