@@ -16,7 +16,8 @@ namespace Baird.NewUi.Shell
     /// <summary>
     /// A 2D transform as its parts, so it can be interpolated: scaled and rotated about the visual's
     /// <see cref="Visual.RenderTransformOrigin"/> (its centre unless set), then translated, as CSS's
-    /// <c>translate(x, y) rotate(r) scale(sx, sy)</c>.
+    /// <c>translate(x, y) rotate(r) scale(sx, sy)</c>. Note <c>default(TransformValue)</c> has scale 0 (draws nothing): use
+    /// <c>new TransformValue()</c> (the identity) or the named factories.
     /// </summary>
     public readonly record struct TransformValue(double TranslateX = 0, double TranslateY = 0, double ScaleX = 1, double ScaleY = 1, double RotateDeg = 0)
     {
@@ -37,7 +38,8 @@ namespace Baird.NewUi.Shell
     /// Tracks of keyframed property values (and raw callbacks) evaluated at an exact time: <see cref="Seek"/> puts every
     /// track at t seconds, so the same t always draws the same picture whatever came before (late frames just jump). Before a
     /// track's first key it holds its first value; after its last, its last. Doubles, colours, solid brushes and
-    /// <see cref="TransformValue"/>s interpolate; anything else (bool, a gradient brush) steps at the next key. Give a property
+    /// <see cref="TransformValue"/>s interpolate (colours per channel in straight alpha: to fade a colour out, key it to the
+    /// same colour with α 0, not to <see cref="Colors.Transparent"/>, whose own RGB would tint the fade); anything else (bool, a gradient brush) steps at the next key. Give a property
     /// one track (merge its keys) — two tracks on the same property would both write it.
     /// </summary>
     public sealed class Timeline
@@ -53,8 +55,8 @@ namespace Baird.NewUi.Shell
             foreach (var track in _tracks) track(seconds);
         }
 
-        /// <summary>A property driven by keys.</summary>
-        public void Add<T>(AvaloniaObject target, AvaloniaProperty<T> property, params Key<T>[] keys)
+        /// <summary>A property driven by keys. A styled property, so each frame's value is set typed (not boxed).</summary>
+        public void Add<T>(AvaloniaObject target, StyledProperty<T> property, params Key<T>[] keys)
         {
             var sorted = Sorted(keys);
             if (typeof(IBrush).IsAssignableFrom(typeof(T)))

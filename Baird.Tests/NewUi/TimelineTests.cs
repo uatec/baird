@@ -40,6 +40,32 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new[] { 1.5, 3, 0.5 }, seen);
         }
 
+        /// <summary>
+        /// A frame of a value track costs what setting the value directly costs: no boxing of each double per frame (the
+        /// typed StyledProperty path, not the object one).
+        /// </summary>
+        [AvaloniaFact]
+        public void Seeking_a_value_track_does_not_box_its_values()
+        {
+            const int n = 2000;
+            var direct = new Border();
+            var tracked = new Border();
+            var tl = new Timeline();
+            tl.Add(tracked, Visual.OpacityProperty, new Key<double>(0, 0), new Key<double>(n, 1));
+            for (var i = 0; i < 50; i++) { direct.SetValue(Visual.OpacityProperty, i / 100.0); tl.Seek(i); } // warm up
+
+            var before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < n; i++) direct.SetValue(Visual.OpacityProperty, (i + 0.5) / n);
+            var baseline = System.GC.GetAllocatedBytesForCurrentThread() - before;
+
+            before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < n; i++) tl.Seek(i + 0.5);
+            var seeking = System.GC.GetAllocatedBytesForCurrentThread() - before;
+
+            // a boxed double is 24 bytes a frame; allow a little slack, not that
+            Assert.True(seeking <= baseline + n * 8, $"seeking {seeking} B vs setting directly {baseline} B over {n} frames");
+        }
+
         [AvaloniaFact]
         public void Timeline_holds_first_and_last_values()
         {

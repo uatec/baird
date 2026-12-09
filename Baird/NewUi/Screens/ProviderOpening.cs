@@ -97,13 +97,14 @@ namespace Baird.NewUi.Screens
             Seek(0);
             if (TopLevel.GetTopLevel(this) is { } top)
             {
-                void OnFrame(TimeSpan _)
+                Action<TimeSpan>? onFrame = null;
+                onFrame = _ => // one delegate for every frame
                 {
                     if (!_playing) return;
                     Frame();
-                    if (_playing) top.RequestAnimationFrame(OnFrame);
-                }
-                top.RequestAnimationFrame(OnFrame);
+                    if (_playing) top.RequestAnimationFrame(onFrame!);
+                };
+                top.RequestAnimationFrame(onFrame);
             }
             else
             {
