@@ -33,6 +33,7 @@ namespace Baird.NewUi.Adapters
                 if (card.Programme is { NoInfo: false } prog && !string.IsNullOrWhiteSpace(prog.Title) && canFindProgramme)
                     list.Add(new(CardActionKind.OpenProgramme, $"Open “{prog.Title}”"));
                 if (hasSchedule) list.Add(new(CardActionKind.ChannelSchedule, "This channel's schedule"));
+                if (inWatchlist is { } onList) list.Add(new(CardActionKind.Watchlist, onList ? "Remove from watchlist" : "Add to watchlist"));
                 return list;
             }
             if (playable && card.Resume > System.TimeSpan.Zero)

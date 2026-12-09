@@ -207,7 +207,8 @@ namespace Baird.NewUi.Adapters
         {
             if (string.IsNullOrEmpty(m.StreamUrl)) return null;
             var channel = new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, m.StreamUrl, m.IsRadio, m.SonosUrl);
-            var p = await CurrentProgrammeAsync(m.Id).ConfigureAwait(false);
+            // A station has no guide: don't ask for one.
+            var p = m.Id.StartsWith("radio:", StringComparison.Ordinal) ? null : await CurrentProgrammeAsync(m.Id).ConfigureAwait(false);
             var label = channel.Label;
             return new HomeCard(CardKind.Channel, m.Id, label, p?.Title ?? (channel.IsRadio ? "Radio" : null), channel.LogoUrl, null, channel.IsRadio ? "radio" : "live", "TV", PlayVia.Mpv, channel.StreamUrl, Channel: channel, Programme: p, Synopsis: p?.Synopsis);
         }
@@ -284,7 +285,8 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>The watchlist, or an exception if it couldn't be read (a refresh keeps what's shown rather than emptying the row).</summary>
         public async Task<IReadOnlyList<HomeCard>> WatchlistOrThrowAsync() =>
-            LastWatchlist = (await _data.GetWatchlistItemsAsync().ConfigureAwait(false)).Select(ItemCard).ToList();
+            LastWatchlist = (await Task.WhenAll((await _data.GetWatchlistItemsAsync().ConfigureAwait(false)).ToList()
+                .Select(async i => i.IsLive || i.Type == MediaType.Channel ? await ChannelCardAsync(i).ConfigureAwait(false) ?? ItemCard(i) : ItemCard(i))).ConfigureAwait(false)).ToList();
 
         /// <summary>Seerr trending: titles you can request (or already have).</summary>
         public async Task<IReadOnlyList<HomeCard>> DiscoverAsync()

@@ -27,8 +27,12 @@ namespace Baird.Tests.Mocks
             return Task.FromResult<string?>(null);
         }
 
+        /// <summary>Every channel id the current programme was asked for.</summary>
+        public List<string> Asked { get; } = new();
+
         public Task<EpgProgram?> GetCurrentProgrammeAsync(string channelId)
         {
+            lock (Asked) Asked.Add(channelId);
             if (MockSchedules.TryGetValue(channelId, out var list) && list.Count > 0)
             {
                 var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

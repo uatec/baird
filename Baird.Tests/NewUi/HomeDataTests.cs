@@ -196,6 +196,54 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Radio", cont.Sublabel);
         }
 
+        private static (HomeData Home, History History, Watchlist Watchlist, MockEpgService Epg, IDataService Data) RadioWorld()
+        {
+            var providers = new List<IMediaProvider> { new Baird.Tests.Mocks.MockMediaProvider("P", new[]
+            {
+                Item("radio:a", "Kiss", live: true, number: "", source: "Radio") with { Type = MediaType.Channel, IsRadio = true },
+            }) };
+            var history = new History();
+            var watchlist = new Watchlist();
+            var data = new DataService(providers, history, watchlist, new MediaItemCache(), new MockMediaDataCache());
+            var epg = new MockEpgService();
+            return (new HomeData(data, epg, new Seerr()), history, watchlist, epg, data);
+        }
+
+        [Fact]
+        public async Task Watchlisted_station_is_a_channel_tile()
+        {
+            var (home, _, watchlist, _, _) = RadioWorld();
+            await watchlist.AddAsync("radio:a");
+            var tile = (await home.WatchlistAsync()).Single(c => c.Id == "radio:a");
+            Assert.Equal(CardKind.Channel, tile.Kind);
+            Assert.Equal("radio", tile.Badge);
+            Assert.Equal("Kiss", tile.Label);
+            Assert.True(tile.Channel!.IsRadio);
+        }
+
+        [Fact]
+        public async Task Station_in_history_is_in_continue_watching_without_asking_the_guide()
+        {
+            var (home, history, _, epg, _) = RadioWorld();
+            history.Items.Add(new HistoryItem { Id = "radio:a", LastPosition = TimeSpan.Zero, Duration = TimeSpan.Zero, LastWatched = DateTime.Now });
+            var card = (await home.UpNextAsync()).Single(c => c.Id == "radio:a");
+            Assert.Equal(CardKind.Channel, card.Kind);
+            Assert.Equal("radio", card.Badge);
+            Assert.Equal("Radio", card.Sublabel);
+            Assert.DoesNotContain("radio:a", epg.Asked);
+        }
+
+        [Fact]
+        public async Task Toggling_a_channel_card_adds_its_id_to_the_watchlist()
+        {
+            var (home, history, watchlist, _, data) = RadioWorld();
+            history.Items.Add(new HistoryItem { Id = "radio:a", LastPosition = TimeSpan.Zero, Duration = TimeSpan.Zero, LastWatched = DateTime.Now });
+            var card = (await home.UpNextAsync()).Single(c => c.Id == "radio:a");
+            var shows = new ShowData(data, null, CatalogueTests.Build().Search);
+            Assert.True(await shows.ToggleWatchlistAsync(ShowData.FromCard(card)));
+            Assert.True(watchlist.IsOnWatchlist("radio:a"));
+        }
+
         [Fact]
         public async Task Home_loads_with_a_failing_provider()
         {

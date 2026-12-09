@@ -23,6 +23,25 @@ namespace Baird.Tests.NewUi
         private static string[] Labels(params CardAction[] a) => a.Select(x => x.Label).ToArray();
 
         [Fact]
+        public void Channel_menu_offers_watchlist()
+        {
+            var ch = new Channel("c1", "1", "BBC One", null, "http://tv/c1");
+            var card = new HomeCard(CardKind.Channel, "c1", "BBC One", null, null, null, "live", "TV", PlayVia.Mpv, Channel: ch);
+            var off = CardActions.For(card, false, null, false);
+            Assert.Equal(CardActionKind.WatchNow, off[0].Kind);
+            Assert.Contains("Add to watchlist", off.Select(a => a.Label));
+            Assert.Contains("Remove from watchlist", CardActions.For(card, true, null, false).Select(a => a.Label));
+        }
+
+        [Fact]
+        public void Channel_menu_without_watchlist_state_has_none()
+        {
+            var ch = new Channel("c1", "1", "BBC One", null, "http://tv/c1");
+            var card = new HomeCard(CardKind.Channel, "c1", "BBC One", null, null, null, "live", "TV", PlayVia.Mpv, Channel: ch);
+            Assert.DoesNotContain(CardActions.For(card, null, null, false), a => a.Kind == CardActionKind.Watchlist);
+        }
+
+        [Fact]
         public void Channel_card_offers_watch_programme_schedule()
         {
             var ch = new Channel("c1", "1", "BBC One", null, "http://tv/c1");

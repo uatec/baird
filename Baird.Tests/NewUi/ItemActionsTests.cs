@@ -107,7 +107,7 @@ namespace Baird.Tests.NewUi
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
             var menu = new ItemActions(rig.Ctx, LiveChannel("The Simpsons", "Bart the Genius"), _ => { });
-            Assert.Equal(new[] { "Watch now", "Open “The Simpsons”", "This channel's schedule" }, menu.Items);
+            Assert.Equal(new[] { "Watch now", "Open “The Simpsons”", "This channel's schedule", "Add to watchlist" }, menu.Items);
         }
 
         [AvaloniaFact]
