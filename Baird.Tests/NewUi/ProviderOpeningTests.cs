@@ -542,18 +542,104 @@ namespace Baird.Tests.NewUi
             solo.Window.Close();
         }
 
-        [AvaloniaTheory]
-        [InlineData("prime", "openingWordmark")]
-        [InlineData("channel4", "openingLogo")]
-        public void A_logo_fade_shows_the_wordmark_where_there_is_one(string key, string shown)
+        private static readonly string[] Channel4Colours = { "#1F3A93", "#7B2CBF", "#F4C20D", "#8ECAE6", "#E63946", "#2EC4B6" };
+
+        [AvaloniaFact]
+        public void Channel4_at_1_0_shows_four_coloured_blocks()
         {
-            var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), null);
+            var solo = At("channel4", 1.0);
+            var o = solo.Opening;
+            Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
+            Assert.Equal(1, o.Opacity);
+            var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "channel4Block").ToList();
+            Assert.Equal(6, blocks.Count);
+            // one by one every 0.26 s from 0.05: four are in, the fifth (1.09) and sixth (1.35) not yet
+            Assert.All(blocks.Take(4), b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}"));
+            Assert.All(blocks.Skip(4), b => Assert.Equal(0, b.Opacity));
+            Assert.Equal(Channel4Colours.Select(Avalonia.Media.Color.Parse), blocks.Select(b => ColourOf(b.Background)));
+            Assert.All(blocks, b => Assert.Equal(1, b.BoxShadow.Count)); // each with a flat drop shadow
+            Assert.All(blocks.Take(4), b => Assert.NotEqual(Avalonia.Matrix.Identity, TransformOf(b))); // scattered, not yet in the 4
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Channel4_at_2_5_is_a_green_4()
+        {
+            var solo = At("channel4", 2.5);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 2.9–3.2
+            var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "channel4Block").ToList();
+            Assert.Equal(6, blocks.Count);
+            var green = Avalonia.Media.Color.Parse("#AAFF89");
+            Assert.All(blocks, b => Assert.Equal(green, ColourOf(b.Background)));
+            Assert.All(blocks, b => Assert.Equal(1, b.Opacity));
+            // in their places in the 4: only the diagonal is turned (32°), none moved
+            for (var i = 0; i < 6; i++)
+            {
+                var m = TransformOf(blocks[i]);
+                Assert.Equal(0, m.M31, 3);
+                Assert.Equal(0, m.M32, 3);
+                Assert.Equal(i == 1 ? Math.Sin(32 * Math.PI / 180) : 0, m.M12, 3);
+            }
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Prime_at_0_9_is_blue_arcs()
+        {
+            var solo = At("prime", 0.9);
+            var o = solo.Opening;
+            Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
+            var arcs = o.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Path>().Where(a => a.Name == "primeArc").ToList();
+            Assert.Equal(6, arcs.Count);
+            Assert.All(arcs, a =>
+            {
+                var stroke = Assert.IsType<Avalonia.Media.LinearGradientBrush>(a.Stroke);
+                Assert.Equal(new[] { "#0A3FB8", "#1A7BFF", "#0B1F4D" }.Select(Avalonia.Media.Color.Parse), stroke.GradientStops.Select(s => s.Color));
+            });
+            // each turns in its own layer (clipped to the stage, as the mockup's svgs): all swept in (the last from 0.55), the first at rest
+            var layers = arcs.Select(a => (Control)a.Parent!).ToList();
+            Assert.Equal(1, Part<Control>(o, "primeArcs").Opacity);
+            Assert.All(layers, l => Assert.True(l.Opacity > 0.5, $"arc at {l.Opacity}"));
+            Assert.Equal(1, layers[0].Opacity);
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(layers[0]));
+            Assert.Equal(0, Part<Control>(o, "primeField").Opacity);
+            Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
+            Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Prime_at_2_5_is_the_wordmark_on_black()
+        {
+            var solo = At("prime", 2.5);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 3.1–3.4
+            Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
+            var word = Part<Image>(o, "openingWordmark");
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(0, Part<Control>(o, "primeField").Opacity); // a hard cut at 1.98: no blue, no smile, no arcs
+            Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
+            Assert.Equal(0, Part<Control>(o, "primeArcs").Opacity);
+            var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
+            Assert.True(word.Bounds.Width <= px.Width + 0.5 && word.Bounds.Height <= px.Height + 0.5, $"{word.Bounds} vs {px}"); // never above its bitmap
+            Assert.InRange(word.Bounds.Width, 500, 512); // the mockup's size (254 px at 960)
+            Assert.InRange(word.Bounds.Center.X, 955, 965);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void A_provider_without_an_opening_of_its_own_fades_in_its_logo()
+        {
+            var other = new Provider("other", "Other", "Other", 0, Avalonia.Media.Colors.Black, Avalonia.Media.Colors.Black, Avalonia.Media.Colors.White, "O", Avalonia.Media.Colors.White);
+            var opening = new ProviderOpening(ProviderSkins.For(other), null);
             var w = new Window { Width = 1920, Height = 1080, Content = new Panel { Children = { opening } } };
             w.Show();
-            opening.Play();
             Assert.Equal(OpeningStyle.LogoFade, opening.Style);
-            Assert.Equal(new[] { shown }, opening.GetLogicalDescendants().OfType<Image>().Select(i => i.Name));
-            opening.Stop();
+            opening.Seek(0.5);
+            Assert.Equal(1, opening.Opacity);
+            opening.Seek(opening.Duration.TotalSeconds);
+            Assert.Equal(0, opening.Opacity);
             w.Close();
         }
 

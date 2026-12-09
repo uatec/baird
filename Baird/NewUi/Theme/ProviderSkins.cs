@@ -12,7 +12,7 @@ namespace Baird.NewUi.Theme
     public enum HeroStyle { FullBleed, Banner, Split, FullWidth }
 
     /// <summary>The branded opening played on entering a space.</summary>
-    public enum OpeningStyle { NetflixN, DisneyArc, IPlayer2022, Itvx, LogoFade }
+    public enum OpeningStyle { NetflixN, DisneyArc, IPlayer2022, Itvx, Channel4Blocks, PrimeArcs, LogoFade }
 
     /// <summary>What a space's menu word opens: the space itself (Home), search inside it, or a page of part of it.</summary>
     public enum MenuTarget { Home, Series, Films, Watchlist, Originals, Live, Categories, Search }
@@ -69,10 +69,10 @@ namespace Baird.NewUi.Theme
                 Names("Continue watching", "Popular box sets", "New on ITVX", live: "Live now"), null, OpeningStyle.Itvx),
             ["channel4"] = new("channel4", C("#000000"), C("#000000"), false, C("#AAFF89"), Menu(("Home", MHome), ("Box sets", MSeries), ("Categories", MCategories), ("Live", MLive)),
                 HeroStyle.FullWidth, new TileStyle(0, C("#AAFF89"), false, false, C("#AAFF89")), new[] { Trending, CW, Live, New, Genre },
-                Names("Continue watching", "Box sets", "New on Channel 4", live: "Live"), null, OpeningStyle.LogoFade),
+                Names("Continue watching", "Box sets", "New on Channel 4", live: "Live"), null, OpeningStyle.Channel4Blocks),
             ["prime"] = new("prime", C("#0F171E"), C("#0F171E"), false, C("#1A98FF"), Menu(("Home", MHome), ("Films", MFilms), ("TV shows", MSeries)),
                 HeroStyle.FullBleed, new TileStyle(8, C("#FFFFFF"), true, false, C("#1A98FF")), new[] { CW, Top10, Trending, New, Genre },
-                Names("Continue watching", "Trending now", "New on Prime", top10: "Top 10 in the UK"), null, OpeningStyle.LogoFade),
+                Names("Continue watching", "Trending now", "New on Prime", top10: "Top 10 in the UK"), null, OpeningStyle.PrimeArcs),
         };
 
         /// <summary>The provider's skin (a plain dark one, in its own colours, for a provider with none of its own).</summary>

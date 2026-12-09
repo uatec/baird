@@ -163,6 +163,8 @@ namespace Baird.NewUi.Screens
                 case OpeningStyle.DisneyArc: Disney(Timeline); break;
                 case OpeningStyle.IPlayer2022: IPlayer(Timeline); break;
                 case OpeningStyle.Itvx: Itvx(Timeline); break;
+                case OpeningStyle.Channel4Blocks: Channel4(Timeline); break;
+                case OpeningStyle.PrimeArcs: Prime(Timeline); break;
                 default: LogoFade(end); break;
             }
         }
@@ -701,6 +703,166 @@ namespace Baird.NewUi.Screens
                 tl.Add(word, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.35, 1, CssEase));
             }
             FadeOut(2.7, 3.0);
+        }
+
+        /// <summary>The 4 from blocks, in a 520×600 box at (700, 240): stem, diagonal, crossbar, lower stem, two short pieces (left, top, width, height, turn).</summary>
+        private static readonly (double X, double Y, double W, double H, double Turn)[] FourBlocks =
+        {
+            (1000, 260, 92, 400, 0), (820, 300, 92, 340, 32), (740, 580, 440, 92, 0), (1000, 672, 92, 160, 0), (1180, 580, 72, 92, 0), (1092, 260, 60, 92, 0),
+        };
+        /// <summary>Where each block pops in (its top-left on the stage) and its turn there.</summary>
+        private static readonly (double X, double Y, double Turn)[] FourStarts = { (160, 120, 25), (1400, 160, -30), (240, 760, 40), (1480, 720, -20), (860, 80, 60), (1040, 840, -50) };
+        private static readonly string[] FourColours = { "#1F3A93", "#7B2CBF", "#F4C20D", "#8ECAE6", "#E63946", "#2EC4B6" };
+        private static readonly double[] PopScale = { 0, 1.15, 1 };
+
+        /// <summary>
+        /// Channel 4 (3.2 s), on black: six coloured blocks, each with a flat drop shadow, pop in one by one at scattered
+        /// places and turns (every 0.26 s from 0.05, ×0 → 1.15 → 1); 1.75–2.2 they fly together into the 4 (staggered 0.03)
+        /// and turn Channel 4 green 2.1–2.35; it fades out 2.9–3.2.
+        /// </summary>
+        private void Channel4(Timeline tl)
+        {
+            Background = new SolidColorBrush(Colors.Black);
+            var stage = Stage();
+            var green = Color.Parse("#AAFF89");
+            var fly = CubicBezier(0.6, 0, 0.2, 1);
+            var shadow = BoxShadows.Parse("12 12 0 0 #59000000"); // CSS 6px 6px 0 rgba(0,0,0,.35), ×2
+            for (var i = 0; i < FourBlocks.Length; i++)
+            {
+                var (x, y, w, h, turn) = FourBlocks[i];
+                var (sx, sy, startTurn) = FourStarts[i];
+                double x0 = sx - x, y0 = sy - y, popAt = 0.05 + i * 0.26, flyAt = 1.75 + i * 0.03;
+                var colour = Color.Parse(FourColours[i]);
+                var ground = new SolidColorBrush(colour);
+                var move = new MatrixTransform();
+                var block = Place(stage, new Border { Name = "channel4Block", Width = w, Height = h, Background = ground, BoxShadow = shadow, Opacity = 0, RenderTransform = move }, x, y);
+                tl.Add(t =>
+                {
+                    if (t < flyAt)
+                    {
+                        var g = Timeline.Progress(t, popAt, popAt + 0.25, CssEaseOut);
+                        var scale = Math.Max(Piece(g, LandOffsets, PopScale), 1e-4); // never a singular matrix
+                        move.Matrix = new TransformValue(x0, y0, scale, scale, startTurn).ToMatrix();
+                        block.Opacity = Piece(g, LandOffsets, LandOpacity);
+                    }
+                    else
+                    {
+                        var f = Timeline.Progress(t, flyAt, flyAt + 0.45, fly);
+                        move.Matrix = new TransformValue(x0 * (1 - f), y0 * (1 - f), 1, 1, Timeline.Lerp(startTurn, turn, f)).ToMatrix();
+                        block.Opacity = 1;
+                    }
+                    ground.Color = Timeline.Lerp(colour, green, Timeline.Progress(t, 2.1, 2.35, CssEase));
+                });
+            }
+            FadeOut(2.9, 3.2);
+        }
+
+        /// <summary>The prime arcs' centre, off the stage's top-left, and the first arc's radius (each next 140 out).</summary>
+        private static readonly Point PrimeCentre = new(-400, -520);
+        private const double PrimeRadius = 1120;
+
+        /// <summary>
+        /// Prime Video (3.4 s), on black: six thick concentric blue arcs, centred off the top-left, sweep in (−14° → 0,
+        /// staggered 0.1, 0.05–1.35); 1.0–1.35 they scale up past the camera and vanish as a bright blue field fills the
+        /// screen (1.15–1.40); the Amazon smile draws itself left to right (1.35–1.90); 1.98 a hard cut to the wordmark on
+        /// black (on the sound's peak); it fades out 3.1–3.4. The wordmark is drawn at its bitmap's size, never larger.
+        /// </summary>
+        private void Prime(Timeline tl)
+        {
+            Background = new SolidColorBrush(Colors.Black);
+            // The blue field, edge to edge under the stage.
+            var field = new Panel { Name = "primeField", Opacity = 0, Background = RadialGround(0.4, 0.5, ("#2D8CFF", 0), ("#0A4FD6", 0.45), ("#031A52", 1)) };
+            Children.Add(field);
+            var stage = Stage();
+
+            // The arcs: each a circle stroke in its own stage-sized layer, clipped to it (as the mockup's svgs are), turning
+            // and scaling about the circles' centre.
+            var arcs = Place(stage, new Canvas { Name = "primeArcs", Width = 1920, Height = 1080 }, 0, 0);
+            var fly = CubicBezier(0.6, 0, 0.9, 0.6);
+            for (var i = 0; i < 6; i++)
+            {
+                var r = PrimeRadius + i * 140;
+                var layer = Place(arcs, new Canvas
+                {
+                    Width = 1920,
+                    Height = 1080,
+                    ClipToBounds = true,
+                    Opacity = 0,
+                    RenderTransformOrigin = new RelativePoint(PrimeCentre, RelativeUnit.Absolute),
+                    RenderTransform = new MatrixTransform(),
+                }, 0, 0);
+                Place(layer, new Avalonia.Controls.Shapes.Path
+                {
+                    Name = "primeArc",
+                    Data = new EllipseGeometry { Center = PrimeCentre, RadiusX = r, RadiusY = r },
+                    StrokeThickness = 88,
+                    Stroke = new LinearGradientBrush // across the circle's box, corner to corner (SVG objectBoundingBox 0,0 → 1,1)
+                    {
+                        StartPoint = new RelativePoint(PrimeCentre.X - r, PrimeCentre.Y - r, RelativeUnit.Absolute),
+                        EndPoint = new RelativePoint(PrimeCentre.X + r, PrimeCentre.Y + r, RelativeUnit.Absolute),
+                        GradientStops = { new GradientStop(Color.Parse("#0A3FB8"), 0), new GradientStop(Color.Parse("#1A7BFF"), 0.6), new GradientStop(Color.Parse("#0B1F4D"), 1) },
+                    },
+                }, 0, 0);
+                var move = (MatrixTransform)layer.RenderTransform!;
+                var sweepAt = 0.05 + i * 0.1;
+                tl.Add(t =>
+                {
+                    var s = Timeline.Progress(t, sweepAt, sweepAt + 0.8, Snap);
+                    if (t < 1.0) move.Matrix = new TransformValue(RotateDeg: -14 * (1 - s)).ToMatrix();
+                    else
+                    {
+                        var f = Timeline.Progress(t, 1.0, 1.35, fly);
+                        var scale = Timeline.Lerp(1, 3.2, f);
+                        move.Matrix = new TransformValue(0, 0, scale, scale, 4 * f).ToMatrix();
+                    }
+                    layer.Opacity = t < 1.25 ? s : 1 - Timeline.Progress(t, 1.25, 1.35, CssEase);
+                });
+            }
+            tl.Add(arcs, OpacityProperty, new Key<double>(1.35, 1), new Key<double>(1.35, 0)); // gone past the camera: nothing left to draw
+            tl.Add(field, OpacityProperty, new Key<double>(1.15, 0), new Key<double>(1.4, 1, CssEase), new Key<double>(1.98, 1), new Key<double>(1.98, 0));
+
+            // The smile: a curve, light blue to the right, and its arrowhead; it opens out from its left end.
+            var smile = Place(stage, new Canvas
+            {
+                Name = "primeSmile",
+                Width = 760,
+                Height = 320,
+                ClipToBounds = true,
+                Opacity = 0,
+                RenderTransformOrigin = new RelativePoint(0, 140, RelativeUnit.Absolute),
+            }, 600, 400);
+            Color deep = Color.Parse("#0D5CFF"), light = Color.Parse("#7EC3FF");
+            Place(smile, new Avalonia.Controls.Shapes.Path
+            {
+                Data = Geometry.Parse("M 20,80 Q 340,280 660,120"),
+                StrokeThickness = 52,
+                StrokeLineCap = PenLineCap.Round,
+                Stroke = new LinearGradientBrush // across the curve's box, left to right
+                {
+                    StartPoint = new RelativePoint(20, 0, RelativeUnit.Absolute),
+                    EndPoint = new RelativePoint(660, 0, RelativeUnit.Absolute),
+                    GradientStops = { new GradientStop(deep, 0), new GradientStop(light, 1) },
+                },
+            }, 0, 0);
+            Place(smile, new Avalonia.Controls.Shapes.Path
+            {
+                Data = Geometry.Parse("M 600,60 L 690,116 L 600,184"),
+                StrokeThickness = 48,
+                StrokeLineCap = PenLineCap.Round,
+                StrokeJoin = PenLineJoin.Round,
+                Stroke = new SolidColorBrush(light),
+            }, 0, 0);
+            tl.Add(smile, new Key<TransformValue>(1.35, new TransformValue(ScaleX: 0.1)), new Key<TransformValue>(1.9, new TransformValue(), Snap));
+            tl.Add(smile, OpacityProperty, new Key<double>(1.35, 0), new Key<double>(1.9, 1, Snap), new Key<double>(1.98, 1), new Key<double>(1.98, 0));
+
+            // The cut: the wordmark on black, at its bitmap's size, centred where the mockup has it.
+            if (Load(ProviderAssets.Wordmark(_skin.Key)) is { } mark)
+            {
+                double w = mark.Size.Width, h = mark.Size.Height;
+                var word = Place(stage, new Image { Name = "openingWordmark", Source = mark, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = 0 }, 960 - w / 2, 460);
+                tl.Add(word, OpacityProperty, new Key<double>(1.98, 0), new Key<double>(1.98, 1));
+            }
+            FadeOut(3.1, 3.4);
         }
 
         /// <summary>The chevrons' pulse: three linear 1 → 0.35 → 1 dips, <paramref name="cycles"/> in; 1 after.</summary>
