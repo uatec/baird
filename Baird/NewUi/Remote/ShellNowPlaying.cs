@@ -48,10 +48,22 @@ namespace Baird.NewUi.Remote
             ctx.AudioChanged += Retake;
             ctx.FollowingFound += Retake;
             Controls = new NowPlayingControls(ctx.Playback.ToggleSubtitles, () => ctx.CycleAudio(), ctx.Playback.StartOver, ctx.StopPlaying,
-                () => ctx.Playback.SeekBehindLive(TimeSpan.Zero), ctx.Playback.SeekRelative);
+                () => ctx.Playback.SeekBehindLive(TimeSpan.Zero), ctx.Playback.SeekRelative, SwitchOutput);
         }
 
         public NowPlayingSnapshot? Snapshot => _snapshot;
+
+        /// <summary>Now playing's Listen on button, as the TV's hold-OK menu: to the Sonos when it's on offer, back to the TV when on it.</summary>
+        private void SwitchOutput()
+        {
+            var p = _ctx.Playback;
+            if (p.Output == Playback.AudioOutput.Sonos) p.ListenOnTv();
+            else if (p.CanListenOnSonos) _ = p.ListenOnSonosAsync();
+        }
+
+        /// <summary>The Listen on button's words, as the TV's hold-OK menu has them; null when it doesn't offer one.</summary>
+        private static string? ListenOn(Playback.PlaybackController p) =>
+            p.Output == Playback.AudioOutput.Sonos ? "Listen on the TV" : p.CanListenOnSonos ? $"Listen on {p.Speaker!.Room}" : null;
         public IReadOnlyList<HomeCard>? HeldUpNext => _ctx.Home.LastUpNext;
         public IReadOnlyList<HomeCard>? HeldWatchlist => _ctx.Home.LastWatchlist;
         public bool Autoplay => _ctx.Autoplay;
@@ -84,8 +96,10 @@ namespace Baird.NewUi.Remote
             var programme = live ? _ctx.Programme : null;
             var held = HeldFor(cur, card, programme);
             TimeSpan? remaining = !live && p.Duration > TimeSpan.Zero ? (p.Duration > p.Position ? p.Duration - p.Position : TimeSpan.Zero) : null;
+            // On the Sonos mpv is stopped: no subtitles or audio tracks to offer (as the TV's hold-OK menu).
+            var tv = p.Output == Playback.AudioOutput.Tv;
             return new NowPlayingSnapshot(cur.Kind, card, _ctx.Following, held.Show, programme, held.NextOnChannel, held.OnNowElsewhere,
-                p.SubtitlesOn, _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero);
+                tv ? p.SubtitlesOn : null, tv && _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero, ListenOn(p));
         }
 
         /// <summary>The show page and guide lists for what plays, worked out again only when the item, its sources or the minute change.</summary>

@@ -139,7 +139,7 @@ namespace Baird.Tests.NewUi
             public readonly List<TimeSpan> Skips = new();
             public string? Audio;
             public NowPlayingControls Of() => new(() => Calls.Add("subtitles"), () => { Calls.Add("audio"); return Audio; },
-                () => Calls.Add("startover"), () => Calls.Add("stop"), () => Calls.Add("live"), Skips.Add);
+                () => Calls.Add("startover"), () => Calls.Add("stop"), () => Calls.Add("live"), Skips.Add, () => Calls.Add("output"));
         }
 
         [Fact]
@@ -171,9 +171,9 @@ namespace Baird.Tests.NewUi
                 controls: c.Of());
             var said = new List<string>();
             remote.SendToPhones = said.Add;
-            foreach (var cmd in new RemoteCommand[] { new SubtitlesCommand(), new AudioCommand(), new StartOverCommand(), new StopCommand(), new JumpToLiveCommand() })
+            foreach (var cmd in new RemoteCommand[] { new SubtitlesCommand(), new AudioCommand(), new StartOverCommand(), new StopCommand(), new JumpToLiveCommand(), new OutputCommand() })
                 remote.Handle(cmd);
-            Assert.Equal(new[] { "subtitles", "audio", "startover", "stop", "live" }, c.Calls);
+            Assert.Equal(new[] { "subtitles", "audio", "startover", "stop", "live", "output" }, c.Calls);
             Assert.Empty(said); // a new track shows on the phone's Audio button; only "one track" is said
         }
 

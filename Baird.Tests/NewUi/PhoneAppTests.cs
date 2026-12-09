@@ -471,6 +471,7 @@ namespace Baird.Tests.NewUi
             public TimeSpan? Remaining { get; set; }
             public TimeSpan BehindLive { get; set; }
             public bool Autoplay { get; set; } = true;
+            public string? ListenOn { get; set; }
             public int Reads;
             /// <summary>Runs after each read of the snapshot (the TV moving on between two reads).</summary>
             public Action? AfterRead;
@@ -482,7 +483,7 @@ namespace Baird.Tests.NewUi
                     Reads++;
                     var s = Current is { } c
                         ? new NowPlayingSnapshot(Kind ?? (c.Kind == CardKind.Channel ? "live" : "vod"), c, Following, CurrentShow, Programme, NextOnChannel, Elsewhere,
-                            SubtitlesOn, CanCycleAudio, AudioLabel, Remaining, BehindLive)
+                            SubtitlesOn, CanCycleAudio, AudioLabel, Remaining, BehindLive, ListenOn)
                         : null;
                     AfterRead?.Invoke();
                     return s;
@@ -577,6 +578,11 @@ namespace Baird.Tests.NewUi
             Assert.True(offered.Autoplay);          // Up next plays by itself, as Settings say
             src.Autoplay = false;
             Assert.False(rig.App.NowPlayingOf()!.Autoplay);
+
+            Assert.Null(rig.App.NowPlayingOf()!.ListenOn); // no speaker offered
+            src.ListenOn = "Listen on Living Room";
+            Assert.Equal("Listen on Living Room", rig.App.NowPlayingOf()!.ListenOn);
+            src.ListenOn = null;
 
             var ch4 = CatalogueTests.Channels[1];
             var end = DateTimeOffset.UtcNow.AddMinutes(20);

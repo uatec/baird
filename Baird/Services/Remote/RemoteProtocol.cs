@@ -46,6 +46,9 @@ namespace Baird.Services.Remote
     /// <summary>Now playing's Jump to live (live TV watched behind live).</summary>
     public sealed record JumpToLiveCommand : NowPlayingButton;
 
+    /// <summary>Now playing's "Listen on Living Room" / "Listen on the TV": the sound to the Sonos, or back to the TV.</summary>
+    public sealed record OutputCommand : NowPlayingButton;
+
     /// <summary>
     /// Now playing's ↺10 / 30↻: a skip of this many seconds from wherever the TV is (relative, so quick taps add up rather than each
     /// seeking from the position the phone last heard).
@@ -84,10 +87,11 @@ namespace Baird.Services.Remote
     /// <paramref name="Kind"/>: "vod", "live" or "youtube". <paramref name="Ref"/>: what is playing, for its page and to tell when a
     /// play from the phone has started. <paramref name="EndsAt"/>: "HH:mm". <paramref name="SubtitlesOn"/> and <paramref name="Audio"/>
     /// (the track's label): null when not offered. <paramref name="Channel"/>: the live channel's name. <paramref name="Autoplay"/>:
-    /// on demand, whether Up next plays by itself (Settings' autoplay).
+    /// on demand, whether Up next plays by itself (Settings' autoplay). <paramref name="ListenOn"/>: the Listen on button's words
+    /// ("Listen on Living Room", "Listen on the TV"); null when not offered.
     /// </summary>
     public sealed record NowPlayingInfo(string Kind, string? Ref, string? Subtitle, string? EndsAt, bool? SubtitlesOn, string? Audio, bool CanStartOver,
-        bool CanJumpToLive, string? Channel, bool Autoplay = false);
+        bool CanJumpToLive, string? Channel, bool Autoplay = false, string? ListenOn = null);
 
     /// <summary>
     /// What the phone shows: what is playing, its scrub bar (null when nothing is playing), the TV's current input, if any, and Now
@@ -185,6 +189,8 @@ namespace Baird.Services.Remote
                         return new StopCommand();
                     case "live":
                         return new JumpToLiveCommand();
+                    case "output":
+                        return new OutputCommand();
                     case "skip":
                         return root.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var seconds)
                             && Math.Abs(seconds) <= MaxSkipSeconds ? new SkipCommand(seconds) : null;
@@ -291,6 +297,7 @@ namespace Baird.Services.Remote
                     w.WriteBoolean("canJumpToLive", n.CanJumpToLive);
                     w.WriteString("channel", n.Channel);
                     w.WriteBoolean("autoplay", n.Autoplay);
+                    w.WriteString("listenOn", n.ListenOn);
                     w.WriteEndObject();
                 }
                 else w.WriteNull("nowPlaying");

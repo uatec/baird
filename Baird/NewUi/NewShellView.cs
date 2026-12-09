@@ -249,9 +249,20 @@ namespace Baird.NewUi
             radio.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Relative);
             Shell.Motion.Animate(radio, Shell.Motion.Med);
             _shell.Stage.Children.Insert(0, radio);
+            // On the Sonos: "Playing on Living Room", and the hint offers the way back; on the TV it offers the Sonos when it can.
             void RefreshRadio() => radio.Update(
                 playback.Current is { Kind: "live", Channel: { } rc } && playback.IsAudioOnly && !playback.IsLoading && playback.Failure == null ? rc : null,
-                _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle);
+                _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle,
+                playingOn: playback.Output == AudioOutput.Sonos ? playback.Speaker?.Room : null,
+                hint: playback.Output == AudioOutput.Sonos ? "Listen on the TV" : playback.CanListenOnSonos ? $"Listen on {playback.Speaker!.Room}" : null);
+            playback.Notice += m => _ctx.Toast(m);
+            // The Sonos, found in the background (never holding up startup): until then, or if there is none, no Sonos options show.
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                var speaker = await Baird.Services.Sonos.SonosDiscovery.FindAsync(config["SONOS_HOST"], TimeSpan.FromSeconds(3));
+                if (speaker == null) return;
+                Dispatcher.UIThread.Post(() => { playback.Speaker = speaker; RefreshRadio(); });
+            });
             var promptText = new TextBlock { FontSize = 28, FontWeight = FontWeight.SemiBold, Foreground = Baird.NewUi.Theme.T.FocusInk };
             var prompt = new Border
             {

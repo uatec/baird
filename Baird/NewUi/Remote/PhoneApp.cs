@@ -371,7 +371,8 @@ namespace Baird.NewUi.Remote
             {
                 var channel = card.Channel;
                 return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, channel != null ? $"{channel.Name} · {channel.Number}" : null,
-                    Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name);
+                    Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name,
+                    ListenOn: s.ListenOn);
             }
             var now = _now();
             var show = ShowOf(s);
@@ -379,7 +380,7 @@ namespace Baird.NewUi.Remote
             var youTube = IsYouTube(card);
             return new NowPlayingInfo(youTube ? "youtube" : "vod", PlayingRef(card, show, episode), SubtitleOf(card, show, episode, youTube, now),
                 s.Remaining is { } left ? Clock(now + left) : null, s.SubtitlesOn, audio, CanStartOver: true, CanJumpToLive: false, null,
-                Autoplay: _nowPlaying.Autoplay);
+                Autoplay: _nowPlaying.Autoplay, ListenOn: s.ListenOn);
         }
 
         /// <summary>

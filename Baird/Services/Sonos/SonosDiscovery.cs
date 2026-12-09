@@ -20,18 +20,18 @@ namespace Baird.Services.Sonos
                 cts.CancelAfter(timeout);
                 var host = string.IsNullOrWhiteSpace(configuredHost) ? null : configuredHost.Trim();
                 string? location = host != null ? $"http://{host}:1400/xml/device_description.xml" : await SearchAsync(cts.Token);
-                if (location == null) return null;
+                if (location == null) { Console.WriteLine("[Sonos] none found"); return null; }
                 host ??= new Uri(location).Host;
 
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
                 var xml = await http.GetStringAsync(location, cts.Token);
                 var room = RoomFrom(xml) ?? host;
-                Console.WriteLine($"[Sonos] Found {room} at {host}");
+                Console.WriteLine($"[Sonos] found {room} at {host}");
                 return new SonosSpeaker(host, room);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Sonos] Discovery failed: {ex.Message}");
+                Console.WriteLine($"[Sonos] none found ({ex.Message})");
                 return null;
             }
         }

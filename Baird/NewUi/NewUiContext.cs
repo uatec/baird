@@ -172,7 +172,10 @@ namespace Baird.NewUi
 
         private HomeCard? _nowPlaying;
 
-        /// <summary>What's playing, as a card (badge "playing"), for the front of Home's first row; null when nothing plays.</summary>
+        /// <summary>
+        /// What's playing, as a card (badge "playing"), for the front of Home's first row; null when nothing plays. While the sound is
+        /// on the Sonos it names the speaker's room (<see cref="HomeCard.PlayingOn"/>).
+        /// </summary>
         public HomeCard? NowPlaying
         {
             get
@@ -180,7 +183,9 @@ namespace Baird.NewUi
                 var cur = Playback.Current;
                 if (cur == null || _nowPlaying == null) return null;
                 if (cur.Kind == "live" ? _nowPlaying.Channel?.Id != cur.Channel?.Id : _nowPlaying.Id != cur.ItemId) return null;
-                return _nowPlaying.Kind == CardKind.Channel ? _nowPlaying with { Programme = Programme ?? _nowPlaying.Programme, Sublabel = Programme?.Title ?? _nowPlaying.Sublabel } : _nowPlaying;
+                var on = Playback.Output == AudioOutput.Sonos ? Playback.Speaker?.Room : null;
+                if (_nowPlaying.Kind != CardKind.Channel) return on == null ? _nowPlaying : _nowPlaying with { PlayingOn = on };
+                return _nowPlaying with { Programme = Programme ?? _nowPlaying.Programme, Sublabel = Programme?.Title ?? _nowPlaying.Sublabel, PlayingOn = on };
             }
         }
 

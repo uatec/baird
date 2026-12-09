@@ -279,8 +279,8 @@ namespace Baird.NewUi.Screens
     }
 
     /// <summary>
-    /// Hold OK while watching: actions for what's playing, in a glass panel from the right. Subtitles first (used most);
-    /// Audio; Start over (on demand); This channel's schedule (live).
+    /// Hold OK while watching: actions for what's playing, in a glass panel from the right. Listen on the Sonos (or back on the TV)
+    /// first when on offer; then Subtitles (used most); Audio; Start over (on demand); This channel's schedule (live).
     /// </summary>
     public sealed class ActionsPanel : IScreen
     {
@@ -320,8 +320,14 @@ namespace Baird.NewUi.Screens
         {
             var p = _ctx.Playback;
             _items.Clear();
-            _items.Add((p.SubtitlesOn ? "Subtitles off" : "Subtitles on", p.ToggleSubtitles));
-            _items.Add(("Next audio track", () => _ctx.Toast(_ctx.CycleAudio() ?? "There's only one audio track")));
+            // The Sonos first, when it's on offer: it is why you'd hold OK on the radio. On the Sonos mpv is stopped, so it has no subtitles or tracks.
+            if (p.CanListenOnSonos) _items.Add(($"Listen on {p.Speaker!.Room}", () => _ = p.ListenOnSonosAsync()));
+            if (p.Output == AudioOutput.Sonos) _items.Add(("Listen on the TV", p.ListenOnTv));
+            else
+            {
+                _items.Add((p.SubtitlesOn ? "Subtitles off" : "Subtitles on", p.ToggleSubtitles));
+                _items.Add(("Next audio track", () => _ctx.Toast(_ctx.CycleAudio() ?? "There's only one audio track")));
+            }
             if (p.Current?.Kind == "vod") _items.Add(("Start over", p.StartOver));
             if (p.Current?.Kind == "live") _items.Add(("This channel's schedule", _openGuide));
             Draw();

@@ -14,7 +14,12 @@ namespace Baird.Tests.NewUi
         private static readonly DateTimeOffset Noon = new(2026, 10, 28, 12, 0, 0, TimeSpan.Zero);
         private static readonly Channel Radio = new("r2", "702", "BBC Radio 2", null, "http://tvh/702");
 
-        private static string[] Texts(Control c) => c.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text ?? "").ToArray();
+        private static string[] Texts(Control c) => c.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.GetSelfAndVisualAncestors().TakeWhile(v => v != c).All(v => v.IsVisible)).Select(Said).ToArray();
+
+        /// <summary>A text block's words, whether plain or in runs (a coloured dot and its words).</summary>
+        private static string Said(TextBlock t) =>
+            t.Inlines is { Count: > 0 } runs ? string.Concat(runs.OfType<Avalonia.Controls.Documents.Run>().Select(r => r.Text)) : t.Text ?? "";
 
         [AvaloniaFact]
         public void Shows_the_channel_and_what_is_on_with_its_progress()
@@ -69,6 +74,30 @@ namespace Baird.Tests.NewUi
             Assert.Contains("Kiss", texts);
             Assert.DoesNotContain("No programme information", texts);
             Assert.DoesNotContain("  ·  Kiss", texts);
+        }
+
+        [AvaloniaFact]
+        public void Radio_card_says_where_it_is_playing()
+        {
+            var card = new RadioCard();
+            card.Update(Radio, null, Noon, playingOn: "Living Room");
+            Assert.Contains("● Playing on Living Room", Texts(card));
+            card.Update(Radio, null, Noon);
+            Assert.DoesNotContain("● Playing on Living Room", Texts(card));
+        }
+
+        [AvaloniaFact]
+        public void Radio_card_hints_hold_ok()
+        {
+            var card = new RadioCard();
+            card.Update(Radio, null, Noon, hint: "Listen on Living Room");
+            var texts = Texts(card);
+            Assert.Contains("Hold OK", texts);
+            Assert.Contains("Listen on Living Room", texts);
+            card.Update(Radio, null, Noon, hint: null);
+            texts = Texts(card);
+            Assert.DoesNotContain("Hold OK", texts);
+            Assert.DoesNotContain("Listen on Living Room", texts);
         }
     }
 }

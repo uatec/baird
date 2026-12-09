@@ -25,10 +25,11 @@ namespace Baird.NewUi.Playback
         public const int UnknownLimit = 3;
 
         /// <param name="unknownStreak">Polls running, this one included, that got no answer.</param>
+        /// <param name="paused">Baird paused it: a Sonos may report a paused radio stream as stopped, so stopped is not news then.</param>
         /// <returns>True when it stopped, plays something other than what Baird gave it, or hasn't answered <see cref="UnknownLimit"/> times running.</returns>
-        public static bool ShouldStop(SonosState state, string? uri, string expectedUri, int unknownStreak) => state switch
+        public static bool ShouldStop(SonosState state, string? uri, string expectedUri, int unknownStreak, bool paused = false) => state switch
         {
-            SonosState.Stopped => true,
+            SonosState.Stopped => !paused,
             SonosState.Unknown => unknownStreak >= UnknownLimit,
             _ => uri != null && System.Net.WebUtility.HtmlDecode(uri) != System.Net.WebUtility.HtmlDecode(expectedUri),
         };
@@ -331,7 +332,7 @@ namespace Baird.NewUi.Playback
                     // A station change or a hand-over meanwhile: this answer is about what played before.
                     if (generation != _generation || !OnSonos) { _unknownStreak = 0; return; }
                     _unknownStreak = state == SonosState.Unknown ? _unknownStreak + 1 : 0;
-                    if (!SonosWatch.ShouldStop(state, expected == null ? null : uri, expected ?? "", _unknownStreak)) return;
+                    if (!SonosWatch.ShouldStop(state, expected == null ? null : uri, expected ?? "", _unknownStreak, IsPaused)) return;
                     Console.WriteLine($"[Playback] {Speaker?.Room} is {state}{(uri != null ? $" with {uri}" : "")}: stopped elsewhere.");
                     _unknownStreak = 0;
                     SpeakerStoppedElsewhere();

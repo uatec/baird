@@ -24,8 +24,15 @@ namespace Baird.NewUi.Screens
         private readonly Border _fill = new() { Height = 6, CornerRadius = new CornerRadius(3), Background = T.Text, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly Border _bar = new() { Height = 6, CornerRadius = new CornerRadius(3), Background = T.Pill, Width = 980, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly Border _back = new() { Background = Brushes.Black };
+        // Where the sound is, when not the TV: "● Playing on Living Room" (a green dot), under the channel line.
+        private readonly TextBlock _playingOnText = new() { FontSize = T.Small, FontWeight = FontWeight.SemiBold, Foreground = T.Text };
+        private readonly Border _playingOn = new() { Background = T.Pill, CornerRadius = new CornerRadius(999), Padding = new Thickness(16, 6), HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
+        // Bottom left, quiet: "[Hold OK] Listen on Living Room" (the actions panel's first item).
+        private readonly TextBlock _hintText = new() { FontSize = T.Small, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center };
+        private readonly StackPanel _hint;
         private readonly StackPanel _row, _text;
         private string? _logoFor;
+        private bool _compact;
 
         public RadioCard()
         {
@@ -36,7 +43,26 @@ namespace Baird.NewUi.Screens
             {
                 Spacing = 14,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { _channel, _title, _times, new Border { Height = 4 }, _bar, new Border { Height = 8 }, _synopsis },
+                Children = { _channel, _playingOn, _title, _times, new Border { Height = 4 }, _bar, new Border { Height = 8 }, _synopsis },
+            };
+            _playingOn.Child = _playingOnText;
+            _hint = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 14,
+                IsVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(T.SafeX + 40, 0, 0, 72),
+                Children =
+                {
+                    new Border
+                    {
+                        BorderBrush = T.Text3, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 3),
+                        Child = new TextBlock { Text = "Hold OK", FontSize = T.Small - 4, FontWeight = FontWeight.SemiBold, Foreground = T.Text2 },
+                    },
+                    _hintText,
+                },
             };
             Children.Add(_back);
             Children.Add(_row = new StackPanel
@@ -48,12 +74,15 @@ namespace Baird.NewUi.Screens
                 Margin = new Thickness(T.SafeX + 40, 0, T.SafeX, 0),
                 Children = { _logoBox, _text },
             });
+            Children.Add(_hint);
         }
 
         /// <summary>Scaled into the guide's small preview frame: just a big logo, centred (the guide names the channel itself).</summary>
         public void SetCompact(bool compact)
         {
             _text.IsVisible = !compact;
+            _compact = compact;
+            _hint.IsVisible = !compact && _hintText.Text is { Length: > 0 };
             _logoBox.Width = compact ? 1300 : 360;
             _logoBox.Height = compact ? 680 : 360;
             _row.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
@@ -61,10 +90,20 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>Shown while a radio channel plays; null hides it.</summary>
-        public void Update(Channel? channel, Programme? now, DateTimeOffset at, string? song = null)
+        /// <param name="playingOn">The speaker's room while the sound is on it (a pill under the channel line); null on the TV.</param>
+        /// <param name="hint">What holding OK offers ("Listen on Living Room"), bottom left; null for none.</param>
+        public void Update(Channel? channel, Programme? now, DateTimeOffset at, string? song = null, string? playingOn = null, string? hint = null)
         {
             IsVisible = channel != null;
             if (channel == null) return;
+            _playingOn.IsVisible = playingOn != null;
+            _playingOnText.Inlines = playingOn == null ? null : new Avalonia.Controls.Documents.InlineCollection
+            {
+                new Avalonia.Controls.Documents.Run("●") { Foreground = T.Ready },
+                new Avalonia.Controls.Documents.Run($" Playing on {playingOn}"),
+            };
+            _hintText.Text = hint;
+            _hint.IsVisible = hint != null && !_compact;
             var numbered = !string.IsNullOrEmpty(channel.Number) && channel.Number != "0";
             _channel.Text = numbered ? $"{channel.Number}  ·  {channel.Name}" : channel.Name;
             var station = channel.Id.StartsWith(Baird.Services.RadioBrowserService.IdPrefix, StringComparison.Ordinal);

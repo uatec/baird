@@ -1015,6 +1015,10 @@
     audio.hidden = !shown || shown.audio == null;
     audio.querySelector("span").textContent = shown && shown.audio != null ? shown.audio : "";
     $("np-startover").hidden = !shown || !shown.canStartOver;
+    // "Listen on Living Room" / "Listen on the TV", as the TV's hold-OK menu offers it.
+    const output = $("np-output");
+    output.hidden = !shown || shown.listenOn == null;
+    output.textContent = shown && shown.listenOn != null ? shown.listenOn : "";
     $("np-stop").hidden = !shown;
     $("np-buttons").hidden = !Array.from($("np-buttons").children).some(b => !b.hidden);
 
@@ -1155,6 +1159,7 @@
   npButton("np-subs", () => send({ t: "subtitles" }));
   npButton("np-audio", () => send({ t: "audio" }));
   npButton("np-startover", () => send({ t: "startover" }));
+  npButton("np-output", () => send({ t: "output" }));
   npButton("np-stop", () => send({ t: "stop" }));
   $("np-back").addEventListener("click", goBack);
   swipesBack(npPane, () => !!np);

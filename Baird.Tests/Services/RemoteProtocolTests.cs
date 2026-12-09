@@ -173,6 +173,7 @@ namespace Baird.Tests.Services
             Assert.Equal(new StartOverCommand(), RemoteProtocol.Parse("""{"t":"startover"}"""));
             Assert.Equal(new StopCommand(), RemoteProtocol.Parse("""{"t":"stop"}"""));
             Assert.Equal(new JumpToLiveCommand(), RemoteProtocol.Parse("""{"t":"live"}"""));
+            Assert.Equal(new OutputCommand(), RemoteProtocol.Parse("""{"t":"output"}"""));
             Assert.Equal(new NowPlayingRequest(4), RemoteProtocol.Parse("""{"t":"nowplaying","id":4}"""));
             Assert.Null(RemoteProtocol.Parse("""{"t":"nowplaying"}"""));          // no id
             Assert.Null(RemoteProtocol.Parse("""{"t":"nowplaying","id":"4"}"""));
@@ -207,6 +208,11 @@ namespace Baird.Tests.Services
             Assert.True(n.GetProperty("canJumpToLive").GetBoolean());
             Assert.Equal("Channel 4", n.GetProperty("channel").GetString());
             Assert.False(n.GetProperty("autoplay").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, n.GetProperty("listenOn").ValueKind); // not offered
+
+            var radio = new NowPlayingInfo("live", "r", null, null, null, null, false, false, "BBC Radio 2", ListenOn: "Listen on Living Room");
+            using var r = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("BBC Radio 2", null, false, null, NowPlaying: radio)));
+            Assert.Equal("Listen on Living Room", r.RootElement.GetProperty("nowPlaying").GetProperty("listenOn").GetString());
 
             var offered = new NowPlayingInfo("vod", null, null, null, null, "English", true, false, null, Autoplay: true);
             using var vod = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("Loki", null, false, null, NowPlaying: offered)));

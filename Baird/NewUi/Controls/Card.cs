@@ -226,6 +226,7 @@ namespace Baird.NewUi.Controls
                 _decor.Children.Add(new TextBlock { Text = data.Label, FontSize = 22, FontWeight = FontWeight.SemiBold, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(16, 0, 16, 30) });
             }
             if (provider == null && Badge(data) is { } pill) _decor.Children.Add(pill);
+            if (data.PlayingOn is { } room) _decor.Children.Add(PlayingOnBadge(room, data.Kind == CardKind.Channel));
             if (provider == null && data.Badge == "watched")
                 _decor.Children.Add(new Border
                 {
@@ -354,6 +355,27 @@ namespace Baird.NewUi.Controls
 
         /// <summary>A neighbour of the lit card dims, so the lit one is unmistakable.</summary>
         public bool Dimmed { set => _dim.Opacity = value && !_lit ? 0.45 : 0; }
+
+        /// <summary>Where the sound is playing, bottom left: a small dark badge with a green dot and the room ("Living Room"). Over a channel tile it sits above the channel's name.</summary>
+        private static Border PlayingOnBadge(string room, bool overName) => new()
+        {
+            Background = new SolidColorBrush(Color.Parse("#CC000000")),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(12, 4),
+            Margin = new Thickness(12, 0, 12, overName ? 62 : 12),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new Avalonia.Controls.Shapes.Ellipse { Width = 10, Height = 10, Fill = T.Ready, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = room, FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = T.Text },
+                },
+            },
+        };
 
         private static Border Pill(string text, IBrush back, IBrush fore, HorizontalAlignment h) => new()
         {

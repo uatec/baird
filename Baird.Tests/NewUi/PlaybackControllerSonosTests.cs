@@ -14,7 +14,7 @@ namespace Baird.Tests.NewUi
 {
     public class PlaybackControllerSonosTests
     {
-        private sealed class FakeSpeaker : ISonosSpeaker
+        internal sealed class FakeSpeaker : ISonosSpeaker
         {
             public readonly List<string> Calls = new();
             public bool Answers = true;
@@ -407,6 +407,26 @@ namespace Baird.Tests.NewUi
         public void Sonos_watch_decides_when_the_speaker_has_moved_on(SonosState state, string? uri, int unknownStreak, bool stop)
         {
             Assert.Equal(stop, SonosWatch.ShouldStop(state, uri, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701", unknownStreak));
+        }
+
+        [Fact]
+        public void Sonos_watch_ignores_stopped_while_paused()
+        {
+            // A Sonos may report a paused radio stream as STOPPED: paused by Baird, that is not "stopped elsewhere".
+            Assert.False(SonosWatch.ShouldStop(SonosState.Stopped, "x-rincon-mp3radio://h:1/s", "x-rincon-mp3radio://h:1/s", 0, paused: true));
+            Assert.True(SonosWatch.ShouldStop(SonosState.Playing, "x-sonos-spotify:x", "x-rincon-mp3radio://h:1/s", 0, paused: true)); // something else on
+        }
+
+        [Fact]
+        public async Task A_paused_sonos_reporting_stopped_stays_on_the_sonos()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            c.TogglePause();
+            Assert.True(c.IsPaused);
+            s.Reports = (SonosState.Stopped, s.LastUri);
+            await c.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.NotNull(c.Current);
         }
 
         [Fact]

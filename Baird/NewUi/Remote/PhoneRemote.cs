@@ -11,9 +11,10 @@ namespace Baird.NewUi.Remote
     /// <summary>
     /// What Now playing's buttons do on the TV (on the UI thread). <paramref name="CycleAudio"/> returns the new track's label, or null
     /// when there is only one. <paramref name="Skip"/> seeks relative to where the TV is (the TV's own ↺10 / 30↻).
+    /// <paramref name="SwitchOutput"/> moves the sound to the Sonos or back to the TV (the hold-OK menu's "Listen on …").
     /// </summary>
     public sealed record NowPlayingControls(Action ToggleSubtitles, Func<string?> CycleAudio, Action StartOver, Action Stop, Action JumpToLive,
-        Action<TimeSpan> Skip);
+        Action<TimeSpan> Skip, Action SwitchOutput);
 
     /// <summary>
     /// A phone used as Baird's remote: its keys become the same key presses as the physical remote's, its keyboard types into the
@@ -89,6 +90,7 @@ namespace Baird.NewUi.Remote
                 case StopCommand: controls.Stop(); break;
                 case JumpToLiveCommand: controls.JumpToLive(); break;
                 case SkipCommand s: controls.Skip(TimeSpan.FromSeconds(s.Seconds)); break;
+                case OutputCommand: controls.SwitchOutput(); break;
             }
         }
 
