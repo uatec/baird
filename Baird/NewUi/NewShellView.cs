@@ -256,13 +256,20 @@ namespace Baird.NewUi
                 playingOn: playback.Output == AudioOutput.Sonos ? playback.Speaker?.Room : null,
                 hint: playback.Output == AudioOutput.Sonos ? "Listen on the TV" : playback.CanListenOnSonos ? $"Listen on {playback.Speaker!.Room}" : null);
             playback.Notice += m => _ctx.Toast(m);
-            // The Sonos, found in the background (never holding up startup): until then, or if there is none, no Sonos options show.
-            _ = System.Threading.Tasks.Task.Run(async () =>
-            {
-                var speaker = await Baird.Services.Sonos.SonosDiscovery.FindAsync(config["SONOS_HOST"], TimeSpan.FromSeconds(3));
-                if (speaker == null) return;
-                Dispatcher.UIThread.Post(() => { playback.Speaker = speaker; RefreshRadio(); });
-            });
+            // The Sonos, looked for in the background (never holding up startup) until found, and again when a radio station starts:
+            // until then no Sonos options show.
+            var sonosFinder = new SonosFinder(
+                () =>
+                {
+                    // The look runs on the pool; its answer comes back on the UI thread (the finder's timers are the dispatcher's).
+                    var answer = new System.Threading.Tasks.TaskCompletionSource<Baird.Services.Sonos.ISonosSpeaker?>();
+                    _ = System.Threading.Tasks.Task.Run(() => Baird.Services.Sonos.SonosDiscovery.FindAsync(config["SONOS_HOST"], TimeSpan.FromSeconds(3)))
+                        .ContinueWith(t => Dispatcher.UIThread.Post(() => answer.SetResult(t.IsCompletedSuccessfully ? t.Result : null)));
+                    return answer.Task;
+                },
+                timers, () => DateTimeOffset.UtcNow, speaker => Dispatcher.UIThread.Post(() => playback.Speaker = speaker), Console.WriteLine);
+            playback.Loaded += () => { if (playback.IsAudioOnly && playback.Speaker == null) sonosFinder.Nudge(); };
+            sonosFinder.Start();
             var promptText = new TextBlock { FontSize = 28, FontWeight = FontWeight.SemiBold, Foreground = Baird.NewUi.Theme.T.FocusInk };
             var prompt = new Border
             {

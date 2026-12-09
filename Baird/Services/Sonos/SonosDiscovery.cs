@@ -20,7 +20,7 @@ namespace Baird.Services.Sonos
                 cts.CancelAfter(timeout);
                 var host = string.IsNullOrWhiteSpace(configuredHost) ? null : configuredHost.Trim();
                 string? location = host != null ? $"http://{host}:1400/xml/device_description.xml" : await SearchAsync(cts.Token);
-                if (location == null) { Console.WriteLine("[Sonos] none found"); return null; }
+                if (location == null) return null;
                 host ??= new Uri(location).Host;
 
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
@@ -31,7 +31,8 @@ namespace Baird.Services.Sonos
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Sonos] none found ({ex.Message})");
+                // Said once by SonosFinder, not at every look.
+                _ = ex;
                 return null;
             }
         }

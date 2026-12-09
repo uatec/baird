@@ -73,7 +73,13 @@ namespace Baird.NewUi.Playback
         private const int MaxQuickDrops = 3;
 
         /// <summary>The Sonos to offer for sound-only streams; null when none is set up.</summary>
-        public ISonosSpeaker? Speaker { get; set; }
+        public ISonosSpeaker? Speaker
+        {
+            get => _speaker;
+            // Found after startup: what's on offer (Listen on Living Room) changes, so the screens and phones are told.
+            set { if (ReferenceEquals(_speaker, value)) return; _speaker = value; Changed?.Invoke(); }
+        }
+        private ISonosSpeaker? _speaker;
         /// <summary>Where the sound is playing. On the Sonos, mpv is stopped and the speaker fetches the stream itself.</summary>
         public AudioOutput Output { get; private set; }
         private bool OnSonos => Output == AudioOutput.Sonos;
