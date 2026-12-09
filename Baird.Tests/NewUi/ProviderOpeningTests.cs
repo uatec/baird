@@ -165,20 +165,22 @@ namespace Baird.Tests.NewUi
         [InlineData("itvx")]
         [InlineData("channel4")]
         [InlineData("prime")]
-        public void Each_opening_lasts_as_long_as_its_sound_is_audible(string key)
+        public void Each_sound_is_cut_to_its_openings_length(string key)
         {
-            var audible = AudibleLength(ProviderAssets.OpeningSound(key)!);
+            var (audible, length) = Loudness(ProviderAssets.OpeningSound(key)!);
             var opening = ProviderOpening.DurationOf(key);
-            Assert.InRange(Math.Abs((opening - audible).TotalMilliseconds), 0, 150);
+            Assert.InRange(Math.Abs((opening - length).TotalMilliseconds), 0, 25); // the same length
+            // audible into the opening's last moments (the real idents' own tails, then a short fade), never past its end
+            Assert.InRange(audible.TotalSeconds, opening.TotalSeconds - 0.7, opening.TotalSeconds);
         }
 
         [Theory]
-        [InlineData("netflix", 2.8)]
-        [InlineData("disney", 3.5)]
-        [InlineData("iplayer", 2.6)]
-        [InlineData("itvx", 3.0)]
-        [InlineData("channel4", 3.2)]
-        [InlineData("prime", 3.4)]
+        [InlineData("netflix", 4.0)]
+        [InlineData("disney", 4.9)]
+        [InlineData("iplayer", 3.2)]
+        [InlineData("itvx", 4.1)]
+        [InlineData("channel4", 4.8)]
+        [InlineData("prime", 5.2)]
         public void Durations_match_the_spec(string key, double seconds)
         {
             Assert.Equal(TimeSpan.FromSeconds(seconds), ProviderOpening.DurationOf(key));
@@ -485,18 +487,19 @@ namespace Baird.Tests.NewUi
             Assert.Equal(0, solo.Opening.Time); // the first frame drawn as the sound starts
             Assert.Equal(0, solo.Sounds.Stopped);
 
-            solo.Now = 3.49;
+            var end = solo.Opening.Duration.TotalSeconds;
+            solo.Now = end - 0.01;
             solo.Opening.Frame();
             Assert.Equal(0, solo.Sounds.Stopped);
             Assert.Equal(0, solo.Ended);
 
-            solo.Now = 3.5;
+            solo.Now = end;
             solo.Opening.Frame();
             Assert.Equal(1, solo.Sounds.Stopped);
             Assert.Equal(1, solo.Ended);
             Assert.DoesNotContain(solo.Opening, solo.Host.Children);
 
-            solo.Now = 4;
+            solo.Now = end + 0.5;
             solo.Opening.Frame(); // a stray frame after the end does nothing
             solo.Opening.Stop();
             Assert.Equal(1, solo.Ended);
@@ -512,7 +515,7 @@ namespace Baird.Tests.NewUi
             var missing = new Solo("netflix", soundDirectories: new[] { dir });
             missing.Start();
             Assert.Empty(missing.Sounds.Played);
-            missing.Now = 2.8;
+            missing.Now = missing.Opening.Duration.TotalSeconds;
             missing.Opening.Frame();
             Assert.Equal(1, missing.Ended); // same timing
             missing.Window.Close();
@@ -520,10 +523,10 @@ namespace Baird.Tests.NewUi
             // no pw-play to play it with
             var mute = new Solo("netflix", new PwPlaySoundPlayer(searchPath: "/nonexistent-baird-dir"));
             mute.Start();
-            mute.Now = 2.79;
+            mute.Now = mute.Opening.Duration.TotalSeconds - 0.01;
             mute.Opening.Frame();
             Assert.Equal(0, mute.Ended);
-            mute.Now = 2.8;
+            mute.Now = mute.Opening.Duration.TotalSeconds;
             mute.Opening.Frame();
             Assert.Equal(1, mute.Ended);
             mute.Window.Close();
@@ -666,9 +669,9 @@ namespace Baird.Tests.NewUi
         }
 
         /// <summary>
-        /// Where a 16-bit PCM wav stops being audible: the end of its last 25 ms window louder than -50 dBFS (RMS).
+        /// Where a 16-bit PCM wav stops being audible (the end of its last 25 ms window louder than -50 dBFS RMS), and its length.
         /// </summary>
-        internal static TimeSpan AudibleLength(string path)
+        internal static (TimeSpan Audible, TimeSpan Length) Loudness(string path)
         {
             var bytes = System.IO.File.ReadAllBytes(path);
             Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
@@ -695,7 +698,7 @@ namespace Baird.Tests.NewUi
                 var rms = Math.Sqrt(sum / n) / 32768;
                 if (rms > Math.Pow(10, -50 / 20.0)) lastLoud = w;
             }
-            return TimeSpan.FromSeconds((lastLoud + 1) * (double)window / rate);
+            return (TimeSpan.FromSeconds((lastLoud + 1) * (double)window / rate), TimeSpan.FromSeconds(frames / (double)rate));
         }
 
         /// <summary>A named part of an opening (its Name, as the builders give it).</summary>
@@ -711,6 +714,84 @@ namespace Baird.Tests.NewUi
             solo.Opening.Seek(seconds);
             solo.Window.UpdateLayout();
             return solo;
+        }
+
+        [Fact]
+        public void The_warp_maps_tightened_times_onto_the_longer_ones()
+        {
+            var anchors = new[] { (0.0, 0.1), (1.0, 2.1), (2.0, 2.6) };
+            Assert.Equal(0.1, ProviderOpening.Warp(anchors, 0), 9); // anchors land exactly
+            Assert.Equal(2.1, ProviderOpening.Warp(anchors, 1.0), 9);
+            Assert.Equal(1.1, ProviderOpening.Warp(anchors, 0.5), 9); // linear between them
+            Assert.Equal(2.35, ProviderOpening.Warp(anchors, 1.5), 9);
+            Assert.Equal(2.9, ProviderOpening.Warp(anchors, 2.3), 9); // past the last: at the real pace (slope 1)
+            Assert.Equal(-0.1, ProviderOpening.Warp(anchors, -0.2), 9); // before the first, likewise
+        }
+
+        [Theory]
+        [InlineData("netflix", 2.8)]
+        [InlineData("disney", 3.5)]
+        [InlineData("iplayer", 2.6)]
+        [InlineData("itvx", 3.0)]
+        [InlineData("channel4", 3.2)]
+        [InlineData("prime", 3.4)]
+        public void Each_warp_ends_the_tightened_opening_at_its_longer_duration(string key, double tightened)
+        {
+            Assert.Equal(ProviderOpening.DurationOf(key).TotalSeconds, ProviderOpening.WarpOf(key)(tightened), 9);
+        }
+
+        [AvaloniaFact]
+        public void Netflix_at_3_7_is_its_closing_red_ribbon()
+        {
+            var solo = At("netflix", 3.7);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // not yet fading out
+            Assert.Equal(0, Part<Canvas>(o, "netflixN").Opacity);
+            var end = Part<Border>(o, "netflixEnd");
+            var shade = Assert.IsType<Avalonia.Media.LinearGradientBrush>(end.Background); // red light with transparent ends
+            Assert.Equal(Avalonia.Media.Color.Parse("#FF3B2F"), shade.GradientStops[2].Color);
+            Assert.Equal(0, shade.GradientStops[0].Color.A);
+            Assert.True(Seen(end) > 0.95, $"closing ribbon at {Seen(end)}");
+            // just right of centre, sweeping right and widening (3.45–3.95, unwarped)
+            var m = TransformOf(end);
+            Assert.InRange(m.M31, 20, 150);
+            Assert.InRange(m.M11, 1.0, 1.5);
+            // the burst has all but gone
+            Assert.All(o.GetLogicalDescendants().OfType<Border>().Where(c => c.Name == "netflixRibbon"), r => Assert.True(Seen(r) < 0.5, $"burst ribbon at {Seen(r)}"));
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Netflix_draws_its_diagonal_as_it_is_revealed()
+        {
+            // drawn, not just laid out: the reveal changes its clip's geometry in place, which alone doesn't redraw it
+            var solo = new Solo("netflix");
+            solo.Opening.Seek(0.1);
+            Dispatcher.UIThread.RunJobs();
+            using (Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(solo.Window)) { }
+            solo.Opening.Seek(0.62);
+            Dispatcher.UIThread.RunJobs();
+            using var frame = Avalonia.Headless.HeadlessWindowExtensions.CaptureRenderedFrame(solo.Window)!;
+            using var buffer = new Avalonia.Media.Imaging.WriteableBitmap(frame.PixelSize, frame.Dpi, Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul);
+            using (var locked = buffer.Lock())
+            {
+                frame.CopyPixels(new Avalonia.PixelRect(frame.PixelSize), locked.Address, locked.RowBytes * locked.Size.Height, locked.RowBytes);
+                // the diagonal's middle, the screen's centre (clear of both stems): lit red, not the black ground
+                var px = new byte[4];
+                System.Runtime.InteropServices.Marshal.Copy(locked.Address + 540 * locked.RowBytes + 960 * 4, px, 0, 4);
+                Assert.True(px[0] + px[1] + px[2] > 200, $"pixel {px[0]},{px[1]},{px[2]}");
+            }
+            solo.Window.Close();
+        }
+
+        [AvaloniaTheory]
+        [InlineData(3.4)]
+        [InlineData(4.0)]
+        public void Netflix_closing_ribbon_is_unseen_outside_its_moment(double seconds)
+        {
+            var solo = At("netflix", seconds);
+            Assert.Equal(0, Seen(Part<Border>(solo.Opening, "netflixEnd")));
+            solo.Window.Close();
         }
 
         [AvaloniaFact]
@@ -735,9 +816,9 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Netflix_at_2_4_is_ribbons_with_no_N()
+        public void Netflix_at_2_85_is_ribbons_with_no_N()
         {
-            var solo = At("netflix", 2.4);
+            var solo = At("netflix", 2.85);
             var o = solo.Opening;
             Assert.Equal(0, Part<Canvas>(o, "netflixN").Opacity); // the dive is over: no N, no stem
             var ribbons = o.GetLogicalDescendants().OfType<Border>().Where(c => c.Name == "netflixRibbon").ToList();
@@ -753,16 +834,16 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Disney_at_1_0_is_the_gold_arc_alone()
+        public void Disney_at_1_3_is_the_gold_arc_alone()
         {
-            var solo = At("disney", 1.0);
+            var solo = At("disney", 1.3);
             var o = solo.Opening;
             var arc = Part<Avalonia.Controls.Shapes.Path>(o, "disneyArc");
             Assert.Equal(Avalonia.Media.Color.Parse("#FFC46B"), ((Avalonia.Media.ISolidColorBrush)arc.Stroke!).Color);
             Assert.Equal(1, arc.Opacity);
             var dash = arc.StrokeDashArray![0];
             var drawn = 1 - arc.StrokeDashOffset / dash;
-            Assert.InRange(drawn, 0.5, 0.95); // drawing itself (0.10–1.50)
+            Assert.InRange(drawn, 0.5, 0.95); // drawing itself (0.13–1.90)
             Assert.Equal(0, Part<Control>(o, "disneyGlow").Opacity);
             Assert.Equal(0, Part<Control>(o, "disneySilhouette").Opacity);
             Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
@@ -771,11 +852,11 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Disney_at_3_0_is_the_silver_wordmark_on_teal()
+        public void Disney_at_4_1_is_the_silver_wordmark_on_teal()
         {
-            var solo = At("disney", 3.0);
+            var solo = At("disney", 4.1);
             var o = solo.Opening;
-            Assert.Equal(1, o.Opacity); // the fade out is 3.2–3.5
+            Assert.Equal(1, o.Opacity); // the fade out is 4.6–4.9
             Assert.Equal(1, Part<Control>(o, "disneyHaze").Opacity);
             var word = Part<Image>(o, "openingWordmark");
             Assert.Equal(1, word.Opacity);
@@ -806,14 +887,14 @@ namespace Baird.Tests.NewUi
         [AvaloniaFact]
         public void Iplayer_at_0_5_shows_white_bbc_blocks()
         {
-            var solo = At("iplayer", 0.5);
+            var solo = At("iplayer", 0.53);
             var o = solo.Opening;
             Assert.IsType<Avalonia.Media.RadialGradientBrush>(o.Background); // dark, with a purple bloom, edge to edge
             Assert.Equal(1, o.Opacity);
             var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock").ToList();
             Assert.Equal(3, blocks.Count);
             Assert.All(blocks, b => Assert.Equal(Avalonia.Media.Colors.White, ColourOf(b.Background)));
-            Assert.All(blocks, b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}")); // the C (0.29–0.59) nearly in
+            Assert.All(blocks, b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}")); // the C (0.31–0.62) nearly in
             var letters = blocks.Select(b => (TextBlock)b.Child!).ToList();
             Assert.Equal(new[] { "B", "B", "C" }, letters.Select(l => l.Text));
             Assert.All(letters, l => Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(l.Foreground)));
@@ -827,11 +908,11 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Iplayer_at_2_2_is_the_triangle_and_iplayer()
+        public void Iplayer_at_2_6_is_the_triangle_and_iplayer()
         {
-            var solo = At("iplayer", 2.2);
+            var solo = At("iplayer", 2.6);
             var o = solo.Opening;
-            Assert.Equal(1, o.Opacity); // the fade out is 2.35–2.6
+            Assert.Equal(1, o.Opacity); // the fade out is 4.5–4.8
             Assert.All(o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock"), b => Assert.Equal(0, b.Opacity));
             var triangle = Part<Avalonia.Controls.Shapes.Path>(o, "iplayerTriangle");
             Assert.Equal(1, triangle.Opacity);
@@ -850,21 +931,21 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Itvx_at_1_0_shows_x_and_eight_chevrons()
+        public void Itvx_at_1_55_shows_x_and_eight_chevrons()
         {
-            var solo = At("itvx", 1.0);
+            var solo = At("itvx", 1.55);
             var o = solo.Opening;
             Assert.IsType<Avalonia.Media.RadialGradientBrush>(o.Background); // dark teal-navy
             var lime = Avalonia.Media.Color.Parse("#DEEB52");
             var x = Part<Avalonia.Controls.Shapes.Path>(o, "itvxX");
             Assert.Equal(1, x.Opacity);
-            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(x)); // landed (0.38–0.63)
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(x)); // landed (0.90–1.17)
             Assert.Equal(lime, ColourOf(x.Stroke));
             var chevrons = o.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Polyline>().Where(c => c.Name == "itvxChevron").ToList();
             Assert.Equal(8, chevrons.Count);
             Assert.All(chevrons, c => Assert.Equal(lime, ColourOf(c.Stroke)));
             Assert.All(chevrons, c => Assert.True(c.Opacity >= 0.35, $"chevron at {c.Opacity}")); // in, pulsing
-            Assert.All(chevrons, c => Assert.InRange(TransformOf(c).M31, -1, 1)); // flown in (the last lands at 0.96)
+            Assert.All(chevrons, c => Assert.InRange(TransformOf(c).M31, -1, 1)); // flown in (the last lands at 1.52)
             Assert.Equal(4, chevrons.Count(c => c.Bounds.Center.X < 960));
             Assert.Equal(0, Part<Control>(o, "itvxTwinkle").Opacity);
             Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
@@ -872,11 +953,11 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Itvx_at_2_5_is_the_wordmark()
+        public void Itvx_at_3_45_is_the_wordmark()
         {
-            var solo = At("itvx", 2.5);
+            var solo = At("itvx", 3.45);
             var o = solo.Opening;
-            Assert.Equal(1, o.Opacity); // the fade out is 2.7–3.0
+            Assert.Equal(1, o.Opacity); // the fade out is 3.8–4.1
             var word = Part<Image>(o, "openingWordmark");
             Assert.Equal(1, word.Opacity);
             Assert.Equal(0, Part<Control>(o, "itvxX").Opacity);
@@ -890,15 +971,15 @@ namespace Baird.Tests.NewUi
         private static readonly string[] Channel4Colours = { "#1F3A93", "#7B2CBF", "#F4C20D", "#8ECAE6", "#E63946", "#2EC4B6" };
 
         [AvaloniaFact]
-        public void Channel4_at_1_0_shows_four_coloured_blocks()
+        public void Channel4_at_1_9_shows_four_coloured_blocks()
         {
-            var solo = At("channel4", 1.0);
+            var solo = At("channel4", 1.9);
             var o = solo.Opening;
             Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
             Assert.Equal(1, o.Opacity);
             var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "channel4Block").ToList();
             Assert.Equal(6, blocks.Count);
-            // one by one every 0.26 s from 0.05: four are in, the fifth (1.09) and sixth (1.35) not yet
+            // one by one, ~0.49 s apart from 0.10: four are in, the fifth (2.05) and sixth (2.53) not yet
             Assert.All(blocks.Take(4), b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}"));
             Assert.All(blocks.Skip(4), b => Assert.Equal(0, b.Opacity));
             Assert.Equal(Channel4Colours.Select(Avalonia.Media.Color.Parse), blocks.Select(b => ColourOf(b.Background)));
@@ -908,11 +989,11 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Channel4_at_2_5_is_a_green_4()
+        public void Channel4_at_4_1_is_a_green_4()
         {
-            var solo = At("channel4", 2.5);
+            var solo = At("channel4", 4.1);
             var o = solo.Opening;
-            Assert.Equal(1, o.Opacity); // the fade out is 2.9–3.2
+            Assert.Equal(1, o.Opacity); // the fade out is 4.5–4.8
             var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "channel4Block").ToList();
             Assert.Equal(6, blocks.Count);
             var green = Avalonia.Media.Color.Parse("#AAFF89");
@@ -930,9 +1011,9 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Prime_at_0_9_is_blue_arcs()
+        public void Prime_at_1_25_is_blue_arcs()
         {
-            var solo = At("prime", 0.9);
+            var solo = At("prime", 1.25);
             var o = solo.Opening;
             Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
             var arcs = o.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Path>().Where(a => a.Name == "primeArc").ToList();
@@ -942,7 +1023,7 @@ namespace Baird.Tests.NewUi
                 var stroke = Assert.IsType<Avalonia.Media.LinearGradientBrush>(a.Stroke);
                 Assert.Equal(new[] { "#0A3FB8", "#1A7BFF", "#0B1F4D" }.Select(Avalonia.Media.Color.Parse), stroke.GradientStops.Select(s => s.Color));
             });
-            // each turns in its own layer (clipped to the stage, as the mockup's svgs): all swept in (the last from 0.55), the first at rest;
+            // each turns in its own layer (clipped to the stage, as the mockup's svgs): all swept in (the last from 0.77), the first at rest;
             // each fades by its stroke's brush, the layers staying opaque (no offscreen layer per arc)
             var layers = arcs.Select(a => (Control)a.Parent!).ToList();
             Assert.Equal(1, Part<Control>(o, "primeArcs").Opacity);
@@ -957,15 +1038,15 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Prime_at_2_5_is_the_wordmark_on_black()
+        public void Prime_at_3_9_is_the_wordmark_on_black()
         {
-            var solo = At("prime", 2.5);
+            var solo = At("prime", 3.9);
             var o = solo.Opening;
-            Assert.Equal(1, o.Opacity); // the fade out is 3.1–3.4
+            Assert.Equal(1, o.Opacity); // the fade out is 4.9–5.2
             Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
             var word = Part<Image>(o, "openingWordmark");
             Assert.Equal(1, word.Opacity);
-            Assert.Equal(0, Seen(Part<Control>(o, "primeField"))); // a hard cut at 1.98: no blue, no smile, no arcs
+            Assert.Equal(0, Seen(Part<Control>(o, "primeField"))); // a hard cut at 3.0: no blue, no smile, no arcs
             Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
             Assert.Equal(0, Part<Control>(o, "primeArcs").Opacity);
             var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;

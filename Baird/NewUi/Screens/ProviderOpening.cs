@@ -92,14 +92,62 @@ namespace Baird.NewUi.Screens
         /// <summary>How long each space's opening runs, start to gone (the sounds are cut to the same lengths).</summary>
         public static TimeSpan DurationOf(string key) => key switch
         {
-            "netflix" => TimeSpan.FromSeconds(2.8),
-            "disney" => TimeSpan.FromSeconds(3.5),
-            "iplayer" => TimeSpan.FromSeconds(2.6),
-            "itvx" => TimeSpan.FromSeconds(3.0),
-            "channel4" => TimeSpan.FromSeconds(3.2),
-            "prime" => TimeSpan.FromSeconds(3.4),
+            "netflix" => TimeSpan.FromSeconds(4.0),
+            "disney" => TimeSpan.FromSeconds(4.9),
+            "iplayer" => TimeSpan.FromSeconds(3.2),
+            "itvx" => TimeSpan.FromSeconds(4.1),
+            "channel4" => TimeSpan.FromSeconds(4.8),
+            "prime" => TimeSpan.FromSeconds(5.2),
             _ => TimeSpan.FromSeconds(0.9),
         };
+
+        /// <summary>
+        /// Each opening's pace: anchors (tightened time → its time here) from the approved longer mockup's <c>WARP</c>
+        /// (docs/superpowers/specs/2026-12-09-cinematic-openings/gen_mockup_long.py). Its builder is written on the tightened
+        /// timings (the first mockup's) and puts every key time through these, so each follows the real ident's own pace.
+        /// </summary>
+        private static readonly (double Tight, double Long)[] NetflixPace = { (0, 0), (0.39, 0.39), (1.7, 1.8), (2.15, 2.3), (2.75, 3.6), (2.8, 4.0) };
+        private static readonly (double Tight, double Long)[] DisneyPace = { (0, 0), (1.5, 1.9), (2.25, 2.7), (2.6, 3.25), (3.2, 4.6), (3.5, 4.9) };
+        private static readonly (double Tight, double Long)[] IplayerPace = { (0, 0), (1.9, 2.0), (2.35, 2.9), (2.6, 3.2) };
+        private static readonly (double Tight, double Long)[] ItvxPace =
+            { (0, 0.1), (0.35, 0.6), (0.38, 0.9), (0.85, 1.4), (1.6, 2.2), (1.9, 2.45), (1.95, 2.5), (2.25, 3.0), (2.7, 3.8), (3.0, 4.1) };
+        private static readonly (double Tight, double Long)[] Channel4Pace = { (0, 0), (0.05, 0.1), (1.6, 3.0), (1.75, 3.45), (2.2, 3.85), (2.35, 3.95), (2.9, 4.5), (3.2, 4.8) };
+        private static readonly (double Tight, double Long)[] PrimePace = { (0, 0), (1.0, 1.4), (1.35, 1.9), (1.9, 2.9), (1.98, 3.0), (3.1, 4.9), (3.4, 5.2) };
+
+        /// <summary>
+        /// A tightened time <paramref name="t"/> on the longer timeline: linear between <paramref name="anchors"/> (ascending
+        /// tightened times), at the real pace (slope 1) before the first and past the last, as the mockup's <c>W()</c>. A span
+        /// [a, a + d] becomes [Warp(a), Warp(a + d)].
+        /// </summary>
+        internal static double Warp((double Tight, double Long)[] anchors, double t)
+        {
+            if (t <= anchors[0].Tight) return anchors[0].Long + (t - anchors[0].Tight);
+            for (var i = 1; i < anchors.Length; i++)
+            {
+                if (t > anchors[i].Tight) continue;
+                var (t0, l0) = anchors[i - 1];
+                var (t1, l1) = anchors[i];
+                return l0 + (t - t0) * (l1 - l0) / (t1 - t0);
+            }
+            var (tl, ll) = anchors[^1];
+            return ll + (t - tl);
+        }
+
+        /// <summary>The space's warp (tightened time → its time here); unwarped for a space without an opening of its own.</summary>
+        internal static Func<double, double> WarpOf(string key)
+        {
+            var anchors = key switch
+            {
+                "netflix" => NetflixPace,
+                "disney" => DisneyPace,
+                "iplayer" => IplayerPace,
+                "itvx" => ItvxPace,
+                "channel4" => Channel4Pace,
+                "prime" => PrimePace,
+                _ => null,
+            };
+            return anchors == null ? t => t : t => Warp(anchors, t);
+        }
 
         public ProviderOpening(ProviderSkin skin, ISoundPlayer? sounds)
         {
@@ -269,6 +317,7 @@ namespace Baird.NewUi.Screens
         // CSS's named timing functions, as the mockup uses them.
         private static readonly Easing CssEase = CubicBezier(0.25, 0.1, 0.25, 1);
         private static readonly Easing CssEaseOut = CubicBezier(0, 0, 0.58, 1);
+        private static readonly Easing CssEaseIn = CubicBezier(0.42, 0, 1, 1);
         private static readonly Easing CssEaseInOut = CubicBezier(0.42, 0, 0.58, 1);
         private static readonly Easing Snap = CubicBezier(0.2, 0.8, 0.2, 1);
 
@@ -300,14 +349,22 @@ namespace Baird.NewUi.Screens
             "#ff4d6d", "#1e6bff", "#e50914", "#9bc1ff", "#ff9e80", "#c9184a", "#4cc9f0", "#e50914", "#ff6f91", "#7ab8ff",
         };
 
+        private static readonly double[] EndOffsets = { 0, 0.25, 0.8, 1 };
+        private static readonly double[] EndOpacity = { 0, 1, 1, 0 };
+        private static readonly double[] EndTravel = { -120, 0, 520, 840 };
+        private static readonly double[] EndWidth = { 0.6, 1, 2.2, 3 };
+
         /// <summary>
-        /// Netflix (2.8 s), on black: the N builds in three parts on the "ta-dum" (left stem up from its foot, the diagonal down
-        /// from the top, the right stem down from its top, landing at 0.39), pushes in slowly, then the camera dives into the
-        /// left stem (1.70–2.15) as the diagonal and right stem fade, so one red stem fills the screen and fades; 40 light
-        /// ribbons burst outward from the centre (2.05–2.84).
+        /// Netflix (4.0 s), on black: the N builds in three parts on the "ta-dum" (left stem up from its foot, the diagonal down
+        /// from the top, the right stem down from its top, landing at 0.39), pushes in slowly (to 1.8), then the camera dives
+        /// into the left stem (1.80–2.30) as the diagonal and right stem fade, so one red stem fills the screen and fades; 40
+        /// light ribbons burst outward from the centre (2.19–4.04, slowing as they spread); a last red ribbon sweeps across
+        /// (3.45–3.95), and it fades out 3.8–4.0. Its key times are the tightened ones, put through <see cref="NetflixPace"/>;
+        /// the closing ribbon and the fade-out are on the longer timeline as they are.
         /// </summary>
         private void Netflix(Timeline tl)
         {
+            static double W(double t) => Warp(NetflixPace, t);
             Background = new SolidColorBrush(Colors.Black);
             var stage = Stage();
             Color stem = Color.Parse("#B1060F"), diagonalRed = Color.Parse("#E50914");
@@ -332,25 +389,33 @@ namespace Baird.NewUi.Screens
             n.Children.Add(diagonal); // over both stems
 
             // Each stem grows from a sliver (never scale 0: a singular matrix), unseen until it starts.
-            tl.Add(left, new Key<TransformValue>(0.05, new TransformValue(ScaleY: 1e-4)), new Key<TransformValue>(0.21, new TransformValue(), Snap));
-            tl.Add(left, OpacityProperty, new Key<double>(0.05, 0), new Key<double>(0.05, 1));
-            tl.Add(t => reveal.Rect = new Rect(0, 0, 380, 600 * Timeline.Progress(t, 0.15, 0.35, CssEaseOut)));
-            tl.Add(right, new Key<TransformValue>(0.26, new TransformValue(ScaleY: 1e-4)), new Key<TransformValue>(0.39, new TransformValue(), Snap));
-            tl.Add(diagonal, OpacityProperty, new Key<double>(1.72, 1), new Key<double>(1.90, 0, CssEase));
-            tl.Add(right, OpacityProperty, new Key<double>(0.26, 0), new Key<double>(0.26, 1), new Key<double>(1.72, 1), new Key<double>(1.87, 0, CssEase));
+            tl.Add(left, new Key<TransformValue>(W(0.05), new TransformValue(ScaleY: 1e-4)), new Key<TransformValue>(W(0.21), new TransformValue(), Snap));
+            tl.Add(left, OpacityProperty, new Key<double>(W(0.05), 0), new Key<double>(W(0.05), 1));
+            double revealFrom = W(0.15), revealTo = W(0.35);
+            tl.Add(t =>
+            {
+                var rect = new Rect(0, 0, 380, 600 * Timeline.Progress(t, revealFrom, revealTo, CssEaseOut));
+                if (rect == reveal.Rect) return;
+                reveal.Rect = rect;
+                diagonal.InvalidateVisual(); // a clip's geometry changing in place doesn't redraw what it clips
+            });
+            tl.Add(right, new Key<TransformValue>(W(0.26), new TransformValue(ScaleY: 1e-4)), new Key<TransformValue>(W(0.39), new TransformValue(), Snap));
+            tl.Add(diagonal, OpacityProperty, new Key<double>(W(1.72), 1), new Key<double>(W(1.90), 0, CssEase));
+            tl.Add(right, OpacityProperty, new Key<double>(W(0.26), 0), new Key<double>(W(0.26), 1), new Key<double>(W(1.72), 1), new Key<double>(W(1.87), 0, CssEase));
 
-            // The push-in (0.39–1.70, linear), then the dive (1.70–2.15, one ease-in over its three keyframes): to screen
-            // centre at ×14 by 85 %, then stretched tall (×4, ×16) as it fades.
+            // The push-in (linear), then the dive (one ease-in over its three keyframes): to screen centre at ×14 by 85 %, then
+            // stretched tall (×4, ×16) as it fades.
             var nMatrix = new MatrixTransform();
             n.RenderTransform = nMatrix;
             Easing dive = CubicBezier(0.6, 0, 0.9, 0.6);
+            double pushFrom = W(0.39), diveFrom = W(1.7), diveTo = W(2.15);
             tl.Add(t =>
             {
                 double sx, sy, x = 0, opacity = 1;
-                if (t < 1.7) sx = sy = Timeline.Lerp(1, 1.07, Timeline.Progress(t, 0.39, 1.7));
+                if (t < diveFrom) sx = sy = Timeline.Lerp(1, 1.07, Timeline.Progress(t, pushFrom, diveFrom));
                 else
                 {
-                    var g = Timeline.Progress(t, 1.7, 2.15, dive);
+                    var g = Timeline.Progress(t, diveFrom, diveTo, dive);
                     if (g <= 0.85)
                     {
                         var q = g / 0.85;
@@ -375,8 +440,12 @@ namespace Baird.NewUi.Screens
             var ribbons = new Border[RibbonColours.Length];
             var shades = new LinearGradientBrush[ribbons.Length];
             var moves = new MatrixTransform[ribbons.Length];
+            var burstFrom = new double[ribbons.Length];
+            var burstTo = new double[ribbons.Length];
             for (var i = 0; i < ribbons.Length; i++)
             {
+                burstFrom[i] = W(2.05 + (i % 7) * 0.015);
+                burstTo[i] = W(2.05 + (i % 7) * 0.015 + 0.7);
                 var c = Color.Parse(RibbonColours[i]);
                 var clear = Color.FromArgb(0, c.R, c.G, c.B);
                 ribbons[i] = Place(stage, new Border
@@ -399,8 +468,7 @@ namespace Baird.NewUi.Screens
             {
                 for (var i = 0; i < ribbons.Length; i++)
                 {
-                    var from = 2.05 + (i % 7) * 0.015;
-                    var g = Timeline.Progress(t, from, from + 0.7, CssEaseOut);
+                    var g = Timeline.Progress(t, burstFrom[i], burstTo[i], CssEaseOut);
                     var dx = 2 * (i - 20) * (18 + (i % 5) * 6);
                     var opacity = Piece(g, RibbonOffsets, RibbonOpacity);
                     shades[i].Opacity = opacity;
@@ -408,7 +476,32 @@ namespace Baird.NewUi.Screens
                     moves[i].Matrix = new TransformValue(dx * Piece(g, RibbonOffsets, RibbonTravel), 0, Piece(g, RibbonOffsets, RibbonWidth), 1).ToMatrix();
                 }
             });
-            FadeOut(2.6, 2.8);
+
+            // The closing ribbon: one wide red light sweeping in from the left of centre and away right, widening as it goes
+            // (one ease-in over its keyframes); like the burst it fades by its brush.
+            var red = Color.Parse("#E50914");
+            var endShade = new LinearGradientBrush
+            {
+                Opacity = 0,
+                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb(0, red.R, red.G, red.B), 0), new GradientStop(red, 0.15), new GradientStop(Color.Parse("#FF3B2F"), 0.5),
+                    new GradientStop(red, 0.85), new GradientStop(Color.FromArgb(0, red.R, red.G, red.B), 1),
+                },
+            };
+            var endMove = new MatrixTransform();
+            var end = Place(stage, new Border { Name = "netflixEnd", Width = 56, Height = 1160, IsVisible = false, Background = endShade, RenderTransform = endMove }, 932, -40);
+            tl.Add(t =>
+            {
+                var g = Timeline.Progress(t, 3.45, 3.95, CssEaseIn);
+                var opacity = Piece(g, EndOffsets, EndOpacity);
+                endShade.Opacity = opacity;
+                end.IsVisible = opacity > 0;
+                endMove.Matrix = new TransformValue(Piece(g, EndOffsets, EndTravel), 0, Piece(g, EndOffsets, EndWidth), 1).ToMatrix();
+            });
+            FadeOut(3.8, 4.0);
         }
 
         private static readonly double[] GlowOffsets = { 0, 0.45, 1 };
@@ -416,13 +509,15 @@ namespace Baird.NewUi.Screens
         private static readonly double[] GlowScale = { 0.2, 1.3, 1.6 };
 
         /// <summary>
-        /// Disney+ (3.5 s), on near-black navy: a gold arc of light draws itself where the wordmark's arc will be (0.10–1.50);
-        /// a cyan glow bursts behind the "+" (1.45–2.25) as the wordmark appears as a black silhouette against it (1.50–1.85);
-        /// a teal haze rises (2.0–2.7) as the wordmark turns silver-white with a soft glow and the arc and glow fade; it holds,
-        /// then fades out 3.2–3.5. The wordmark is drawn at its bitmap's size, never larger.
+        /// Disney+ (4.9 s), on near-black navy: a gold arc of light draws itself where the wordmark's arc will be (0.13–1.90);
+        /// a cyan glow bursts behind the "+" (1.84–2.70) as the wordmark appears as a black silhouette against it (1.90–2.27);
+        /// a teal haze rises (2.43–3.48) as the wordmark turns silver-white with a soft glow and the arc and glow fade; it holds,
+        /// then fades out 4.6–4.9. The wordmark is drawn at its bitmap's size, never larger. Its key times are the tightened
+        /// ones, put through <see cref="DisneyPace"/>.
         /// </summary>
         private void Disney(Timeline tl)
         {
+            static double W(double t) => Warp(DisneyPace, t);
             Background = new SolidColorBrush(_skin.GroundEnd); // #040714, the haze's own edge
             var stage = Stage();
 
@@ -447,7 +542,7 @@ namespace Baird.NewUi.Screens
                     },
                 },
             }, 0, 0);
-            tl.Add(haze, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.7, 1, CssEaseInOut));
+            tl.Add(haze, OpacityProperty, new Key<double>(W(2.0), 0), new Key<double>(W(2.7), 1, CssEaseInOut));
 
             // The glow behind the "+": a 520 px disc, its CSS stops (on a farthest-corner radius of 368) mapped onto its own 260.
             var cyan = Color.FromRgb(30, 160, 190);
@@ -468,11 +563,12 @@ namespace Baird.NewUi.Screens
             }, 1060, 340);
             var glowScale = new MatrixTransform();
             glow.RenderTransform = glowScale;
+            double glowFrom = W(1.45), glowTo = W(2.25), glowOut = W(2.3), glowGone = W(2.9);
             tl.Add(t =>
             {
-                var g = Timeline.Progress(t, 1.45, 2.25, CssEaseOut);
+                var g = Timeline.Progress(t, glowFrom, glowTo, CssEaseOut);
                 glowScale.Matrix = TransformValue.Scale(Piece(g, GlowOffsets, GlowScale)).ToMatrix();
-                glow.Opacity = t >= 2.3 ? Timeline.Lerp(0.55, 0, Timeline.Progress(t, 2.3, 2.9, CssEase)) : Piece(g, GlowOffsets, GlowOpacity);
+                glow.Opacity = t >= glowOut ? Timeline.Lerp(0.55, 0, Timeline.Progress(t, glowOut, glowGone, CssEase)) : Piece(g, GlowOffsets, GlowOpacity);
             });
 
             // The wordmark, centred where the mockup's is (centre 960, 538): a black silhouette of it first, then the white
@@ -496,9 +592,9 @@ namespace Baird.NewUi.Screens
                     OpacityMask = new ImageBrush(mark) { Stretch = Stretch.Fill },
                 }, x, y);
                 var word = Place(stage, new Image { Name = "openingWordmark", Source = mark, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = 0 }, x, y);
-                tl.Add(silhouette, OpacityProperty, new Key<double>(1.5, 0), new Key<double>(1.85, 1, CssEase));
-                tl.Add(word, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.6, 1, CssEaseInOut));
-                if (halo != null) tl.Add(halo, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.6, 1, CssEaseInOut));
+                tl.Add(silhouette, OpacityProperty, new Key<double>(W(1.5), 0), new Key<double>(W(1.85), 1, CssEase));
+                tl.Add(word, OpacityProperty, new Key<double>(W(2.0), 0), new Key<double>(W(2.6), 1, CssEaseInOut));
+                if (halo != null) tl.Add(halo, OpacityProperty, new Key<double>(W(2.0), 0), new Key<double>(W(2.6), 1, CssEaseInOut));
             }
 
             // The arc of light: a quadratic curve drawn on by its dash, a soft orange glow under it.
@@ -515,10 +611,11 @@ namespace Baird.NewUi.Screens
             };
             foreach (var path in light) path.StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { length / path.StrokeThickness, 2 * length / path.StrokeThickness };
             Easing draw = CubicBezier(0.4, 0, 0.2, 1);
+            double drawFrom = W(0.1), drawTo = W(1.5), arcOut = W(2.1), arcGone = W(2.6);
             tl.Add(t =>
             {
-                var p = Timeline.Progress(t, 0.1, 1.5, draw);
-                var opacity = p <= 0 ? 0 : 1 - Timeline.Progress(t, 2.1, 2.6, CssEase);
+                var p = Timeline.Progress(t, drawFrom, drawTo, draw);
+                var opacity = p <= 0 ? 0 : 1 - Timeline.Progress(t, arcOut, arcGone, CssEase);
                 foreach (var path in light)
                 {
                     // Dash units are stroke thicknesses: a dash the curve's length, offset back so only p of it is on the curve.
@@ -526,7 +623,7 @@ namespace Baird.NewUi.Screens
                     path.Opacity = opacity;
                 }
             });
-            FadeOut(3.2, 3.5);
+            FadeOut(W(3.2), W(3.5));
         }
 
         /// <summary>A CSS radial-gradient(ellipse at cx cy) ground, edge to edge: its farthest-corner ellipse, keeping the
@@ -551,13 +648,15 @@ namespace Baird.NewUi.Screens
         private static readonly (double X, double Y, double Turn)[] IplayerCorners = { (-120, -90, 20), (-120, 90, -25), (60, 0, 45) };
 
         /// <summary>
-        /// BBC iPlayer, 2022 (2.6 s, silent), dark with a purple bloom: three white BBC blocks (B, B, C in Reith Bold) slide in
-        /// from the right (0.05/0.17/0.29); they turn pink as their letters vanish (0.75–0.90), then spin and shrink onto the
-        /// corners of a play triangle (0.90–1.40) and go; the rounded pink→violet triangle lands (1.35–1.70), "iPLAYER" slides
-        /// in beside it (1.55–1.90) with a pink glow swelling behind; it fades out 2.35–2.6.
+        /// BBC iPlayer, 2022 (3.2 s, silent), dark with a purple bloom: three white BBC blocks (B, B, C in Reith Bold) slide in
+        /// from the right (0.05/0.18/0.31); they turn pink as their letters vanish (0.79–0.95), then spin and shrink onto the
+        /// corners of a play triangle (0.95–1.47) and go; the rounded pink→violet triangle lands (1.42–1.79), "iPLAYER" slides
+        /// in beside it (1.63–2.0) with a pink glow swelling behind; it holds, then fades out 2.9–3.2. Its key times are the
+        /// tightened ones, put through <see cref="IplayerPace"/>.
         /// </summary>
         private void IPlayer(Timeline tl)
         {
+            static double W(double t) => Warp(IplayerPace, t);
             Background = RadialGround(0.7, 0.3, ("#3B1250", 0), ("#140B1F", 0.45), ("#0D0D0D", 0.8));
             var stage = Stage();
             var reith = ProviderAssets.TitleFont("iplayer");
@@ -579,10 +678,12 @@ namespace Baird.NewUi.Screens
                     GradientStops = { new GradientStop(Color.FromArgb(115, pink.R, pink.G, pink.B), 0), new GradientStop(Color.FromArgb(0, pink.R, pink.G, pink.B), 0.7) },
                 },
             }, 600, 300);
-            tl.Add(t => glow.Opacity = Piece(Timeline.Progress(t, 1.4, 2.2, CssEase), ThirdOffsets, IplayerGlowOpacity));
+            double glowFrom = W(1.4), glowTo = W(2.2);
+            tl.Add(t => glow.Opacity = Piece(Timeline.Progress(t, glowFrom, glowTo, CssEase), ThirdOffsets, IplayerGlowOpacity));
 
             // The blocks: 140 px squares, 180 apart, centred on the stage's centre line.
             var spin = CubicBezier(0.5, 0, 0.2, 1);
+            double pinkFrom = W(0.75), spinFrom = W(0.9), spinTo = W(1.4), goneAt = W(1.6);
             for (var i = 0; i < 3; i++)
             {
                 var ground = new SolidColorBrush(Colors.White);
@@ -609,21 +710,21 @@ namespace Baird.NewUi.Screens
                     },
                 }, 720 + i * 180, 470);
                 var (cx, cy, turn) = IplayerCorners[i];
-                double inAt = 0.05 + i * 0.12, dx = 960 + cx - (790 + i * 180);
+                double inAt = W(0.05 + i * 0.12), landAt = W(0.05 + i * 0.12 + 0.3), dx = 960 + cx - (790 + i * 180);
                 tl.Add(t =>
                 {
-                    var slide = Timeline.Progress(t, inAt, inAt + 0.3, Snap);
-                    var pinked = Timeline.Progress(t, 0.75, 0.9, CssEase);
+                    var slide = Timeline.Progress(t, inAt, landAt, Snap);
+                    var pinked = Timeline.Progress(t, pinkFrom, spinFrom, CssEase);
                     ground.Color = Timeline.Lerp(Colors.White, pink, pinked);
                     ink.Color = Color.FromArgb((byte)Math.Round(255 * (1 - pinked)), 0, 0, 0);
-                    if (t < 0.9) move.Matrix = new TransformValue(TranslateX: 280 * (1 - slide)).ToMatrix();
+                    if (t < spinFrom) move.Matrix = new TransformValue(TranslateX: 280 * (1 - slide)).ToMatrix();
                     else
                     {
-                        var g = Timeline.Progress(t, 0.9, 1.4, spin);
+                        var g = Timeline.Progress(t, spinFrom, spinTo, spin);
                         var scale = Timeline.Lerp(1, 0.55, g);
                         move.Matrix = new TransformValue(dx * g, cy * g, scale, scale, (turn + 180) * g).ToMatrix();
                     }
-                    block.Opacity = t < 1.4 ? slide : 1 - Timeline.Progress(t, 1.4, 1.6, CssEase);
+                    block.Opacity = t < spinTo ? slide : 1 - Timeline.Progress(t, spinTo, goneAt, CssEase);
                 });
             }
 
@@ -647,8 +748,8 @@ namespace Baird.NewUi.Screens
                 Opacity = 0,
                 RenderTransformOrigin = new RelativePoint(110, 110, RelativeUnit.Absolute),
             }, 636, 430);
-            tl.Add(triangle, new Key<TransformValue>(1.35, new TransformValue(240, 0, 0.5, 0.5, -30)), new Key<TransformValue>(1.7, new TransformValue(), Snap));
-            tl.Add(triangle, OpacityProperty, new Key<double>(1.35, 0), new Key<double>(1.7, 1, Snap));
+            tl.Add(triangle, new Key<TransformValue>(W(1.35), new TransformValue(240, 0, 0.5, 0.5, -30)), new Key<TransformValue>(W(1.7), new TransformValue(), Snap));
+            tl.Add(triangle, OpacityProperty, new Key<double>(W(1.35), 0), new Key<double>(W(1.7), 1, Snap));
 
             // iPLAYER beside it, sliding in from the left.
             var word = Place(stage, new TextBlock
@@ -662,9 +763,9 @@ namespace Baird.NewUi.Screens
                 Foreground = new SolidColorBrush(pink),
                 Opacity = 0,
             }, 900, IplayerWordTop);
-            tl.Add(word, new Key<TransformValue>(1.55, TransformValue.Translate(-60, 0)), new Key<TransformValue>(1.9, new TransformValue(), CssEaseOut));
-            tl.Add(word, OpacityProperty, new Key<double>(1.55, 0), new Key<double>(1.9, 1, CssEaseOut));
-            FadeOut(2.35, 2.6);
+            tl.Add(word, new Key<TransformValue>(W(1.55), TransformValue.Translate(-60, 0)), new Key<TransformValue>(W(1.9), new TransformValue(), CssEaseOut));
+            tl.Add(word, OpacityProperty, new Key<double>(W(1.55), 0), new Key<double>(W(1.9), 1, CssEaseOut));
+            FadeOut(W(2.35), W(2.6));
         }
 
         /// <summary>The top of "iPLAYER"'s line box: the mockup's CSS top (228) ×2; its glyphs land within 1 px of the mockup's.</summary>
@@ -677,13 +778,15 @@ namespace Baird.NewUi.Screens
         private static readonly double[] LandOpacity = { 0, 1, 1 };
 
         /// <summary>
-        /// ITVX (3.0 s), dark teal-navy: a tiny lime × twinkles (0–0.35); the big X lands (0.38, ×0.4 → 1.1 → 1); four
-        /// chevrons each side fly in from off-screen (0.40–0.96, staggered 0.07) and pulse (0.85–1.6), then collapse into the X
-        /// (1.6–1.9); the X slides right into its place in the wordmark as the wordmark fades in (1.95–2.35); it fades out
-        /// 2.7–3.0. The wordmark is drawn at its bitmap's size, never larger.
+        /// ITVX (4.1 s), dark teal-navy: a tiny lime × twinkles (0.1–0.6); the big X lands (0.9, ×0.4 → 1.1 → 1); four
+        /// chevrons each side fly in from off-screen (0.92–1.52, staggered) and pulse (1.4–2.2), then collapse into the X
+        /// (2.2–2.68); the X slides right into its place in the wordmark as the wordmark fades in (2.5–3.18); it holds, then
+        /// fades out 3.8–4.1. The wordmark is drawn at its bitmap's size, never larger. Its key times are the tightened ones,
+        /// put through <see cref="ItvxPace"/>.
         /// </summary>
         private void Itvx(Timeline tl)
         {
+            static double W(double t) => Warp(ItvxPace, t);
             Background = RadialGround(0.5, 0.5, ("#12344A", 0), ("#0B2232", 0.7), ("#081A27", 1));
             var stage = Stage();
             var lime = new SolidColorBrush(Color.Parse("#DEEB52"));
@@ -702,9 +805,10 @@ namespace Baird.NewUi.Screens
                 RenderTransform = new MatrixTransform(),
             }, 940, 520);
             var twinkleMove = (MatrixTransform)twinkle.RenderTransform!;
+            double twinkleFrom = W(0), twinkleTo = W(0.35);
             tl.Add(t =>
             {
-                var g = Timeline.Progress(t, 0, 0.35, CssEase);
+                var g = Timeline.Progress(t, twinkleFrom, twinkleTo, CssEase);
                 twinkleMove.Matrix = TransformValue.Scale(Math.Max(Piece(g, ThirdOffsets, TwinkleScale), 1e-4)).ToMatrix(); // never a singular matrix
                 twinkle.Opacity = Piece(g, ThirdOffsets, TwinkleOpacity);
             });
@@ -723,17 +827,18 @@ namespace Baird.NewUi.Screens
                 Opacity = 0,
                 RenderTransform = xMove,
             }, 840, 420);
+            double landFrom = W(0.38), landTo = W(0.63), slideFrom = W(1.95), slideTo = W(2.25);
             tl.Add(t =>
             {
-                if (t < 1.95)
+                if (t < slideFrom)
                 {
-                    var g = Timeline.Progress(t, 0.38, 0.63, CssEaseOut);
+                    var g = Timeline.Progress(t, landFrom, landTo, CssEaseOut);
                     xMove.Matrix = TransformValue.Scale(Piece(g, LandOffsets, LandScale)).ToMatrix();
                     x.Opacity = Piece(g, LandOffsets, LandOpacity);
                 }
                 else
                 {
-                    var g = Timeline.Progress(t, 1.95, 2.25, CssEaseInOut);
+                    var g = Timeline.Progress(t, slideFrom, slideTo, CssEaseInOut);
                     var scale = Timeline.Lerp(1, 0.9, g);
                     xMove.Matrix = new TransformValue(220 * g, 0, scale, scale).ToMatrix();
                     x.Opacity = 1 - g;
@@ -744,8 +849,16 @@ namespace Baird.NewUi.Screens
             var collapse = CubicBezier(0.6, 0, 0.9, 0.5);
             var chevrons = new Avalonia.Controls.Shapes.Polyline[8];
             var moves = new MatrixTransform[8];
+            // Per chevron row: when it flies in and lands, when it pulses (each of its three pulses this long), when it collapses and is gone.
+            double[] flyFrom = new double[4], flyTo = new double[4], pulseFrom = new double[4], pulseLength = new double[4], collapseFrom = new double[4], collapseTo = new double[4];
             for (var i = 0; i < 4; i++)
             {
+                flyFrom[i] = W(0.4 + i * 0.07);
+                flyTo[i] = W(0.4 + i * 0.07 + 0.35);
+                pulseFrom[i] = W(0.85 + i * 0.05);
+                pulseLength[i] = W(0.85 + i * 0.05 + 0.25) - pulseFrom[i];
+                collapseFrom[i] = W(1.6 + (3 - i) * 0.04);
+                collapseTo[i] = W(1.6 + (3 - i) * 0.04 + 0.3);
                 foreach (var side in new[] { 1, -1 })
                 {
                     var k = 2 * i + (side > 0 ? 0 : 1);
@@ -772,17 +885,16 @@ namespace Baird.NewUi.Screens
                 for (var k = 0; k < 8; k++)
                 {
                     int i = k / 2, side = k % 2 == 0 ? 1 : -1;
-                    double flyAt = 0.4 + i * 0.07, pulseAt = 0.85 + i * 0.05, collapseAt = 1.6 + (3 - i) * 0.04;
-                    var fly = Timeline.Progress(t, flyAt, flyAt + 0.35, Snap);
+                    var fly = Timeline.Progress(t, flyFrom[i], flyTo[i], Snap);
                     double opacity = fly, dx = side * 1000 * (1 - fly), scale = 1;
-                    if (t >= collapseAt)
+                    if (t >= collapseFrom[i])
                     {
-                        var g = Timeline.Progress(t, collapseAt, collapseAt + 0.3, collapse);
+                        var g = Timeline.Progress(t, collapseFrom[i], collapseTo[i], collapse);
                         opacity = 1 - g;
                         dx = -side * (220 + i * 140) * g;
                         scale = Timeline.Lerp(1, 0.4, g);
                     }
-                    else if (t >= pulseAt) opacity = Pulse((t - pulseAt) / 0.25);
+                    else if (t >= pulseFrom[i]) opacity = Pulse((t - pulseFrom[i]) / pulseLength[i]);
                     chevrons[k].Opacity = opacity;
                     moves[k].Matrix = new TransformValue(dx, 0, scale, scale).ToMatrix();
                 }
@@ -793,9 +905,9 @@ namespace Baird.NewUi.Screens
             {
                 double w = mark.Size.Width, h = mark.Size.Height;
                 var word = Place(stage, new Image { Name = "openingWordmark", Source = mark, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = 0 }, 960 - w / 2, 434);
-                tl.Add(word, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.35, 1, CssEase));
+                tl.Add(word, OpacityProperty, new Key<double>(W(2.0), 0), new Key<double>(W(2.35), 1, CssEase));
             }
-            FadeOut(2.7, 3.0);
+            FadeOut(W(2.7), W(3.0));
         }
 
         /// <summary>The 4 from blocks, in a 520×600 box at (700, 240): stem, diagonal, crossbar, lower stem, two short pieces (left, top, width, height, turn).</summary>
@@ -809,22 +921,25 @@ namespace Baird.NewUi.Screens
         private static readonly double[] PopScale = { 0, 1.15, 1 };
 
         /// <summary>
-        /// Channel 4 (3.2 s), on black: six coloured blocks, each with a flat drop shadow, pop in one by one at scattered
-        /// places and turns (every 0.26 s from 0.05, ×0 → 1.15 → 1); 1.75–2.2 they fly together into the 4 (staggered 0.03)
-        /// and turn Channel 4 green 2.1–2.35; it fades out 2.9–3.2.
+        /// Channel 4 (4.8 s), on black: six coloured blocks, each with a flat drop shadow, pop in one by one at scattered
+        /// places and turns (about every 0.49 s from 0.1, ×0 → 1.15 → 1); 3.45–3.95 they fly together into the 4 (staggered)
+        /// and turn Channel 4 green 3.76–3.95; it holds, then fades out 4.5–4.8. Its key times are the tightened ones, put
+        /// through <see cref="Channel4Pace"/>.
         /// </summary>
         private void Channel4(Timeline tl)
         {
+            static double W(double t) => Warp(Channel4Pace, t);
             Background = new SolidColorBrush(Colors.Black);
             var stage = Stage();
             var green = Color.Parse("#AAFF89");
             var fly = CubicBezier(0.6, 0, 0.2, 1);
             var shadow = BoxShadows.Parse("12 12 0 0 #59000000"); // CSS 6px 6px 0 rgba(0,0,0,.35), ×2
+            double greenFrom = W(2.1), greenTo = W(2.35);
             for (var i = 0; i < FourBlocks.Length; i++)
             {
                 var (x, y, w, h, turn) = FourBlocks[i];
                 var (sx, sy, startTurn) = FourStarts[i];
-                double x0 = sx - x, y0 = sy - y, popAt = 0.05 + i * 0.26, flyAt = 1.75 + i * 0.03;
+                double x0 = sx - x, y0 = sy - y, popAt = W(0.05 + i * 0.26), popped = W(0.05 + i * 0.26 + 0.25), flyAt = W(1.75 + i * 0.03), landed = W(1.75 + i * 0.03 + 0.45);
                 var colour = Color.Parse(FourColours[i]);
                 var ground = new SolidColorBrush(colour);
                 var move = new MatrixTransform();
@@ -833,21 +948,21 @@ namespace Baird.NewUi.Screens
                 {
                     if (t < flyAt)
                     {
-                        var g = Timeline.Progress(t, popAt, popAt + 0.25, CssEaseOut);
+                        var g = Timeline.Progress(t, popAt, popped, CssEaseOut);
                         var scale = Math.Max(Piece(g, LandOffsets, PopScale), 1e-4); // never a singular matrix
                         move.Matrix = new TransformValue(x0, y0, scale, scale, startTurn).ToMatrix();
                         block.Opacity = Piece(g, LandOffsets, LandOpacity);
                     }
                     else
                     {
-                        var f = Timeline.Progress(t, flyAt, flyAt + 0.45, fly);
+                        var f = Timeline.Progress(t, flyAt, landed, fly);
                         move.Matrix = new TransformValue(x0 * (1 - f), y0 * (1 - f), 1, 1, Timeline.Lerp(startTurn, turn, f)).ToMatrix();
                         block.Opacity = 1;
                     }
-                    ground.Color = Timeline.Lerp(colour, green, Timeline.Progress(t, 2.1, 2.35, CssEase));
+                    ground.Color = Timeline.Lerp(colour, green, Timeline.Progress(t, greenFrom, greenTo, CssEase));
                 });
             }
-            FadeOut(2.9, 3.2);
+            FadeOut(W(2.9), W(3.2));
         }
 
         /// <summary>The prime arcs' centre, off the stage's top-left, and the first arc's radius (each next 140 out).</summary>
@@ -855,13 +970,15 @@ namespace Baird.NewUi.Screens
         private const double PrimeRadius = 1120;
 
         /// <summary>
-        /// Prime Video (3.4 s), on black: six thick concentric blue arcs, centred off the top-left, sweep in (−14° → 0,
-        /// staggered 0.1, 0.05–1.35); 1.0–1.35 they scale up past the camera and vanish as a bright blue field fills the
-        /// screen (1.15–1.40); the Amazon smile draws itself left to right (1.35–1.90); 1.98 a hard cut to the wordmark on
-        /// black (on the sound's peak); it fades out 3.1–3.4. The wordmark is drawn at its bitmap's size, never larger.
+        /// Prime Video (5.2 s), on black: six thick concentric blue arcs, centred off the top-left, sweep in (−14° → 0,
+        /// staggered 0.14, 0.07–1.9); 1.4–1.9 they scale up past the camera and vanish as a bright blue field fills the
+        /// screen (1.61–1.99); the Amazon smile draws itself left to right (1.9–2.9); 3.0 a hard cut to the wordmark on
+        /// black (on the sound's peak); it holds, then fades out 4.9–5.2. The wordmark is drawn at its bitmap's size, never
+        /// larger. Its key times are the tightened ones, put through <see cref="PrimePace"/>.
         /// </summary>
         private void Prime(Timeline tl)
         {
+            static double W(double t) => Warp(PrimePace, t);
             Background = new SolidColorBrush(Colors.Black);
             // The blue field, edge to edge under the stage.
             // It fades by its brush, not its own opacity (one fill: no full-screen offscreen layer per frame).
@@ -876,6 +993,7 @@ namespace Baird.NewUi.Screens
             // layer looks the same, and six full-screen offscreen layers a frame would cost the Pi dearly.
             var arcs = Place(stage, new Canvas { Name = "primeArcs", Width = 1920, Height = 1080 }, 0, 0);
             var fly = CubicBezier(0.6, 0, 0.9, 0.6);
+            double flyFrom = W(1.0), flyTo = W(1.35), fadeFrom = W(1.25);
             for (var i = 0; i < 6; i++)
             {
                 var r = PrimeRadius + i * 140;
@@ -903,26 +1021,27 @@ namespace Baird.NewUi.Screens
                     Stroke = shade, // across the circle's box, corner to corner (SVG objectBoundingBox 0,0 → 1,1)
                 }, 0, 0);
                 var move = (MatrixTransform)layer.RenderTransform!;
-                var sweepAt = 0.05 + i * 0.1;
+                double sweepFrom = W(0.05 + i * 0.1), sweepTo = W(0.05 + i * 0.1 + 0.8);
                 tl.Add(t =>
                 {
-                    var s = Timeline.Progress(t, sweepAt, sweepAt + 0.8, Snap);
-                    if (t < 1.0) move.Matrix = new TransformValue(RotateDeg: -14 * (1 - s)).ToMatrix();
+                    var s = Timeline.Progress(t, sweepFrom, sweepTo, Snap);
+                    if (t < flyFrom) move.Matrix = new TransformValue(RotateDeg: -14 * (1 - s)).ToMatrix();
                     else
                     {
-                        var f = Timeline.Progress(t, 1.0, 1.35, fly);
+                        var f = Timeline.Progress(t, flyFrom, flyTo, fly);
                         var scale = Timeline.Lerp(1, 3.2, f);
                         move.Matrix = new TransformValue(0, 0, scale, scale, 4 * f).ToMatrix();
                     }
-                    var opacity = t < 1.25 ? s : 1 - Timeline.Progress(t, 1.25, 1.35, CssEase);
+                    var opacity = t < fadeFrom ? s : 1 - Timeline.Progress(t, fadeFrom, flyTo, CssEase);
                     shade.Opacity = opacity;
                     layer.IsVisible = opacity > 0;
                 });
             }
-            tl.Add(arcs, OpacityProperty, new Key<double>(1.35, 1), new Key<double>(1.35, 0)); // gone past the camera: nothing left to draw
+            tl.Add(arcs, OpacityProperty, new Key<double>(flyTo, 1), new Key<double>(flyTo, 0)); // gone past the camera: nothing left to draw
+            double fieldFrom = W(1.15), fieldTo = W(1.4), cut = W(1.98);
             tl.Add(t =>
             {
-                var opacity = t >= 1.98 ? 0 : Timeline.Progress(t, 1.15, 1.4, CssEase);
+                var opacity = t >= cut ? 0 : Timeline.Progress(t, fieldFrom, fieldTo, CssEase);
                 fieldGround.Opacity = opacity;
                 field.IsVisible = opacity > 0;
             });
@@ -958,17 +1077,17 @@ namespace Baird.NewUi.Screens
                 StrokeJoin = PenLineJoin.Round,
                 Stroke = new SolidColorBrush(light),
             }, 0, 0);
-            tl.Add(smile, new Key<TransformValue>(1.35, new TransformValue(ScaleX: 0.1)), new Key<TransformValue>(1.9, new TransformValue(), Snap));
-            tl.Add(smile, OpacityProperty, new Key<double>(1.35, 0), new Key<double>(1.9, 1, Snap), new Key<double>(1.98, 1), new Key<double>(1.98, 0));
+            tl.Add(smile, new Key<TransformValue>(W(1.35), new TransformValue(ScaleX: 0.1)), new Key<TransformValue>(W(1.9), new TransformValue(), Snap));
+            tl.Add(smile, OpacityProperty, new Key<double>(W(1.35), 0), new Key<double>(W(1.9), 1, Snap), new Key<double>(cut, 1), new Key<double>(cut, 0));
 
             // The cut: the wordmark on black, at its bitmap's size, centred where the mockup has it.
             if (Load(ProviderAssets.Wordmark(_skin.Key)) is { } mark)
             {
                 double w = mark.Size.Width, h = mark.Size.Height;
                 var word = Place(stage, new Image { Name = "openingWordmark", Source = mark, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = 0 }, 960 - w / 2, 460);
-                tl.Add(word, OpacityProperty, new Key<double>(1.98, 0), new Key<double>(1.98, 1));
+                tl.Add(word, OpacityProperty, new Key<double>(cut, 0), new Key<double>(cut, 1));
             }
-            FadeOut(3.1, 3.4);
+            FadeOut(W(3.1), W(3.4));
         }
 
         /// <summary>The chevrons' pulse: three linear 1 → 0.35 → 1 dips, <paramref name="cycles"/> in; 1 after.</summary>

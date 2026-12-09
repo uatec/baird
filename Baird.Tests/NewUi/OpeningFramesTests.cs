@@ -16,6 +16,7 @@ namespace Baird.Tests.NewUi
 {
     public class OpeningFramesTests
     {
+        /// <summary>The check times on the tightened timings, each drawn at its place on the longer one (see <see cref="ProviderOpening.WarpOf"/>).</summary>
         private static readonly (string Key, double[] Times)[] Checks =
         {
             ("netflix", new[] { 0.1, 0.25, 0.6, 1.8, 1.95, 2.35 }),
@@ -37,7 +38,11 @@ namespace Baird.Tests.NewUi
                 var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), null);
                 var w = new Window { Width = 1920, Height = 1080, Content = opening, Background = Brushes.Black };
                 w.Show();
-                foreach (var t in times)
+                var warp = ProviderOpening.WarpOf(key);
+                var at = new System.Collections.Generic.List<double>();
+                foreach (var tight in times) at.Add(Math.Round(warp(tight), 2));
+                if (key == "netflix") at.Add(3.7); // its closing ribbon (unwarped)
+                foreach (var t in at)
                 {
                     opening.Seek(t);
                     Dispatcher.UIThread.RunJobs();

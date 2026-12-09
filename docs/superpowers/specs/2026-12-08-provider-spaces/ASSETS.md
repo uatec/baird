@@ -46,6 +46,8 @@ All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF 
   (Python `wave`, 16-bit stereo 48 kHz) so it is audible (above -50 dBFS RMS, 25 ms windows) until ~2.725 s, matching the N
   opening (2.75 s). Beats: "ta" onset ~0.39 s, "dum" ~0.54 s, then a swell peaking ~2.2–2.5 s. Copied to the output directory as Content (not an Avalonia resource) so `pw-play` can open it.
   2026-12-09 (cinematic openings): re-cut to 0–2.8 s with a 0.3 s fade-out, the Netflix opening's length.
+  2026-12-09 (longer openings): replaced with a cut of the Netflix ident 6Jg_rkKtJgo, 0–4.0 s with a 0.5 s fade-out
+  (48 kHz stereo 16-bit), the opening's new length; its swell decays naturally, audible (as above) to ~3.4 s.
 - opening-disney.wav, opening-itvx.wav, opening-channel4.wav, opening-prime.wav (2026-12-09): cut with ffmpeg from the
   YouTube idents used as the cinematic openings' references (personal project), 20 ms fade-in, fade-out of the given
   length, 48 kHz stereo 16-bit WAV, each as long as its opening:
@@ -53,4 +55,7 @@ All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF 
   - itvx: ITVX iL6Os0J5oV8, from 0.45 s for 3.0 s (0.6 s fade-out).
   - channel4: All 4 SyVglkHmAJA, from 1.3 s for 3.2 s (0.5 s fade-out).
   - prime: Prime Video QJNynN61wHA, from 1.2 s for 3.4 s (0.6 s fade-out).
+  2026-12-09 (longer openings, at the real idents' own pace): re-cut from the same clips, 48 kHz stereo 16-bit, each as
+  long as its opening: disney from 0.75 s for 4.9 s (0.5 s fade-out); itvx 0–4.1 s (0.4 s); channel4 0–4.8 s (0.4 s);
+  prime 0–5.2 s (0.5 s). Each is audible into its opening's last 0.7 s, never past its end.
   BBC iPlayer has none (its 2022 ident, G2230WJxX24, is silent). See `../2026-12-09-cinematic-openings-design.md` (Sources).
