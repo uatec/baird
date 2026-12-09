@@ -1,6 +1,6 @@
 # Radio stations, and listening on the Sonos
 
-Date: 2026-12-08, revised 2026-12-09 after a spike on the Pi. Status: draft, awaiting the owner's approval.
+Date: 2026-12-08, revised 2026-12-09 after a spike on the Pi. Status: approved by the owner 2026-12-09.
 
 ## Why
 
