@@ -71,3 +71,26 @@ at the same times; the owner judges motion and sound on the TV.
 How to compare: `BAIRD_OPENING_FRAMES=/tmp/opening-frames dotnet test Baird.Tests --filter OpeningFramesTests` writes
 `<key>-<t>.png` (1920x1080) for every check time. Freeze the mockup at the same moment with
 `mockup.html#<key>@<t>` (e.g. `#netflix@1.8`) in headless Chrome and put the two side by side.
+
+## Revision 2026-12-09 (owner: "pretty janky", "truncated a bit — make them longer?")
+
+**Measured on the Pi (v0.0.350):** the 5 s frame window containing a Netflix opening ran at 40 fps with one 287 ms
+freeze and 35 frames over 25 ms; the windows either side were a steady 60 fps. Cause: pressing OK builds the whole
+provider page (rows, hero, pictures), decodes the opening's bitmaps and spawns `pw-play` in the same frame (~0.3 s freeze);
+the timeline is clock-based, so the opening's first ~0.3 s (Netflix's N build and "ta-dum") is skipped — the "truncated"
+feel — and the page's loading continues behind the opening (decodes, data fetches), costing the remaining dropped frames.
+
+**Smoothness rules (added):**
+- The opening's t=0 (and its sound) is the first frame actually presented after the opening is on screen — never a time
+  that passed during a stall. Its controls and bitmaps are prepared before that frame.
+- While an opening plays, its page defers its own work (row loading, hero pictures, image decoding, prefetching/warming)
+  until the opening is about to end (≈0.6 s before), then builds under the opening's fade-out.
+- Every run logs one line: `[Opening] <key>: <frames> frames in <s> s, slowest <ms> ms, <n> over 25 ms, started <ms> ms after OK`.
+
+**Longer (approved: "I trust you"):** each opening follows the real ident's own pace (only its dead black lead-in
+trimmed). Reference: `2026-12-09-cinematic-openings/mockup-long.html` (generator `gen_mockup_long.py`): the tightened
+timings above map onto the longer ones through each opening's anchor list `WARP` (piecewise-linear, tightened time →
+longer time), plus Netflix's closing red ribbon (3.45–3.95 s, unwarped). Durations: netflix 4.0, disney 4.9, iplayer 3.2,
+itvx 4.1, channel4 4.8, prime 5.2. Sounds re-cut from the reference clips at those lengths: netflix 6Jg_rkKtJgo 0–4.0 s
+(0.5 s fade), disney EWxFJlPN8Iw 0.75 s + 4.9 s (0.5), itvx iL6Os0J5oV8 0–4.1 s (0.4), channel4 SyVglkHmAJA 0–4.8 s (0.4),
+prime QJNynN61wHA 0–5.2 s (0.5); 48 kHz stereo WAVs prepared in `/tmp/opening-sounds-long/`.
