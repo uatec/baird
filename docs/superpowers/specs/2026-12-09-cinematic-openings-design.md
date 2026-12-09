@@ -67,3 +67,7 @@ Other transitions (entering/leaving spaces, pages, hero, Home scroll) — a late
 ## Acceptance
 For each opening, Baird's render at the mockup's check times (see plan) is compared side by side with the mockup frozen
 at the same times; the owner judges motion and sound on the TV.
+
+How to compare: `BAIRD_OPENING_FRAMES=/tmp/opening-frames dotnet test Baird.Tests --filter OpeningFramesTests` writes
+`<key>-<t>.png` (1920x1080) for every check time. Freeze the mockup at the same moment with
+`mockup.html#<key>@<t>` (e.g. `#netflix@1.8`) in headless Chrome and put the two side by side.
