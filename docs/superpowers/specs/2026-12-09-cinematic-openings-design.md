@@ -84,8 +84,13 @@ feel — and the page's loading continues behind the opening (decodes, data fetc
 - The opening's t=0 (and its sound) is the first frame actually presented after the opening is on screen — never a time
   that passed during a stall. Its controls and bitmaps are prepared before that frame.
 - While an opening plays, its page defers its own work (row loading, hero pictures, image decoding, prefetching/warming)
-  until the opening is about to end (≈0.6 s before), then builds under the opening's fade-out.
-- Every run logs one line: `[Opening] <key>: <frames> frames in <s> s, slowest <ms> ms, <n> over 25 ms, started <ms> ms after OK`.
+  until the opening is about to end (≈0.6 s before; Netflix 0.05 s), then asks for its rows (off the UI thread) and
+  builds them once the opening has gone (perf, 2026-12-09: the build is one long UI-thread pass, a 240–380 ms freeze
+  when it ran under the opening on the Pi).
+- While an opening covers its page (its ground is opaque until its fade-out), the page's own content and ground are not
+  drawn; they show again as the fade-out starts, or at a skip, an end, a hide or the page going.
+- Every run logs one line: `[Opening] <key>: <frames> frames in <s> s, slowest <ms> ms, <n> over 25 ms, started <ms> ms after OK`,
+  then where: `[Opening] <key> slow: <t>s/<ms>ms, …` (each gap over 25 ms at the opening's time, the first 30; `none`).
 
 **Longer (approved: "I trust you"):** each opening follows the real ident's own pace (only its dead black lead-in
 trimmed). Reference: `2026-12-09-cinematic-openings/mockup-long.html` (generator `gen_mockup_long.py`): the tightened
