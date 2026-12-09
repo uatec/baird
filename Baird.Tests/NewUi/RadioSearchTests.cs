@@ -51,6 +51,25 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void A_tv_channel_with_a_radio_stations_name_does_not_swallow_it()
+        {
+            var tv = new Channel("tv1", "101", "Kiss", null, "http://tvh/tv1");
+            var r4 = new Channel("r4", "704", "UK - BBC R4", null, "http://tvh/r4", true);
+            var tvItem = new MediaItemViewModel(new MediaItemData { Id = "tv1", Name = "Kiss", Details = "", ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = "101", Source = "TV", StreamUrl = "http://tvh/tv1" });
+            var ids = Channels(Assemble("kiss", new[] { tvItem, Tvh("r4", "UK - BBC R4", "704"), Station("radio:kiss", "Kiss") }, tv, r4)).Select(h => h.Card.Id).ToList();
+            Assert.Contains("tv1", ids);
+            Assert.Contains("radio:kiss", ids);
+        }
+
+        [Fact]
+        public void A_channel_the_search_did_not_return_does_not_hide_its_twin()
+        {
+            var r = new Channel("tvh1", "750", "UK - Classic FM", null, "http://tvh/tvh1", true);
+            var hits = Channels(Assemble("classic", new[] { Station("radio:classic", "Classic FM") }, r));
+            Assert.Contains(hits, h => h.Card.Id == "radio:classic");
+        }
+
+        [Fact]
         public void A_number_typed_does_not_list_numberless_stations()
         {
             Assert.Empty(Channels(Assemble("750", new[] { Station("radio:kiss", "Kiss") })));

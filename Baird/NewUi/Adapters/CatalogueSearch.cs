@@ -321,9 +321,12 @@ namespace Baird.NewUi.Adapters
 
             // Channels: the provider's live matches, as the channels we know (with what's on), else as they came.
             var chanHits = new List<SearchHit>();
-            // Names of the channels that will be shown (any non-radio: channel with a number), whether or not they're tagged radio.
-            var tvhNames = channels.Where(c => c.Number is not ("" or "0")).Select(c => c.Name)
-                .Concat(liveItems.Where(m => !m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal) && m.ChannelNumber is not (null or "" or "0")).Select(m => m.Name)).ToList();
+            // Names of the channels this search returns (numbered, not radio:) that are tagged radio; if nothing is tagged
+            // (the tag lookup failed) every one of them, so a twin is still dropped.
+            var shown = liveItems.Where(m => !m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal) && m.ChannelNumber is not (null or "" or "0")).ToList();
+            bool Tagged(MediaItemViewModel m) => m.IsRadio || channels.Any(c => c.Id == m.Id && c.IsRadio);
+            var tagLookupFailed = !channels.Any(c => c.IsRadio) && !liveItems.Any(m => m.IsRadio && !m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal));
+            var tvhNames = shown.Where(m => tagLookupFailed || Tagged(m)).Select(m => m.Name).ToList();
             foreach (var m in liveItems)
             {
                 var internet = m.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal);
