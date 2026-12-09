@@ -69,6 +69,21 @@ namespace Baird.NewUi.Screens
         /// <summary>Each listed slow frame's opening time and its gap, in seconds: filled in place, nothing allocated per frame.</summary>
         private readonly double[] _slowAt = new double[SlowListed], _slowGap = new double[SlowListed];
         private bool _wallClock;
+        /// <summary>When its fade-out starts (the first moment the page beneath shows through), in seconds; never, until built.</summary>
+        private double _fadeFrom = double.PositiveInfinity;
+        private bool _uncovered;
+
+        /// <summary>
+        /// Raised once, on the UI thread, when the page beneath may be drawn again: its fade-out starts (it's opaque until then,
+        /// so the page needn't be drawn under it), it's skipped, or it ends however it ends.
+        /// </summary>
+        public event Action? Uncovering;
+
+        /// <summary>When its fade-out starts, in seconds (built on first use).</summary>
+        internal double FadeFrom { get { Build(); return _fadeFrom; } }
+
+        /// <summary>Whether it still covers the page wholly (opaque, playing or yet to play).</summary>
+        public bool Covers => !_uncovered;
 
         /// <summary>
         /// Done when the page behind may start its own work: <see cref="NearlyOverLead"/> before the end, or at once when it's
@@ -242,6 +257,7 @@ namespace Baird.NewUi.Screens
                 if (_slowFrames < SlowListed) { _slowAt[_slowFrames] = t; _slowGap[_slowFrames] = gap; }
                 _slowFrames++;
             }
+            if (t >= _fadeFrom) Uncover(); // this frame starts to fade: the page shows through from it
             if (t >= Duration.TotalSeconds - NearlyOverLead.TotalSeconds) _nearlyOver.TrySetResult();
             if (t >= Duration.TotalSeconds) Finish();
             else Seek(t);
@@ -287,6 +303,7 @@ namespace Baird.NewUi.Screens
         {
             StopSound();
             _nearlyOver.TrySetResult(); // the page needn't wait for the fade
+            Uncover(); // it fades now: the page shows through
             if (_over) return;
             _playing = false;
             Cancel();
@@ -297,6 +314,13 @@ namespace Baird.NewUi.Screens
 
         /// <summary>The page is going: the opening ends (its sound with it), if it hadn't.</summary>
         public void Stop() => End();
+
+        private void Uncover()
+        {
+            if (_uncovered) return;
+            _uncovered = true;
+            Uncovering?.Invoke();
+        }
 
         private void StopSound()
         {
@@ -1166,8 +1190,11 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>The whole opening, ground and all, fades out over [from, to].</summary>
-        private void FadeOut(double from, double to) =>
+        private void FadeOut(double from, double to)
+        {
+            _fadeFrom = from;
             Timeline.Add(this, OpacityProperty, new Key<double>(from, 1), new Key<double>(to, 0, CssEase));
+        }
 
         // ------------------------------------------------------------------ helpers
 
@@ -1202,6 +1229,7 @@ namespace Baird.NewUi.Screens
         {
             StopSound();
             _nearlyOver.TrySetResult();
+            Uncover();
             _gone.TrySetResult();
             if (_over) return;
             _over = true;

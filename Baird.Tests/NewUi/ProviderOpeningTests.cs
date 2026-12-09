@@ -472,6 +472,130 @@ namespace Baird.Tests.NewUi
             rig.Window.Close();
         }
 
+        /// <summary>The page's own content (header, hero, rows), under its opening.</summary>
+        private static Control Content(ProviderPage page) => page.View.GetLogicalDescendants().OfType<Control>().Single(c => c.Name == "pageContent");
+
+        private static ProviderOpening OpeningOf(ProviderPage page) => page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
+
+        /// <summary>Every colour a ground brush paints with is fully opaque (and so is the brush).</summary>
+        private static bool Opaque(Avalonia.Media.IBrush? brush) => brush switch
+        {
+            Avalonia.Media.ISolidColorBrush solid => solid.Opacity == 1 && solid.Color.A == 255,
+            Avalonia.Media.IGradientBrush gradient => gradient.Opacity == 1 && gradient.GradientStops.All(s => s.Color.A == 255),
+            _ => false,
+        };
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void Each_openings_ground_is_opaque_until_its_fade_out(string key)
+        {
+            var solo = new Solo(key);
+            var fade = solo.Opening.FadeFrom;
+            Assert.InRange(fade, 0.3, solo.Opening.Duration.TotalSeconds - 0.1); // it fades out, near its end
+            for (var t = 0.0; t < fade; t += 0.05)
+            {
+                solo.Opening.Seek(t);
+                Assert.Equal(1, solo.Opening.Opacity);
+                Assert.True(Opaque(solo.Opening.Background), $"{key} at {t}: its ground isn't opaque");
+            }
+            solo.Opening.Seek(fade + 0.05);
+            Assert.True(solo.Opening.Opacity < 1); // fading
+            solo.Window.Close();
+        }
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public async Task The_page_beneath_is_not_drawn_while_the_opening_covers_it(string key)
+        {
+            double now = 0;
+            var (rig, _) = Counted(page => page.OpeningClock = () => now);
+            rig.Ctx.OpenProvider(key, key);
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            var opening = OpeningOf(page);
+            Assert.False(Content(page).IsVisible); // from the moment it's on
+            Assert.Null(((Panel)page.View).Background); // nor the page's own ground
+            opening.Frame();
+            opening.Frame(); // its clock starts at 0
+            var fade = opening.FadeFrom;
+            for (now = 0; now < fade - 0.01; now += 0.1) { opening.Frame(); await Wait(5); }
+            now = fade - 0.001;
+            opening.Frame();
+            Assert.False(Content(page).IsVisible);
+            Assert.True(opening.Covers);
+            now = fade;
+            opening.Frame(); // its fade-out starts: the page shows through it
+            Assert.True(Content(page).IsVisible);
+            Assert.NotNull(((Panel)page.View).Background);
+            Assert.False(opening.Covers);
+            now = opening.Duration.TotalSeconds;
+            opening.Frame(); // gone
+            Assert.False(HasOpening(page));
+            Assert.True(Content(page).IsVisible);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_page_shows_through_a_skip_at_once()
+        {
+            var (rig, _) = Counted(page => page.OpeningClock = () => 0);
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.False(Content(page).IsVisible);
+            Assert.True(page.OnAction(UiAction.Ok, false)); // skipped: it fades, the page beneath it
+            Assert.True(Content(page).IsVisible);
+            Assert.NotNull(((Panel)page.View).Background);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_page_is_drawn_again_when_covered_or_gone_mid_opening()
+        {
+            var (rig, _) = Counted(page => page.OpeningClock = () => 0);
+            rig.Ctx.OpenProvider("prime", "Prime Video");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.False(Content(page).IsVisible);
+            rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Reacher")); // OnHide ends it
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Content(page).IsVisible); // there when it's back
+            rig.Window.Close();
+
+            var (rig2, _) = Counted(page => page.OpeningClock = () => 0);
+            rig2.Ctx.OpenProvider("itvx", "ITVX");
+            Dispatcher.UIThread.RunJobs();
+            var page2 = rig2.Pages.Single();
+            Assert.False(Content(page2).IsVisible);
+            page2.Destroy();
+            Assert.True(Content(page2).IsVisible);
+            rig2.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_with_no_opening_is_drawn_from_the_start()
+        {
+            var (rig, _) = Counted();
+            var pixar = BrandTilesSource.Brands.Single(b => b.Name == "Pixar").Scope;
+            rig.Ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams("disney", pixar), "Pixar"));
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.True(Content(page).IsVisible);
+            await page.Loaded;
+            Assert.True(Content(page).IsVisible);
+            rig.Window.Close();
+        }
+
         /// <summary>Counts the times the page asks for its rows (any scope).</summary>
         private sealed class CountingRows : IProviderRowSource
         {

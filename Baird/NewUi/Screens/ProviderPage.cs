@@ -58,6 +58,11 @@ namespace Baird.NewUi.Screens
         private readonly ProviderSkin _skin;
         private readonly RowBrowser _browser;
         private readonly Panel _root = new();
+        /// <summary>
+        /// The page's own content (hero, rows, header, notes), under the opening: not drawn while the opening covers it (the
+        /// Pi needn't draw a page no one can see every frame), drawn again as soon as the opening starts to go.
+        /// </summary>
+        private readonly Panel _content = new() { Name = "pageContent" };
         private readonly TextBlock _empty;
         /// <summary>Under the pills, when the chosen category has nothing (or didn't answer): "Nothing in Drama right now".</summary>
         private readonly TextBlock _categoryNote;
@@ -184,10 +189,11 @@ namespace Baird.NewUi.Screens
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
             };
-            _root.Children.Add(_browser.View);
-            _root.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null, _menu));
-            _root.Children.Add(_empty);
-            _root.Children.Add(_categoryNote);
+            _content.Children.Add(_browser.View);
+            _content.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null, _menu));
+            _content.Children.Add(_empty);
+            _content.Children.Add(_categoryNote);
+            _root.Children.Add(_content);
             _browser.Layout(); // the loading hero until the rows come
             Loaded = LoadAsync();
         }
@@ -458,6 +464,15 @@ namespace Baird.NewUi.Screens
             // own rows build under its fade-out.
             var hold = _ctx.HoldForOpening();
             _ = opening.Gone.ContinueWith(_ => hold.Dispose(), TaskScheduler.Default);
+            // Its ground is opaque until it starts to fade: nothing of the page beneath (its ground included) is drawn till then.
+            var ground = _root.Background;
+            _content.IsVisible = false;
+            _root.Background = null;
+            opening.Uncovering += () =>
+            {
+                _content.IsVisible = true;
+                _root.Background = ground;
+            };
             _root.Children.Add(opening);
             opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
         }
