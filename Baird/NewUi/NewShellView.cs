@@ -479,7 +479,12 @@ namespace Baird.NewUi
             if (queueOverlay) _shell!.ShowDebug(() => $"media {_ctx.Work?.Pending ?? 0} · availability {_ctx.WorkCostly?.Pending ?? 0}");
             _cec = services.Cec;
             _life = new TvLifecycle(services.Cec, new PlaybackPausable(playback), saver, timers, () => DateTime.UtcNow, a => Dispatcher.UIThread.Post(a),
-                inputLock: bool.TryParse(config["BAIRD_ENABLE_INPUT_LOCK"], out var lockOn) && lockOn, stillWatching, new FileIdleState());
+                inputLock: bool.TryParse(config["BAIRD_ENABLE_INPUT_LOCK"], out var lockOn) && lockOn, stillWatching, new FileIdleState(),
+                sonos: () => playback.Output == AudioOutput.Sonos ? playback : null);
+            // While the radio is on the Sonos, ask it every 5 s whether it still plays what Baird gave it (its app or buttons may have stopped it).
+            var sonosWatch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            sonosWatch.Tick += (_, _) => _ = playback.CheckSonosAsync();
+            playback.Changed += () => { if (playback.Output == AudioOutput.Sonos) sonosWatch.Start(); else sonosWatch.Stop(); };
             _ = System.Threading.Tasks.Task.Run(() => services.Screensaver.InitializeAsync());
             _life.MenuIdleAfter = TimeSpan.FromMinutes(_saverMinutes);
             _life.Start();
@@ -606,6 +611,7 @@ namespace Baird.NewUi
             Key.VolumeUp => RemoteInput.VolumeUp,
             Key.VolumeDown => RemoteInput.VolumeDown,
             Key.VolumeMute => RemoteInput.Mute,
+            Key.MediaPlayPause or Key.Play or Key.Pause or Key.Space => RemoteInput.PlayPause,
             // XF86PowerOff has no Avalonia Key (it arrives as Key.None): match the physical key.
             Key.Sleep => RemoteInput.Power,
             _ when e.PhysicalKey is PhysicalKey.Power or PhysicalKey.Sleep => RemoteInput.Power,

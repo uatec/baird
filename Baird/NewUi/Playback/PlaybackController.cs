@@ -18,6 +18,22 @@ namespace Baird.NewUi.Playback
     /// <summary>Where the sound plays. Sticky: once on the Sonos, radio stations go there until something with a picture comes along.</summary>
     public enum AudioOutput { Tv, Sonos }
 
+    /// <summary>Whether a poll of the Sonos says it has moved on from what Baird gave it.</summary>
+    public static class SonosWatch
+    {
+        /// <summary>How many polls running without an answer count as the speaker gone.</summary>
+        public const int UnknownLimit = 3;
+
+        /// <param name="unknownStreak">Polls running, this one included, that got no answer.</param>
+        /// <returns>True when it stopped, plays something other than what Baird gave it, or hasn't answered <see cref="UnknownLimit"/> times running.</returns>
+        public static bool ShouldStop(SonosState state, string? uri, string expectedUri, int unknownStreak) => state switch
+        {
+            SonosState.Stopped => true,
+            SonosState.Unknown => unknownStreak >= UnknownLimit,
+            _ => uri != null && System.Net.WebUtility.HtmlDecode(uri) != System.Net.WebUtility.HtmlDecode(expectedUri),
+        };
+    }
+
     public sealed record NowPlaying(string Kind, string ItemId, string Title, string Url, Channel? Channel);
 
     /// <summary>
@@ -25,7 +41,7 @@ namespace Baird.NewUi.Playback
     /// pause/seek with time behind live, and saving progress. Nothing here touches controls; the video surface only renders.
     /// Engine events can arrive on any thread; they are marshalled through <c>post</c>.
     /// </summary>
-    public sealed class PlaybackController
+    public sealed class PlaybackController : ISonosVolume
     {
         public static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(15);
         public const int MaxRetries = 3;
@@ -71,24 +87,28 @@ namespace Baird.NewUi.Playback
         // (two requests, each up to 3 s) still in flight must not land after the Stop that followed it.
         private readonly System.Collections.Generic.Queue<Func<Task>> _speakerCommands = new();
         private bool _speakerBusy;
-        /// <summary>How many commands have been queued; a late answer only acts if nothing was queued after it.</summary>
+        /// <summary>How many plays and stops have been queued; a late play's answer only acts if no play or stop was queued after it
+        /// (volume, mute and polls don't decide what the speaker plays).</summary>
         private int _speakerQueued;
 
-        /// <summary>Queues a speaker command behind the earlier ones; false if there is no speaker or it failed.</summary>
-        private Task<bool> Speak(Func<ISonosSpeaker, Task<bool>> command)
+        /// <summary>Queues a play or stop behind the earlier commands; false if there is no speaker or it failed.</summary>
+        private Task<bool> Speak(Func<ISonosSpeaker, Task<bool>> command) => Speak(command, false, transport: true);
+
+        /// <summary>Queues a speaker command behind the earlier ones; <paramref name="failed"/> if there is no speaker or it threw.</summary>
+        private Task<T> Speak<T>(Func<ISonosSpeaker, Task<T>> command, T failed, bool transport)
         {
-            if (Speaker is not { } speaker) return Task.FromResult(false);
-            var answer = new TaskCompletionSource<bool>();
+            if (Speaker is not { } speaker) return Task.FromResult(failed);
+            var answer = new TaskCompletionSource<T>();
             bool start;
             lock (_speakerCommands)
             {
-                _speakerQueued++;
+                if (transport) _speakerQueued++;
                 _speakerCommands.Enqueue(async () =>
                 {
-                    bool ok;
-                    try { ok = await command(speaker).ConfigureAwait(false); }
-                    catch (Exception ex) { Console.WriteLine($"[Playback] {speaker.Room}: {ex.Message}"); ok = false; }
-                    answer.SetResult(ok); // the caller sees the answer before the next command goes
+                    T result;
+                    try { result = await command(speaker).ConfigureAwait(false); }
+                    catch (Exception ex) { Console.WriteLine($"[Playback] {speaker.Room}: {ex.Message}"); result = failed; }
+                    answer.SetResult(result); // the caller sees the answer before the next command goes
                 });
                 start = !_speakerBusy;
                 _speakerBusy = true;
@@ -112,7 +132,7 @@ namespace Baird.NewUi.Playback
             }
         }
 
-        /// <summary>A Play the speaker accepted after the viewer moved on: stop it, unless a later command already decides what it does.</summary>
+        /// <summary>A Play the speaker accepted after the viewer moved on: stop it, unless a later play or stop already decides what it does.</summary>
         private void UndoStalePlay(int queuedAt)
         {
             if (!OnSonos && _speakerQueued == queuedAt) _ = Speak(s => s.StopAsync());
@@ -275,6 +295,49 @@ namespace Baird.NewUi.Playback
             IsPaused = false; _pausedAt = null; Failure = null; _quickDrops = 0;
             _tuneTimer?.Dispose();
             Start(Current.Url, null);
+        }
+
+        /// <summary>The Sonos's volume, in turn behind the other speaker commands; false when not on the Sonos or it didn't answer.</summary>
+        public Task<bool> ChangeSonosVolumeAsync(int delta) => OnSonos ? Speak(s => s.ChangeVolumeAsync(delta), false, transport: false) : Task.FromResult(false);
+
+        /// <summary>Mutes or unmutes the Sonos, in turn; false when not on the Sonos or it didn't answer.</summary>
+        public Task<bool> ToggleSonosMuteAsync() => OnSonos ? Speak(s => s.ToggleMuteAsync(), false, transport: false) : Task.FromResult(false);
+
+        Task<bool> ISonosVolume.ChangeVolumeAsync(int delta) => ChangeSonosVolumeAsync(delta);
+        Task<bool> ISonosVolume.ToggleMuteAsync() => ToggleSonosMuteAsync();
+
+        /// <summary>Polls running without an answer from the speaker.</summary>
+        private int _unknownStreak;
+        private bool _checking;
+
+        /// <summary>
+        /// One poll of the Sonos (the shell runs it every few seconds while on it): if it stopped, plays something else, or keeps
+        /// not answering, Baird stops showing it as playing. The poll waits its turn behind the other speaker commands.
+        /// </summary>
+        public async Task CheckSonosAsync()
+        {
+            if (!OnSonos || _checking || Speaker == null) return;
+            _checking = true;
+            var generation = _generation;
+            try
+            {
+                var (state, uri, expected) = await Speak(async s =>
+                {
+                    var (st, u) = await s.GetStateAsync().ConfigureAwait(false);
+                    return (st, u, s.LastUri);
+                }, (SonosState.Unknown, (string?)null, (string?)null), transport: false).ConfigureAwait(false);
+                await OnUi(() =>
+                {
+                    // A station change or a hand-over meanwhile: this answer is about what played before.
+                    if (generation != _generation || !OnSonos) { _unknownStreak = 0; return; }
+                    _unknownStreak = state == SonosState.Unknown ? _unknownStreak + 1 : 0;
+                    if (!SonosWatch.ShouldStop(state, expected == null ? null : uri, expected ?? "", _unknownStreak)) return;
+                    Console.WriteLine($"[Playback] {Speaker?.Room} is {state}{(uri != null ? $" with {uri}" : "")}: stopped elsewhere.");
+                    _unknownStreak = 0;
+                    SpeakerStoppedElsewhere();
+                });
+            }
+            finally { _checking = false; }
         }
 
         /// <summary>The Sonos stopped, or plays something else, through no doing of ours (its app, its buttons).</summary>

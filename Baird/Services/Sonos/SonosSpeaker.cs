@@ -12,9 +12,18 @@ namespace Baird.Services.Sonos
 {
     public enum SonosState { Playing, Paused, Stopped, Transitioning, Unknown }
 
+    /// <summary>The speaker's volume, as the remote's volume and mute keys use it. False = no answer (the TV's volume is used instead).</summary>
+    public interface ISonosVolume
+    {
+        Task<bool> ChangeVolumeAsync(int delta);
+        Task<bool> ToggleMuteAsync();
+    }
+
     public interface ISonosSpeaker
     {
         string Room { get; }
+        /// <summary>The URI the last play that was taken gave the speaker (what it reports back while it plays it); null before any.</summary>
+        string? LastUri { get; }
         Task<bool> PlayAsync(string url, string title, CancellationToken ct = default);
         Task<bool> PauseAsync(CancellationToken ct = default);
         Task<bool> ResumeAsync(CancellationToken ct = default);
@@ -36,6 +45,7 @@ namespace Baird.Services.Sonos
         private readonly Func<string?> _localAddress;
 
         public string Room { get; }
+        public string? LastUri { get; private set; }
 
         public SonosSpeaker(string host, string room, HttpClient? http = null, Func<string?>? localAddress = null)
         {
@@ -96,6 +106,7 @@ namespace Baird.Services.Sonos
                 var set = await CallAsync(AvTransport, "SetAVTransportURI",
                     $"<CurrentURI>{Esc(uri)}</CurrentURI><CurrentURIMetaData>{Esc(didl)}</CurrentURIMetaData>", ct);
                 if (set == null) return false;
+                LastUri = uri; // the speaker has it now, whether or not it starts playing
                 return await CallAsync(AvTransport, "Play", "<Speed>1</Speed>", ct) != null;
             }
             catch (Exception ex)

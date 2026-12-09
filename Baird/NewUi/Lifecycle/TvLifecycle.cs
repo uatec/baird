@@ -1,11 +1,12 @@
 using System;
 using Baird.NewUi.Playback;
 using Baird.Services;
+using Baird.Services.Sonos;
 
 namespace Baird.NewUi.Lifecycle
 {
     /// <summary>What a remote key means before the UI sees it.</summary>
-    public enum RemoteInput { Other, VolumeUp, VolumeDown, Mute, Power }
+    public enum RemoteInput { Other, VolumeUp, VolumeDown, Mute, Power, PlayPause }
 
     public interface IPausable
     {
@@ -30,6 +31,8 @@ namespace Baird.NewUi.Lifecycle
     /// (at most every 30 s); while another device has the TV, keys only ask for it back. Idle: in a menu, ten minutes
     /// start the screensaver; with a stream loaded, 2 h 55 min pause it and ask "Still watching?", and five minutes with
     /// no answer start the screensaver. Any key answers the question; the next key after the screensaver only wakes it.
+    /// While the sound is on the Sonos the TV is only a screen for it: volume and mute go to the speaker, nothing pauses it
+    /// (TV standby, idle, the screensaver), and play/pause doesn't wake the TV.
     /// </summary>
     public sealed class TvLifecycle
     {
@@ -46,6 +49,8 @@ namespace Baird.NewUi.Lifecycle
         public static readonly TimeSpan PowerCooldown = TimeSpan.FromSeconds(2);
         public static readonly TimeSpan UnblockFallback = TimeSpan.FromSeconds(6);
         private static readonly TimeSpan VolumeRepeat = TimeSpan.FromMilliseconds(300);
+        /// <summary>How far one volume key moves the Sonos (0-100).</summary>
+        public const int SonosVolumeStep = 2;
 
         private readonly ICecService _cec;
         private readonly IPausable _player;
@@ -58,6 +63,7 @@ namespace Baird.NewUi.Lifecycle
 
         private readonly IStillWatching? _prompt;
         private readonly IIdleState? _idleState;
+        private readonly Func<ISonosVolume?>? _sonos;
         private IDisposable? _idle, _fallback, _promptTimer;
         private DateTime _lastAssert = DateTime.MinValue, _lastPower = DateTime.MinValue, _lastInteraction;
         private bool _powerInFlight, _intendedSource, _pausedForStandby, _pausedForSaver, _promptShown, _pausedForPrompt, _standby;
@@ -65,11 +71,14 @@ namespace Baird.NewUi.Lifecycle
         public bool InputsBlocked { get; private set; }
 
         public TvLifecycle(ICecService cec, IPausable player, IScreensaver saver, ITimers timers, Func<DateTime> now, Action<Action> post, bool inputLock,
-            IStillWatching? prompt = null, IIdleState? idleState = null)
+            IStillWatching? prompt = null, IIdleState? idleState = null, Func<ISonosVolume?>? sonos = null)
         {
             _cec = cec; _player = player; _saver = saver; _timers = timers; _now = now; _post = post; _inputLock = inputLock;
-            _prompt = prompt; _idleState = idleState;
+            _prompt = prompt; _idleState = idleState; _sonos = sonos;
         }
+
+        /// <summary>The Sonos while the sound plays on it; null on the TV.</summary>
+        private ISonosVolume? Sonos => _sonos?.Invoke();
 
         public void Start()
         {
@@ -109,10 +118,14 @@ namespace Baird.NewUi.Lifecycle
             var now = _now();
             switch (input)
             {
-                case RemoteInput.VolumeUp: if (_volUp.ShouldSend(now)) _ = _cec.VolumeUpAsync(); return true;
-                case RemoteInput.VolumeDown: if (_volDown.ShouldSend(now)) _ = _cec.VolumeDownAsync(); return true;
-                case RemoteInput.Mute: if (_mute.ShouldSend(now)) _ = _cec.MuteAsync(); return true;
+                case RemoteInput.VolumeUp: if (_volUp.ShouldSend(now)) _ = Volume(s => s.ChangeVolumeAsync(SonosVolumeStep), _cec.VolumeUpAsync); return true;
+                case RemoteInput.VolumeDown: if (_volDown.ShouldSend(now)) _ = Volume(s => s.ChangeVolumeAsync(-SonosVolumeStep), _cec.VolumeDownAsync); return true;
+                case RemoteInput.Mute: if (_mute.ShouldSend(now)) _ = Volume(s => s.ToggleMuteAsync(), _cec.MuteAsync); return true;
                 case RemoteInput.Power: _ = TogglePowerAsync(); return true;
+                case RemoteInput.PlayPause when Sonos != null:
+                    // The radio plays on the Sonos: pausing it is for the speaker, and needn't turn the TV on (or wait for it).
+                    Interacted();
+                    return false;
             }
 
             if (InputsBlocked)
@@ -140,6 +153,17 @@ namespace Baird.NewUi.Lifecycle
             return answeredPrompt;   // a key that answers "Still watching?" does nothing else
         }
 
+        /// <summary>A volume key: to the Sonos while it plays, to the TV over CEC otherwise, or if the Sonos doesn't answer.</summary>
+        private async System.Threading.Tasks.Task Volume(Func<ISonosVolume, System.Threading.Tasks.Task<bool>> sonos, Func<System.Threading.Tasks.Task> cec)
+        {
+            try
+            {
+                if (Sonos is { } speaker && await sonos(speaker)) return;
+                await cec();
+            }
+            catch (Exception ex) { Console.WriteLine($"[TvLifecycle] Volume failed: {ex.Message}"); }
+        }
+
         private async System.Threading.Tasks.Task TogglePowerAsync()
         {
             // A held power key autorepeats, and the remote reports it on more than one device: one toggle per press.
@@ -160,7 +184,7 @@ namespace Baird.NewUi.Lifecycle
         {
             Console.WriteLine("[TvLifecycle] TV standby.");
             if (_inputLock) InputsBlocked = true;
-            if (_player.IsPlaying) { _player.Pause(); _pausedForStandby = true; }
+            if (_player.IsPlaying && Sonos == null) { _player.Pause(); _pausedForStandby = true; }   // the Sonos plays on without the TV
             _standby = true;
             PublishIdle();
         }
@@ -218,7 +242,8 @@ namespace Baird.NewUi.Lifecycle
         {
             if (_saver.IsActive || _promptShown) return;   // a key starts the checks again
             var idleFor = _now() - _lastInteraction;
-            if (_player.HasStream)
+            // On the Sonos the TV only shows what the radio plays: nobody needs asking, and the screen gets its rest as in a menu.
+            if (_player.HasStream && Sonos == null)
             {
                 if (idleFor >= StreamIdle) { AskStillWatching(); return; }
             }
@@ -257,7 +282,7 @@ namespace Baird.NewUi.Lifecycle
         {
             if (_saver.IsActive) return;
             Console.WriteLine("[TvLifecycle] Idle: screensaver.");
-            if (_player.IsPlaying) { _player.Pause(); _pausedForSaver = true; }
+            if (_player.IsPlaying && Sonos == null) { _player.Pause(); _pausedForSaver = true; }
             _saver.Activate();
             PublishIdle();
         }

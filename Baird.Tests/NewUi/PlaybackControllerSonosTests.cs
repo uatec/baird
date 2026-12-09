@@ -19,11 +19,18 @@ namespace Baird.Tests.NewUi
             public readonly List<string> Calls = new();
             public bool Answers = true;
             public string Room => "Living Room";
-            public Task<bool> PlayAsync(string url, string title, CancellationToken ct = default) { Calls.Add($"play {url} {title}"); return Task.FromResult(Answers); }
+            public (SonosState State, string? Uri)? Reports;
+            public string? LastUri { get; private set; }
+            public Task<bool> PlayAsync(string url, string title, CancellationToken ct = default)
+            {
+                Calls.Add($"play {url} {title}");
+                if (Answers) LastUri = SonosSpeaker.ToSonosUri(url, "192.168.1.5");
+                return Task.FromResult(Answers);
+            }
             public Task<bool> PauseAsync(CancellationToken ct = default) { Calls.Add("pause"); return Task.FromResult(Answers); }
             public Task<bool> ResumeAsync(CancellationToken ct = default) { Calls.Add("resume"); return Task.FromResult(Answers); }
             public Task<bool> StopAsync(CancellationToken ct = default) { Calls.Add("stop"); return Task.FromResult(Answers); }
-            public Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default) => Task.FromResult((SonosState.Playing, (string?)null));
+            public Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default) { Calls.Add("state"); return Task.FromResult(Reports ?? (SonosState.Playing, LastUri)); }
             public Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default) { Calls.Add($"vol {delta}"); return Task.FromResult(Answers); }
             public Task<bool> ToggleMuteAsync(CancellationToken ct = default) { Calls.Add("mute"); return Task.FromResult(Answers); }
         }
@@ -261,6 +268,7 @@ namespace Baird.Tests.NewUi
             public readonly List<(string Call, TaskCompletionSource<bool> Answer)> Pending = new();
             public readonly List<string> Calls = new();
             public string Room => "Living Room";
+            public string? LastUri => null;
             private Task<bool> Call(string c) { var t = new TaskCompletionSource<bool>(); Calls.Add(c); Pending.Add((c, t)); return t.Task; }
             /// <summary>Answers the oldest unanswered call. Done outside the test framework's SynchronizationContext, so what
             /// follows the answer runs here and now instead of being sent to the thread pool.</summary>
@@ -385,6 +393,103 @@ namespace Baird.Tests.NewUi
             Assert.True(c.IsPaused);
             s.Answer(false);
             Assert.False(c.IsPaused);
+        }
+        [Theory]
+        [InlineData(SonosState.Playing, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701", 0, false)]
+        [InlineData(SonosState.Paused, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701", 0, false)]
+        [InlineData(SonosState.Transitioning, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701", 0, false)]
+        [InlineData(SonosState.Playing, null, 0, false)]                                    // no URI given: nothing to compare
+        [InlineData(SonosState.Stopped, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701", 0, true)]
+        [InlineData(SonosState.Playing, "x-sonos-spotify:spotify%3atrack%3a123", 0, true)] // its app put something else on
+        [InlineData(SonosState.Unknown, null, 1, false)]
+        [InlineData(SonosState.Unknown, null, 2, false)]
+        [InlineData(SonosState.Unknown, null, 3, true)]                                     // three polls without an answer
+        public void Sonos_watch_decides_when_the_speaker_has_moved_on(SonosState state, string? uri, int unknownStreak, bool stop)
+        {
+            Assert.Equal(stop, SonosWatch.ShouldStop(state, uri, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701", unknownStreak));
+        }
+
+        [Fact]
+        public void Sonos_watch_compares_uris_unescaped()
+        {
+            Assert.False(SonosWatch.ShouldStop(SonosState.Playing, "x-rincon-mp3radio://h:1/s?a=1&amp;b=2", "x-rincon-mp3radio://h:1/s?a=1&b=2", 0));
+        }
+
+        [Fact]
+        public async Task Speaker_stopped_elsewhere_clears_sonos_output()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            await c.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Sonos, c.Output); // playing what Baird gave it
+            Assert.Equal(new[] { "state" }, s.Calls);
+
+            s.Reports = (SonosState.Stopped, s.LastUri);
+            await c.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Null(c.Current);
+            Assert.DoesNotContain("stop", s.Calls); // it stopped already
+
+            var (c2, _, _, s2, _, _) = await OnSonos();
+            s2.Reports = (SonosState.Playing, "x-sonos-spotify:spotify%3atrack%3a123");
+            await c2.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Tv, c2.Output);
+
+            var (c3, _, _, s3, _, _) = await OnSonos();
+            s3.Reports = (SonosState.Unknown, null);
+            await c3.CheckSonosAsync(); await c3.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Sonos, c3.Output); // a missed answer or two is the network
+            s3.Reports = null;
+            await c3.CheckSonosAsync();                 // an answer breaks the run
+            s3.Reports = (SonosState.Unknown, null);
+            await c3.CheckSonosAsync(); await c3.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Sonos, c3.Output);
+            await c3.CheckSonosAsync();
+            Assert.Equal(AudioOutput.Tv, c3.Output);
+        }
+
+        [Fact]
+        public async Task Sonos_is_not_polled_and_volume_not_sent_while_on_the_tv()
+        {
+            var (c, _, _, s, _, _) = Build();
+            c.PlayLive(Radio("701"));
+            await c.CheckSonosAsync();
+            Assert.False(await c.ChangeSonosVolumeAsync(2));
+            Assert.False(await c.ToggleSonosMuteAsync());
+            Assert.Empty(s.Calls);
+        }
+
+        [Fact]
+        public async Task Volume_and_mute_wait_their_turn_behind_a_play()
+        {
+            var (c, _, t, s, _) = await OnSonosSlow();
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+            var vol = c.ChangeSonosVolumeAsync(2);
+            var mute = c.ToggleSonosMuteAsync();
+            Assert.Equal(new[] { "play Radio 702" }, s.Calls);
+
+            s.Answer(true);
+            Assert.Equal(new[] { "play Radio 702", "vol 2" }, s.Calls);
+            s.Answer(true);
+            Assert.True(await vol);
+            Assert.Equal(new[] { "play Radio 702", "vol 2", "mute" }, s.Calls);
+            s.Answer(false);
+            Assert.False(await mute);
+        }
+
+        [Fact]
+        public async Task Stopped_elsewhere_while_a_play_is_on_its_way_stops_that_play_after_it()
+        {
+            var (c, _, t, s, _) = await OnSonosSlow();
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+            _ = c.ChangeSonosVolumeAsync(2);  // a later command that is not a play or a stop
+            c.SpeakerStoppedElsewhere();
+            Assert.Equal(AudioOutput.Tv, c.Output);
+
+            s.Answer(true);                   // the speaker took 702 after all…
+            s.Answer(true);
+
+            Assert.Equal(new[] { "play Radio 702", "vol 2", "stop" }, s.Calls); // …and is stopped again
+            Assert.Equal(AudioOutput.Tv, c.Output);
         }
     }
 }

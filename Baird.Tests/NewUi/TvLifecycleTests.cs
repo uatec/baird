@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Baird.NewUi.Lifecycle;
 using Baird.Services;
+using Baird.Services.Sonos;
 using Xunit;
 
 namespace Baird.Tests.NewUi
@@ -69,22 +70,33 @@ namespace Baird.Tests.NewUi
             public void Set(bool idle) => Sets.Add(idle);
         }
 
-        private sealed record Rig(TvLifecycle Life, Cec Cec, Player Player, Saver Saver, PlaybackControllerTests.FakeTimers Timers, Prompt Prompt, IdleState State)
+        private sealed class Sonos : ISonosVolume
+        {
+            public readonly List<string> Calls = new();
+            public bool Answers = true;
+            /// <summary>Whether the sound is on the Sonos (the lifecycle only gets the speaker then).</summary>
+            public bool On;
+            public Task<bool> ChangeVolumeAsync(int delta) { Calls.Add($"vol {delta}"); return Task.FromResult(Answers); }
+            public Task<bool> ToggleMuteAsync() { Calls.Add("mute"); return Task.FromResult(Answers); }
+        }
+
+        private sealed record Rig(TvLifecycle Life, Cec Cec, Player Player, Saver Saver, PlaybackControllerTests.FakeTimers Timers, Prompt Prompt, IdleState State, Sonos Sonos)
         {
             /// <summary>Time passing a minute at a time, as the lifecycle's own check does.</summary>
             public void Wait(TimeSpan span) { for (var left = span; left > TimeSpan.Zero; left -= TimeSpan.FromMinutes(1)) Timers.Advance(left < TimeSpan.FromMinutes(1) ? left : TimeSpan.FromMinutes(1)); }
         }
 
-        private static Rig Build(bool playing = false, bool inputLock = true, bool? stream = null)
+        private static Rig Build(bool playing = false, bool inputLock = true, bool? stream = null, bool onSonos = false)
         {
             var cec = new Cec(); var player = new Player { IsPlaying = playing, Stream = stream }; var saver = new Saver(); var t = new PlaybackControllerTests.FakeTimers();
             var prompt = new Prompt(); var state = new IdleState();
-            var life = new TvLifecycle(cec, player, saver, t, () => t.Now.UtcDateTime, a => a(), inputLock, prompt, state);
+            var sonos = new Sonos { On = onSonos };
+            var life = new TvLifecycle(cec, player, saver, t, () => t.Now.UtcDateTime, a => a(), inputLock, prompt, state, () => sonos.On ? sonos : null);
             life.Start();
             Assert.Equal(new[] { "start", "input" }, cec.Calls); // claims the TV at start-up…
             cec.Regained();                                       // …and the TV confirms
             cec.Calls.Clear();
-            return new Rig(life, cec, player, saver, t, prompt, state);
+            return new Rig(life, cec, player, saver, t, prompt, state, sonos);
         }
 
         [Fact]
@@ -324,6 +336,81 @@ namespace Baird.Tests.NewUi
             var r = Build(inputLock: false);
             r.Cec.Lost();
             Assert.False(r.Life.InputsBlocked);
+        }
+        [Fact]
+        public void Volume_keys_go_to_the_sonos_while_listening_there()
+        {
+            var r = Build(playing: true, onSonos: true);
+            Assert.True(r.Life.HandleInput(RemoteInput.VolumeUp));
+            r.Timers.Advance(TimeSpan.FromSeconds(2));
+            Assert.True(r.Life.HandleInput(RemoteInput.VolumeDown));
+            Assert.True(r.Life.HandleInput(RemoteInput.Mute));
+            Assert.Equal(new[] { "vol 2", "vol -2", "mute" }, r.Sonos.Calls);
+            Assert.Empty(r.Cec.Calls);
+
+            r.Sonos.On = false; // back on the TV: the TV's volume again
+            r.Timers.Advance(TimeSpan.FromSeconds(2));
+            r.Life.HandleInput(RemoteInput.VolumeUp);
+            Assert.Equal(new[] { "vol+" }, r.Cec.Calls);
+            Assert.Equal(3, r.Sonos.Calls.Count);
+        }
+
+        [Fact]
+        public void Volume_falls_back_to_cec_when_speaker_fails()
+        {
+            var r = Build(playing: true, onSonos: true);
+            r.Sonos.Answers = false;
+            r.Life.HandleInput(RemoteInput.VolumeUp);
+            r.Timers.Advance(TimeSpan.FromSeconds(2));
+            r.Life.HandleInput(RemoteInput.VolumeDown);
+            r.Life.HandleInput(RemoteInput.Mute);
+            Assert.Equal(new[] { "vol 2", "vol -2", "mute" }, r.Sonos.Calls);
+            Assert.Equal(new[] { "vol+", "vol-", "mute" }, r.Cec.Calls);
+        }
+
+        [Fact]
+        public void Standby_does_not_pause_sonos()
+        {
+            var r = Build(playing: true, onSonos: true);
+            r.Cec.Standby();
+            Assert.Empty(r.Player.Calls);
+            Assert.True(r.State.Idle); // the TV is still off
+            r.Cec.Regained();
+            Assert.Empty(r.Player.Calls);
+        }
+
+        [Fact]
+        public void Idle_prompt_is_not_shown_while_on_sonos()
+        {
+            var r = Build(playing: true, onSonos: true);
+            var asked = false;
+            for (var left = TvLifecycle.StreamIdle + TvLifecycle.PromptWait + TimeSpan.FromHours(1); left > TimeSpan.Zero; left -= Min)
+            {
+                r.Timers.Advance(Min);
+                asked |= r.Prompt.Showing;
+            }
+            Assert.False(asked);
+            Assert.Empty(r.Player.Calls);   // nothing paused, by the prompt or the screensaver
+            Assert.True(r.Saver.IsActive);  // the screen still gets its rest
+            Assert.True(r.Life.HandleInput(RemoteInput.Other));
+            Assert.Empty(r.Player.Calls);   // waking the screensaver resumes nothing
+        }
+
+        [Fact]
+        public void Play_pause_on_sonos_does_not_wake_the_tv()
+        {
+            var r = Build(playing: true, onSonos: true);
+            Assert.False(r.Life.HandleInput(RemoteInput.PlayPause)); // the UI pauses the speaker
+            Assert.Empty(r.Cec.Calls);
+
+            r.Cec.Standby();                 // the TV off, radio on: play/pause still works, and the TV stays off
+            r.Cec.Calls.Clear();
+            Assert.False(r.Life.HandleInput(RemoteInput.PlayPause));
+            Assert.Empty(r.Cec.Calls);
+
+            var tv = Build(playing: true);   // on the TV it is a key like any other
+            Assert.False(tv.Life.HandleInput(RemoteInput.PlayPause));
+            Assert.Equal(new[] { "on", "input" }, tv.Cec.Calls);
         }
     }
 }
