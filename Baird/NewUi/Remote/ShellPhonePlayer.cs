@@ -40,6 +40,17 @@ namespace Baird.NewUi.Remote
 
         public void LibraryChanged() => _onUi(() => { _ctx.RaiseLibraryChanged(); return Task.CompletedTask; });
 
+        public Task ForgetAsync(HomeCard card)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _onUi(async () =>
+            {
+                try { await _ctx.Home.HideFromUpNextAsync(card.Id); _ctx.RaiseUpNextChanged(); done.SetResult(); }
+                catch (Exception ex) { done.SetException(ex); }
+            });
+            return done.Task;
+        }
+
         public Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode) =>
             _ctx.SeriesOf is { } seriesOf ? seriesOf(episode) : Task.FromResult<CatalogueTitle?>(null);
 

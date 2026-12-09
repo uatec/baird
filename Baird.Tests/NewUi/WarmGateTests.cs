@@ -17,6 +17,21 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void An_opening_playing_pauses_whatever_else_is_going_on()
+        {
+            var opening = true;
+            var i = new Inputs();
+            var g = new WarmGate(() => i.Playing, () => i.Drops, () => i.FullScreen, () => i.Now, () => opening);
+            Assert.Equal(WarmMode.Paused, g.Mode); // idle otherwise
+            i.Playing = true;
+            Assert.Equal(WarmMode.Paused, g.Mode);
+            opening = false;
+            Assert.Equal(WarmMode.Slow, g.Mode);
+            i.Playing = false;
+            Assert.Equal(WarmMode.Run, g.Mode);
+        }
+
+        [Fact]
         public void Idle_runs()
         {
             var i = new Inputs();

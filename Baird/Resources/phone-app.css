@@ -1,4 +1,4 @@
-/* The phone app: Search (results and show pages) and Remote tabs, Now playing and its strip, dark like the TV. */
+/* The phone app: Home, Search, Guide, Remote and Settings tabs, show pages, Now playing and its strip, dark like the TV. */
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
@@ -10,7 +10,9 @@ body {
 button { font: inherit; color: inherit; touch-action: manipulation; }
 
 #app { height: 100%; display: flex; flex-direction: column; }
-.view { flex: 1; min-height: 0; position: relative; }
+#views { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.view { position: absolute; inset: 0; }
+h1 { font-size: 24px; margin: 4px 2px 10px; }
 .pane {
   position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left));
@@ -27,7 +29,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 
 /* ---- Toast and sheets ------------------------------------------------------------------------------------------- */
 #toast {
-  position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20;
+  position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 35;
   max-width: calc(100% - 40px); padding: 10px 16px; border-radius: 14px; background: #f4f4f6; color: #0a0a0c;
   font-size: 14px; font-weight: 600; text-align: center; box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
 }
@@ -53,14 +55,23 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .btn.off { background: #141418; color: #8a8a92; font-weight: 500; }
 
 /* ---- Search ----------------------------------------------------------------------------------------------------- */
-#results-pane h1 { font-size: 24px; margin: 4px 2px 10px; }
+.searchbox { position: relative; }
 #search-field {
-  width: 100%; border: 0; border-radius: 12px; padding: 11px 14px; background: #1d1d22; color: #f4f4f6;
+  width: 100%; border: 0; border-radius: 12px; padding: 11px 44px 11px 14px; background: #1d1d22; color: #f4f4f6;
   font: inherit; font-size: 16px; /* 16px stops iOS zooming in on focus */
   -webkit-user-select: text; user-select: text; outline: none; -webkit-appearance: none; appearance: none;
 }
 #search-field:focus { box-shadow: 0 0 0 2px #3a3a42; }
 #search-field::placeholder { color: #6a6a72; }
+#search-field::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
+#search-clear {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border: 0; border-radius: 18px;
+  background: none; color: #8a8a92; font-size: 15px;
+}
+#search-clear:active { background: #2a2a30; }
+.recent { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 4px; border: 0; border-bottom: 1px solid #18181c; background: none; text-align: left; font-size: 15px; }
+.recent::before { content: "↺"; color: #6a6a72; }
+.recent:active { background: #141418; }
 .status { color: #8a8a92; font-size: 13px; margin: 10px 4px 0; min-height: 1.2em; }
 .status:empty { display: none; }
 .empty { color: #8a8a92; text-align: center; margin: 40px 16px; line-height: 1.4; }
@@ -94,7 +105,9 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .bar i { display: block; height: 100%; background: #fff; border-radius: 0 2px 2px 0; }
 
 /* ---- Show page -------------------------------------------------------------------------------------------------- */
-#show-pane { padding-top: 0; padding-left: 0; padding-right: 0; }
+#show-pane { padding-top: 0; padding-left: 0; padding-right: 0; background: #0a0a0c; z-index: 5; }
+.page { transform: translateX(100%); transition: transform .26s cubic-bezier(.2, .8, .2, 1); }
+.page.in { transform: none; }
 .back {
   position: sticky; top: 0; z-index: 2; margin: 0; border: 0; padding: max(12px, env(safe-area-inset-top)) 16px 10px;
   background: linear-gradient(#0a0a0c, rgba(10, 10, 12, .85) 70%, rgba(10, 10, 12, 0)); color: #f4f4f6; font-size: 16px; font-weight: 600;
@@ -137,13 +150,16 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 }
 
 /* ---- Remote ------------------------------------------------------------------------------------------------------ */
+/* What plays at the top (tap: Now playing), the keys you need least next, then the ones you use with the pad, and the pad
+   itself at the bottom where the thumb rests, so reaching for it never crosses another key. */
 #remote {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
   padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left));
 }
 
-#remote header { position: relative; padding: 4px 4px 0; }
+#remote header { position: relative; padding: 4px 4px 0; cursor: pointer; }
 #title { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#title:not(.none)::after { content: " ›"; color: #6a6a72; font-weight: 400; }
 #title.none { color: #9a9aa2; font-weight: 400; }
 #subtitle { color: #9a9aa2; font-size: 13px; margin-top: 2px; min-height: 1.2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #offline {
@@ -170,7 +186,11 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .scrub .labels { display: flex; justify-content: space-between; gap: 8px; color: #9a9aa2; font-size: 12px; font-variant-numeric: tabular-nums; }
 .scrub .labels span { white-space: nowrap; }
 
-#surface { position: relative; flex: 1; min-height: 160px; }
+#modes { display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: #141418; }
+#remote #modes button { padding: 7px 0; border-radius: 9px; background: none; color: #8a8a92; font-size: 13px; font-weight: 600; }
+#remote #modes button.on { background: #2a2a30; color: #f4f4f6; }
+
+#surface { position: relative; flex: 1; min-height: 180px; }
 #touchpad {
   position: absolute; inset: 0; border-radius: 22px; background: linear-gradient(#18181d, #121216);
   display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.7;
@@ -178,23 +198,30 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 }
 #touchpad.pressed { background: linear-gradient(#26262d, #1d1d23); }
 #digits {
-  position: absolute; inset: 0; padding: 46px 10px 10px; display: grid; gap: 10px;
+  position: absolute; inset: 0; display: grid; gap: 10px;
   grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr);
 }
 #digits .zero { grid-column: 2; }
-#remote #mode {
-  position: absolute; top: 8px; right: 8px; z-index: 1; padding: 7px 12px; min-width: 0; border-radius: 10px;
-  font-size: 13px; font-weight: 600; background: #2a2a30;
+#arrows {
+  position: absolute; inset: 0; margin: 0 auto; max-width: 340px; display: grid; gap: 10px;
+  grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
 }
+#arrows .up { grid-area: 1 / 2; } #arrows .left { grid-area: 2 / 1; } #arrows .ok { grid-area: 2 / 2; }
+#arrows .right { grid-area: 2 / 3; } #arrows .down { grid-area: 3 / 2; }
+#remote #arrows button { font-size: 22px; border-radius: 18px; }
+#remote #arrows .ok { background: #2a2a30; font-size: 18px; font-weight: 700; border-radius: 50%; }
 
 #remote .row { display: flex; gap: 10px; }
+#remote .row.small { gap: 6px; }
 #remote button {
   flex: 1; min-width: 0; border: 0; border-radius: 14px; padding: 13px 0; background: #1d1d22; color: #f4f4f6;
   font: inherit; font-size: 15px; touch-action: manipulation; transition: background .1s;
 }
+#remote .row.small button { padding: 10px 0; font-size: 13px; border-radius: 12px; color: #c8c8d0; }
 #remote button.big { font-size: 19px; }
 #remote button.pressed { background: #3a3a42; }
 #remote #digits button { font-size: 24px; font-variant-numeric: tabular-nums; }
+body.tab-remote #np-strip { display: none !important; }
 
 /* The keyboard field only sends; what it shows (over it) is the TV's text from Baird, else a prompt. */
 #keyboard { position: relative; display: block; }
@@ -214,8 +241,12 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 #kbtext .hint.error { color: #ff6b6b; }
 
 /* ---- Now playing ------------------------------------------------------------------------------------------------- */
-/* The page covers the tabs (and the strip); swipe right or ‹ goes back to whatever was under it. */
-body.np-open #search-view, body.np-open #remote-view, body.np-open #tabs, body.np-open #np-strip { display: none !important; }
+/* The page slides up over everything (tabs and strip too); swipe right or ‹ slides it back down to whatever was under it. */
+#now-playing {
+  position: fixed; inset: 0; z-index: 25; background: #0a0a0c;
+  transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1);
+}
+#now-playing.in { transform: none; }
 #np-pane { padding-top: 0; padding-left: 0; padding-right: 0; }
 .np-top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; }
 .np-top .back { position: static; width: auto; flex: 1; }
@@ -286,3 +317,56 @@ body.np-open #search-view, body.np-open #remote-view, body.np-open #tabs, body.n
 .np-strip-bar i { display: block; height: 100%; width: 0; background: #fff; }
 body.has-strip #toast { bottom: calc(128px + env(safe-area-inset-bottom)); }
 body.np-open #toast { bottom: calc(24px + env(safe-area-inset-bottom)); }
+
+/* ---- Home -------------------------------------------------------------------------------------------------------- */
+#home .np-sec:first-child { margin-top: 6px; }
+.tile.poster { flex-basis: 104px; }
+.tile .art.poster { width: 104px; height: 154px; border-radius: 9px; }
+.tile .art.square { width: 136px; height: 77px; border-radius: 9px; }
+.tile .art.square img { padding: 14px; }
+
+/* ---- Guide ------------------------------------------------------------------------------------------------------- */
+.ch { display: flex; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid #18181c; }
+.ch:active { background: #141418; }
+.ch .meta { flex: 1; min-width: 0; }
+.ch .num { display: block; color: #8a8a92; font-size: 12px; font-weight: 600; }
+.ch .meta b { display: block; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch .meta span { display: block; color: #8a8a92; font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch .prog { height: 3px; margin-top: 6px; border-radius: 2px; background: #25252b; overflow: hidden; }
+.ch .prog i { display: block; height: 100%; background: #f4f4f6; }
+.ch .more, .res .more {
+  flex: 0 0 auto; width: 40px; height: 36px; border: 0; border-radius: 10px; background: #1d1d22; color: #f4f4f6; font-size: 18px;
+}
+.listing.now b, .listing.now span { color: #fff; }
+.listing.tap:active { background: #141418; }
+
+/* ---- Settings ---------------------------------------------------------------------------------------------------- */
+.set-group { color: #8a8a92; font-size: 13px; font-weight: 600; margin: 20px 4px 6px; }
+.set-card { border-radius: 12px; overflow: hidden; background: #141418; margin-top: 8px; }
+.set-group + .set-card { margin-top: 0; }
+.set {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 10px 12px; border: 0; border-radius: 0;
+  background: none; color: #f4f4f6; text-align: left; font-size: 15px; border-bottom: 1px solid #0a0a0c;
+}
+.set:last-child { border-bottom: 0; }
+button.set:active { background: #1d1d22; }
+.set .label { flex: 1; min-width: 0; }
+.set .value { color: #8a8a92; font-size: 14px; text-align: right; max-width: 60%; }
+.set .dot { width: 10px; height: 10px; border-radius: 5px; background: #55555e; flex: 0 0 auto; }
+.set .dot.ok { background: #34c759; } .set .dot.warning { background: #ffcc00; } .set .dot.down { background: #ff453a; }
+.stepper { display: flex; align-items: center; gap: 4px; }
+.stepper button { width: 36px; height: 34px; border: 0; border-radius: 9px; background: #25252b; color: #f4f4f6; font-size: 16px; }
+.stepper span { min-width: 7em; text-align: center; color: #c8c8d0; font-size: 14px; }
+.hold-head { margin: 0 0 12px; }
+.hold-head h2 { margin: 0 0 2px; }
+.hold-head span { color: #8a8a92; font-size: 13px; }
+
+/* ---- Press and hold ---------------------------------------------------------------------------------------------- */
+/* Sinks while held (after a beat, so a quick tap or a scroll doesn't wobble), pops when the hold counts. */
+.holding { transform: scale(.95); transition: transform .4s ease-out .1s; }
+.held-pop { animation: held-pop .3s cubic-bezier(.2, .9, .3, 1.4); }
+@keyframes held-pop {
+  0% { transform: scale(.95); filter: brightness(1); }
+  45% { transform: scale(1.06); filter: brightness(1.5); }
+  100% { transform: scale(1); filter: brightness(1); }
+}

@@ -132,7 +132,7 @@ namespace Baird.Services.Remote
             try { command = RemoteProtocol.Parse(message); }
             catch (Exception) { return; } // junk (a lone surrogate, say) is ignored like any other
             if (command == null) return;
-            if (command is SearchRequest or ShowRequest or PlayRequest or ActionRequest or SeasonRequest or NowPlayingRequest)
+            if (RemoteProtocol.IsAppRequest(command))
             {
                 try { _onRequest?.Invoke(phone, command); }
                 catch (Exception ex) { Console.WriteLine($"[Remote] Handling {command} failed: {ex.Message}"); }

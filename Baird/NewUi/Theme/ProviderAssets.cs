@@ -21,7 +21,7 @@ namespace Baird.NewUi.Theme
         /// <summary>The service's wordmark (transparent PNG), or null where none is bundled.</summary>
         public static Uri? Wordmark(string key) => key switch
         {
-            "netflix" or "prime" or "itvx" => new Uri($"avares://Baird/Assets/Providers/{key}-wordmark.png"),
+            "netflix" or "prime" or "itvx" or "disney" => new Uri($"avares://Baird/Assets/Providers/{key}-wordmark.png"),
             _ => null,
         };
 
@@ -50,7 +50,12 @@ namespace Baird.NewUi.Theme
         /// <param name="directories">Where to look, in order; null: <see cref="SoundDirectories"/>.</param>
         public static string? OpeningSound(string key, IEnumerable<string>? directories = null)
         {
-            var file = key switch { "netflix" => "netflix-tadum.wav", _ => null };
+            var file = key switch
+            {
+                "netflix" => "netflix-tadum.wav",
+                "disney" or "itvx" or "channel4" or "prime" => $"opening-{key}.wav",
+                _ => null, // iPlayer's ident is silent
+            };
             if (file == null) return null;
             return (directories ?? SoundDirectories).Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
         }

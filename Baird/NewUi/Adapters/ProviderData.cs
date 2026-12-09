@@ -23,11 +23,37 @@ namespace Baird.NewUi.Adapters
         /// <summary>"movie" or "tv" for a scope of one kind only (iPlayer's Films); null for both.</summary>
         public string? MediaType { get; init; }
 
+        /// <summary>The menu word this scope is the page of (null: a brand's or a category's).</summary>
+        public MenuTarget? Kind { get; init; }
+
+        /// <summary>
+        /// Each space's own series' TMDB network, which its Originals page lists (on that provider). Disney+'s (2739) was checked
+        /// on the owner's Seerr, GB, 2026-12-09: discover tv with network 2739 on Disney+ finds Loki, Andor, The Mandalorian...
+        /// </summary>
+        private static readonly Dictionary<string, int> OriginalsNetwork = new() { ["disney"] = 2739 };
+
+        /// <summary>
+        /// The page a space's menu word opens: Series and Films are its catalogue of that kind; Originals its own network's series
+        /// (none for a space without one); Watchlist, Live and Categories are marked by <see cref="Kind"/> for the sources that know
+        /// them; Home is the whole page. Keyed "menu:&lt;target&gt;", so each is cached apart.
+        /// </summary>
+        public static ProviderScope For(MenuTarget target, Provider p)
+        {
+            var key = $"menu:{target.ToString().ToLowerInvariant()}";
+            return target switch
+            {
+                MenuTarget.Series => new(key, null, null, null) { MediaType = "tv", Kind = target },
+                MenuTarget.Films => new(key, null, null, null) { MediaType = "movie", Kind = target },
+                MenuTarget.Originals => new(key, null, null, OriginalsNetwork.TryGetValue(p.Key, out var network) ? network : null) { Kind = target },
+                _ => new(key, null, null, null) { Kind = target },
+            };
+        }
+
         /// <summary>The scope a brand tile or category pill opens; null for any other card, and for Featured (the whole page).</summary>
         public static ProviderScope? Of(HomeCard card) => card.Kind switch
         {
             CardKind.Brand => BrandTilesSource.Brands.FirstOrDefault(b => b.Scope.Key == card.Id).Scope,
-            CardKind.Category => CategoryPillsSource.Categories.FirstOrDefault(c => c.Id == card.Id).Scope,
+            CardKind.Category => CategoryPillsSource.Categories.Append(CategoryPillsSource.Kids).FirstOrDefault(c => c.Id == card.Id).Scope,
             _ => null,
         };
     }
@@ -82,6 +108,10 @@ namespace Baird.NewUi.Adapters
             var cards = await home.OnNowAsync(DateTimeOffset.Now, c => name.IsMatch(c.Name)).ConfigureAwait(false); // the guide is asked about these alone
             return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow("Live channels", cards, ProviderRowKind.LiveChannels) };
         }
+
+        /// <summary>The live row on the space's page and on its Live page; none on any other.</summary>
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct) =>
+            scope == null || scope.Kind == MenuTarget.Live ? RowsAsync(p, ct) : Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
     }
 
     /// <summary>
@@ -109,8 +139,10 @@ namespace Baird.NewUi.Adapters
     }
 
     /// <summary>
-    /// iPlayer's category pills (no network needed). Featured is the whole page; the others are a TMDB genre (CBBC and CBeebies the
-    /// Kids & family one), Films is films only. (No Sport: TMDB has no sport genre to choose it by.)
+    /// iPlayer's category pills (no network needed), and the same pills (Kids for CBBC and CBeebies) atop the Categories page of
+    /// any space whose menu has one.
+    /// Featured is the whole page; the others are a TMDB genre (CBBC and CBeebies the Kids & family one), Films is films only.
+    /// (No Sport: TMDB has no sport genre to choose it by.)
     /// </summary>
     public sealed class CategoryPillsSource : IProviderRowSource
     {
@@ -126,11 +158,41 @@ namespace Baird.NewUi.Adapters
             ("category:cbeebies", "CBeebies", new("category:cbeebies", KidsGenre, null, null)),
         };
 
+        /// <summary>Other spaces' one pill in place of CBBC and CBeebies (the BBC's own brands): the Kids & family genre.</summary>
+        public static (string Id, string Label, ProviderScope? Scope) Kids { get; } = ("category:kids", "Kids", new("category:kids", KidsGenre, null, null));
+
+        /// <summary>The pills a space shows: iPlayer's own, or for any other the same with Kids for CBBC and CBeebies.</summary>
+        public static IReadOnlyList<(string Id, string Label, ProviderScope? Scope)> For(Provider p) => p.Key == "iplayer" ? Categories
+            : Categories.Where(c => c.Id is not ("category:cbbc" or "category:cbeebies")).Append(Kids).ToList();
+
         public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<ProviderRow>>(p.Key != "iplayer" ? Array.Empty<ProviderRow>() : new[]
-            {
-                new ProviderRow("Categories", Categories.Select(c => new HomeCard(CardKind.Category, c.Id, c.Label, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.CategoryPills),
-            });
+            Task.FromResult(p.Key != "iplayer" ? Array.Empty<ProviderRow>() : Pills(p));
+
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct) =>
+            scope == null ? RowsAsync(p, ct)
+            : Task.FromResult(scope.Kind == MenuTarget.Categories && ProviderSkins.For(p).Menu.Any(m => m.Target == MenuTarget.Categories) ? Pills(p) : Array.Empty<ProviderRow>());
+
+        private static IReadOnlyList<ProviderRow> Pills(Provider p) => new[]
+        {
+            new ProviderRow("Categories", For(p).Select(c => new HomeCard(CardKind.Category, c.Id, c.Label, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.CategoryPills),
+        };
+    }
+
+    /// <summary>
+    /// A space's watchlist page: the Baird watchlist's titles from this provider, in one row under the space's own word for it
+    /// ("My List", "My ITVX"). Not cached: it follows the watchlist.
+    /// </summary>
+    public sealed class WatchlistSource(HomeData home) : IProviderRowSource
+    {
+        public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, CancellationToken ct) => Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+
+        public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct)
+        {
+            if (scope?.Kind != MenuTarget.Watchlist) return Array.Empty<ProviderRow>();
+            var cards = (await home.WatchlistAsync().ConfigureAwait(false)).Where(c => Providers.ForSource(c.Source) == p).ToList();
+            var label = ProviderSkins.For(p).Menu.FirstOrDefault(m => m.Target == MenuTarget.Watchlist)?.Label ?? "Watchlist";
+            return cards.Count == 0 ? Array.Empty<ProviderRow>() : new[] { new ProviderRow(label, cards, ProviderRowKind.Genre) };
+        }
     }
 
     /// <summary>Continue watching, limited to this provider's own items. Not cached: it follows history.</summary>
@@ -172,6 +234,9 @@ namespace Baird.NewUi.Adapters
         public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct)
         {
             if (seerr == null) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+            // Categories' page is the pills over the whole page's rows (the same load); the watchlist, live and search aren't Seerr's.
+            if (scope?.Kind is MenuTarget.Home or MenuTarget.Categories) scope = null;
+            if (scope?.Kind is MenuTarget.Watchlist or MenuTarget.Live or MenuTarget.Search) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
             var key = scope == null ? p.Key : $"{p.Key}|{scope.Key}";
             if (_cache.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Rows);
             Task<IReadOnlyList<ProviderRow>> load;
@@ -224,13 +289,29 @@ namespace Baird.NewUi.Adapters
                 return rows;
             }
 
+            if (scope is { Kind: MenuTarget.Series or MenuTarget.Films, MediaType: { } only })
+            {
+                // Series or Films: the whole page's rows, of that kind alone.
+                async Task<ProviderRow> OfKind(ProviderRowKind kind, string title, string sort, int? genre, string? before)
+                {
+                    var found = await Ask(only, sort, genre, before).ConfigureAwait(false);
+                    if (found.Count == 0) failed = true;
+                    return new ProviderRow(title, found.Take(RowCards).Select(HomeData.SeerrCard).ToList(), kind);
+                }
+                var ofKind = await Task.WhenAll(new[]
+                {
+                    OfKind(ProviderRowKind.Trending, $"Trending on {p.Name}", "popularity.desc", null, null),
+                    OfKind(ProviderRowKind.New, $"New on {p.Name}", only == "tv" ? "first_air_date.desc" : "primary_release_date.desc", null, cutoff),
+                }.Concat(Genres.Select(g => OfKind(ProviderRowKind.Genre, g.Title, "popularity.desc", only == "tv" ? g.Tv : g.Movie, null)))).ConfigureAwait(false);
+                return Keep(ofKind, ofKind.Any(r => r.Cards.Count > 0));
+            }
             if (scope is { MovieCompany: not null } or { TvCompany: not null })
             {
                 // A brand: its films and its series on this provider. A brand with no company for one kind has no row of that kind.
                 async Task<ProviderRow?> OneKind(string title, string type, int? company) => company == null ? null
                     : new ProviderRow(title, (await Ask(type, "popularity.desc", type == "tv" ? TvGenre(scope.Genre) : scope.Genre, null, company).ConfigureAwait(false))
                         .Take(RowCards).Select(HomeData.SeerrCard).ToList(), ProviderRowKind.Genre);
-                var brand = (await Task.WhenAll(OneKind("Films", "movie", scope.MovieCompany), OneKind("Series", "tv", scope.TvCompany)).ConfigureAwait(false))
+                var brand = (await Task.WhenAll(OneKind("Films", "movie", scope.MovieCompany), OneKind(scope.Kind == MenuTarget.Originals ? "Originals" : "Series", "tv", scope.TvCompany)).ConfigureAwait(false))
                     .OfType<ProviderRow>().ToList();
                 return Keep(brand, brand.Any(r => r.Cards.Count > 0));
             }
@@ -283,6 +364,8 @@ namespace Baird.NewUi.Adapters
         /// </summary>
         public async Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct = default, Action<IReadOnlyList<ProviderRow>>? progress = null)
         {
+            if (scope?.Kind == MenuTarget.Home) scope = null; // Home is the whole page
+            var pillsFirst = scope?.Kind == MenuTarget.Categories; // the Categories page: its pills, then Featured below them
             var done = new IReadOnlyList<ProviderRow>?[sources.Count];
             var tasks = sources.Select(async (s, i) =>
             {
@@ -291,17 +374,18 @@ namespace Baird.NewUi.Adapters
                 lock (done) // one at a time, so the snapshots arrive in the order they were taken
                 {
                     done[i] = rows;
-                    progress(Merge(done));
+                    progress(Merge(done, pillsFirst));
                 }
             }).ToList();
             await Task.WhenAll(tasks).ConfigureAwait(false);
-            return Merge(done);
+            return Merge(done, pillsFirst);
         }
 
-        private static IReadOnlyList<ProviderRow> Merge(IEnumerable<IReadOnlyList<ProviderRow>?> results)
+        private static IReadOnlyList<ProviderRow> Merge(IEnumerable<IReadOnlyList<ProviderRow>?> results, bool pillsFirst)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var rows = results.Where(r => r != null).SelectMany(r => r!).Where(r => r.Cards.Count > 0 && seen.Add(r.Title)).ToList();
+            if (pillsFirst) rows = rows.OrderBy(r => r.Kind == ProviderRowKind.CategoryPills ? 0 : 1).ToList(); // stable: the rest keep their order
             return WithoutTop10InTrending(rows);
         }
 

@@ -581,7 +581,6 @@ namespace Baird.NewUi.Screens
             RenderEpisodes();
         }
 
-        /// <summary>The More like this cards, made once for the answer (a rebuild of the page keeps them).</summary>
         /// <summary>
         /// A recommendation as shown inside a provider: Seerr's "not in your library" ("get") isn't "not on Disney+", and nothing is
         /// requested inside a provider, so it carries no Request badge there. Outside a provider it's unchanged.
@@ -595,6 +594,7 @@ namespace Baird.NewUi.Screens
             _ctx.OpenShow(Adapters.ShowData.FromCard(c) with { PreferService = _title.PreferService });
         }
 
+        /// <summary>The More like this cards, made once for the answer (a rebuild of the page keeps them).</summary>
         private void RenderMore()
         {
             _more.IsVisible = _moreCards.Count > 0;

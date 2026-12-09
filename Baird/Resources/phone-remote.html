@@ -28,72 +28,126 @@
 </head>
 <body>
 <div id="app">
-  <section id="search-view" class="view">
-    <div id="results-pane" class="pane">
-      <h1>Search</h1>
-      <input id="search-field" type="search" maxlength="200" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"
-             enterkeyhint="search" placeholder="Channels, shows and films" aria-label="Search">
-      <div id="search-status" class="status"></div>
-      <div id="results"></div>
-    </div>
-    <div id="show-pane" class="pane" hidden>
+  <div id="views">
+    <section id="home-view" class="view" hidden>
+      <div id="home-pane" class="pane">
+        <h1>Home</h1>
+        <div id="home-status" class="status"></div>
+        <div id="home"></div>
+      </div>
+    </section>
+
+    <section id="search-view" class="view" hidden>
+      <div id="results-pane" class="pane">
+        <h1>Search</h1>
+        <div class="searchbox">
+          <input id="search-field" type="search" maxlength="200" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"
+                 enterkeyhint="search" placeholder="Channels, shows and films" aria-label="Search">
+          <button id="search-clear" type="button" aria-label="Clear the search" hidden>✕</button>
+        </div>
+        <div id="search-status" class="status"></div>
+        <div id="recent"></div>
+        <div id="results"></div>
+      </div>
+    </section>
+
+    <section id="guide-view" class="view" hidden>
+      <div id="guide-pane" class="pane">
+        <h1>Guide</h1>
+        <div id="guide-status" class="status"></div>
+        <div id="guide"></div>
+      </div>
+    </section>
+
+    <section id="remote-view" class="view" hidden>
+      <main id="remote">
+        <header id="remote-head" role="button" tabindex="0">
+          <div id="title" class="none">Nothing playing</div>
+          <div id="subtitle"></div>
+          <div id="scrub" class="scrub" hidden>
+            <div class="track">
+              <div class="rail"></div><div class="fill"></div><div class="knob"></div>
+              <div class="target" hidden></div>
+            </div>
+            <div class="labels"><span class="left"></span><span class="mid"></span><span class="right"></span></div>
+          </div>
+          <div id="offline">Connecting…</div>
+        </header>
+
+        <label id="keyboard" hidden>
+          <input id="kb" type="text" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"
+                 enterkeyhint="go" inputmode="text" aria-label="Type on the TV">
+          <span id="kbhint"><span id="kbtext">Tap to type…</span><span>⌨︎</span></span>
+        </label>
+
+        <div class="row small">
+          <button data-key="voldown" aria-label="Volume down">Vol −</button>
+          <button data-key="mute">Mute</button>
+          <button data-key="volup" aria-label="Volume up">Vol +</button>
+          <button data-key="chdown" aria-label="Channel down">Ch −</button>
+          <button data-key="chup" aria-label="Channel up">Ch +</button>
+          <button data-key="power" aria-label="Power">⏻</button>
+        </div>
+        <div class="row">
+          <button data-key="home">Home</button>
+          <button data-key="guide">Guide</button>
+          <button data-key="playpause" id="playpause" class="big" aria-label="Play or pause">⏯</button>
+          <button data-key="back">Back</button>
+        </div>
+
+        <div id="modes" role="tablist" aria-label="Controls">
+          <button type="button" data-mode="pad" class="on">Swipe</button>
+          <button type="button" data-mode="arrows">Arrows</button>
+          <button type="button" data-mode="digits">123</button>
+        </div>
+        <div id="surface">
+          <div id="touchpad">Swipe to move<br>Tap for OK<br>Hold for actions</div>
+          <div id="arrows" hidden>
+            <button data-key="up" class="up" aria-label="Up">▲</button>
+            <button data-key="left" class="left" aria-label="Left">◀</button>
+            <button data-key="ok" class="ok">OK</button>
+            <button data-key="right" class="right" aria-label="Right">▶</button>
+            <button data-key="down" class="down" aria-label="Down">▼</button>
+          </div>
+          <div id="digits" hidden>
+            <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
+            <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
+            <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
+            <button data-key="0" class="zero">0</button>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <section id="settings-view" class="view" hidden>
+      <div id="settings-pane" class="pane">
+        <h1>Settings</h1>
+        <div id="settings-status" class="status"></div>
+        <div id="settings"></div>
+      </div>
+    </section>
+
+    <div id="show-pane" class="pane page" hidden>
       <button id="back" type="button" class="back">‹ Search</button>
       <div id="show"></div>
     </div>
-  </section>
+  </div>
 
-  <section id="remote-view" class="view" hidden>
-    <main id="remote">
-      <header>
-        <div id="title" class="none">Nothing playing</div>
-        <div id="subtitle"></div>
-        <div id="scrub" class="scrub" hidden>
-          <div class="track">
-            <div class="rail"></div><div class="fill"></div><div class="knob"></div>
-            <div class="target" hidden></div>
-          </div>
-          <div class="labels"><span class="left"></span><span class="mid"></span><span class="right"></span></div>
-        </div>
-        <div id="offline">Connecting…</div>
-      </header>
+  <div id="np-strip" role="button" tabindex="0" hidden>
+    <div id="np-strip-art"></div>
+    <div class="np-strip-text"><b id="np-strip-title"></b><span id="np-strip-sub"></span></div>
+    <button id="np-strip-pp" type="button" aria-label="Play or pause">❚❚</button>
+    <div class="np-strip-bar"><i id="np-strip-fill"></i></div>
+  </div>
+  <nav id="tabs">
+    <button id="tab-home" type="button" data-tab="home"><b>⌂</b>Home</button>
+    <button id="tab-search" type="button" data-tab="search"><b>⌕</b>Search</button>
+    <button id="tab-guide" type="button" data-tab="guide"><b>☷</b>Guide</button>
+    <button id="tab-remote" type="button" data-tab="remote"><b>◎</b>Remote</button>
+    <button id="tab-settings" type="button" data-tab="settings"><b>⚙︎</b>Settings</button>
+  </nav>
 
-      <div id="surface">
-        <button id="mode" type="button" aria-label="Number keys">123</button>
-        <div id="touchpad">Swipe to move<br>Tap for OK<br>Hold for actions</div>
-        <div id="digits" hidden>
-          <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
-          <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
-          <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
-          <button data-key="0" class="zero">0</button>
-        </div>
-      </div>
-
-      <div class="row">
-        <button data-key="back">Back</button>
-        <button data-key="playpause" id="playpause" class="big" aria-label="Play or pause">⏯</button>
-        <button data-key="home">Home</button>
-        <button data-key="guide">Guide</button>
-      </div>
-      <div class="row">
-        <button data-key="voldown">Vol −</button>
-        <button data-key="mute">Mute</button>
-        <button data-key="volup">Vol +</button>
-      </div>
-      <div class="row">
-        <button data-key="chdown">Ch −</button>
-        <button data-key="chup">Ch +</button>
-        <button data-key="power" class="big" aria-label="Power">⏻</button>
-      </div>
-
-      <label id="keyboard">
-        <input id="kb" type="text" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"
-               enterkeyhint="go" inputmode="text" aria-label="Type on the TV">
-        <span id="kbhint"><span id="kbtext">Type to search…</span><span>⌨︎</span></span>
-      </label>
-    </main>
-  </section>
-
-  <section id="now-playing" class="view" hidden>
+  <section id="now-playing" hidden>
     <div id="np-pane" class="pane">
       <div class="np-top"><button id="np-back" type="button" class="back">‹ Search</button><span>On the TV</span></div>
       <div class="np-body">
@@ -132,17 +186,6 @@
       </div>
     </div>
   </section>
-
-  <div id="np-strip" role="button" tabindex="0" hidden>
-    <div id="np-strip-art"></div>
-    <div class="np-strip-text"><b id="np-strip-title"></b><span id="np-strip-sub"></span></div>
-    <button id="np-strip-pp" type="button" aria-label="Play or pause">❚❚</button>
-    <div class="np-strip-bar"><i id="np-strip-fill"></i></div>
-  </div>
-  <nav id="tabs">
-    <button id="tab-search" type="button" class="on"><b>⌕</b>Search</button>
-    <button id="tab-remote" type="button"><b>◎</b>Remote</button>
-  </nav>
   <div id="toast" role="status" hidden></div>
   <div id="sheet" hidden><div id="sheet-panel"></div></div>
 </div>

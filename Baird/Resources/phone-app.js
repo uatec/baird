@@ -1,5 +1,5 @@
 "use strict";
-// The phone app: Search (results, show pages, play on the TV), Remote and Now playing, over one WebSocket to Baird. Everything the TV sends
+// The phone app: Home, Search, Guide, Remote and Settings tabs, show pages and Now playing, over one WebSocket to Baird. Everything the TV sends
 // is shown with textContent, never as HTML. Browsing changes nothing on the TV; only play and the title actions do.
 (function () {
   const $ = id => document.getElementById(id);
@@ -81,22 +81,47 @@
       case "done": onDone(m); break;
       case "nowplaying": onLists(m); break;
       case "toast": toast(m.message); break;
+      case "home": onHome(m); break;
+      case "guide": onGuide(m); break;
+      case "schedule": onSchedule(m); break;
+      case "recent": onRecent(m); break;
+      case "hold": onHold(m); break;
+      case "settings": onSettings(m); break;
     }
   }
 
   // ---- Tabs ---------------------------------------------------------------------------------------------------------
+  // Home · Search · Guide · Remote · Settings. A show page opens over whichever tab it was opened from; another tab closes it.
+  const TABS = ["home", "search", "guide", "remote", "settings"];
+  const TAB_NAMES = { home: "Home", search: "Search", guide: "Guide", remote: "Remote", settings: "Settings" };
+  let tab = null;
+
   function openTab(name) {
-    const remote = name === "remote";
-    if (!remote && !$("remote-view").hidden) { letGo(true); $("kb").blur(); } // nothing stays held on a tab you can't see
-    if (remote) $("search-field").blur();
+    if (!TABS.includes(name)) name = "home";
+    if (tab === "remote" && name !== "remote") { letGo(true); $("kb").blur(); } // nothing stays held on a tab you can't see
+    if (name !== tab && page) goBack(); // the page belonged to the tab being left
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     $("toast").hidden = true; // about the other tab
-    $("search-view").hidden = remote;
-    $("remote-view").hidden = !remote;
-    $("tab-search").classList.toggle("on", !remote);
-    $("tab-remote").classList.toggle("on", remote);
+    tab = name;
+    for (const t of TABS) {
+      $(t + "-view").hidden = t !== name;
+      $("tab-" + t).classList.toggle("on", t === name);
+      document.body.classList.toggle("tab-" + t, t === name);
+    }
+    try { localStorage.setItem("bairdTab", name); } catch (_) {}
+    renderStrip();
+    if (name === "home") loadHome();
+    if (name === "guide") loadGuide(false);
+    if (name === "search" && !search.query) loadRecent();
+    if (name === "settings") loadSettings(true);
+    stopSettingsPoll();
+    if (name === "settings") settingsPoll = setInterval(() => { if (!document.hidden) loadSettings(false); }, SETTINGS_POLL_MS);
   }
-  $("tab-search").addEventListener("click", () => openTab("search"));
-  $("tab-remote").addEventListener("click", () => openTab("remote"));
+  document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => {
+    if (np) goBack(); // the tabs are under Now playing: only reachable once it's gone, but be sure
+    if (b.dataset.tab === tab && page) { goBack(); return; } // the tab you're on: back to its top
+    openTab(b.dataset.tab);
+  }));
 
   // ---- Requests (search, show, play, action, nowplaying) ------------------------------------------------------------
   // Each carries an id; Baird's answers carry it back. Only the latest search and the open page's latest show are shown.
@@ -123,6 +148,10 @@
     if (search.query && !search.done) runSearch(true);
     if (page && !page.done) loadPage(page.show ? page.show.ref : page.tapped);
     if (np && !np.starting && !np.lists) requestLists();
+    if (tab === "home") loadHome();
+    if (tab === "guide") loadGuide(true);
+    if (tab === "search" && !search.query) loadRecent();
+    if (tab === "settings") loadSettings(true);
   }
 
   function onDone(m) {
@@ -146,6 +175,13 @@
       return;
     }
     if (info.kind === "nowplaying") { onListsFailed(m); return; }
+    if (info.kind === "home") { home.error = m.message || ""; renderHome(); return; }
+    if (info.kind === "guide") { guide.error = m.message || ""; renderGuide(); return; }
+    if (info.kind === "settings" && !m.confirm) { settingsError = m.message || ""; renderSettings(); return; }
+    if (info.kind === "hold") { if (m.message) toast(m.message); return; }
+    if (info.kind === "schedule") { if (m.message) toast(m.message); return; }
+    // A programme found from a channel: its page opens.
+    if (m.ok && m.open) { openPage({ ref: m.open.ref, title: m.open.title }); return; }
     // A play from the phone: Now playing waits for what started (no toast: the page says it); a failure goes back and says why.
     if ((info.kind === "play" || info.playing) && np && np.starting && np.starting.id === m.id) {
       if (m.ok) {
@@ -161,6 +197,8 @@
     if (m.message) toast(m.message);
     // An action changes what the page offers (watchlist, requested, deleted): read the page again. Playing changes nothing here.
     if (m.ok && info.kind === "action" && !info.playing && page && page.show && info.pageRef === page.show.ref) loadPage(page.show.ref);
+    // Forgotten, deleted, watchlisted: Home reads the TV's rows again.
+    if (m.ok && info.kind === "action" && !info.playing && tab === "home") setTimeout(loadHome, 400);
   }
 
   // ---- Toast and sheets ---------------------------------------------------------------------------------------------
@@ -201,6 +239,114 @@
       button("Cancel", null, closeSheet));
   }
 
+  // ---- Holding something --------------------------------------------------------------------------------------------
+  // Holding a result, tile or channel offers what holding OK on it offers on the TV (Play from…, Open the series, Forget this…).
+  const HOLD_MS = 500, HOLD_SLOP_PX = 10;
+  let holdId = 0, holdItem = null;
+
+  /** Android ticks as a hold counts (iPhone Safari can't tick a web page mid-press: the pop is what says it there). */
+  function holdTick() {
+    if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
+  }
+
+  /** How long the pop shows before the menu comes up over it. */
+  const POP_MS = 160;
+
+  /**
+   * Press and hold: the thing sinks a little while the finger stays down, then pops the instant the hold counts (iOS's own long
+   * press feel), and its menu comes up.
+   */
+  function holdable(node, item) {
+    let timer = 0, x = 0, y = 0;
+    const cancel = () => { clearTimeout(timer); timer = 0; node.classList.remove("holding"); };
+    node.addEventListener("pointerdown", e => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      x = e.clientX; y = e.clientY;
+      cancel();
+      node.classList.add("holding");
+      timer = setTimeout(() => {
+        timer = 0;
+        node._heldAt = Date.now();
+        node.classList.remove("holding");
+        node.classList.remove("held-pop");
+        void node.offsetWidth; // restart the pop if it's still on from last time
+        node.classList.add("held-pop");
+        setTimeout(() => node.classList.remove("held-pop"), 400);
+        holdTick();
+        setTimeout(() => openHold(item), POP_MS);
+      }, HOLD_MS);
+    });
+    node.addEventListener("pointermove", e => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > HOLD_SLOP_PX) cancel(); });
+    node.addEventListener("pointerup", cancel);
+    node.addEventListener("pointercancel", cancel); // a scroll took the touch
+    node.addEventListener("pointerleave", cancel);
+    node.addEventListener("contextmenu", e => e.preventDefault());
+  }
+
+  /** The click that ends a hold isn't a tap. */
+  function wasHeld(node) {
+    const held = node._heldAt && Date.now() - node._heldAt < 2000;
+    node._heldAt = 0;
+    return held;
+  }
+
+  function openHold(item) {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    holdItem = item;
+    holdId = request({ t: "hold", ref: item.ref }, { kind: "hold" });
+    if (!holdId) return;
+    openSheet(holdHead(item.title, item.sub), el("p", "loading", "…"));
+  }
+
+  function holdHead(title, sub) {
+    const head = el("div", "hold-head");
+    head.appendChild(el("h2", null, title || ""));
+    if (sub) head.appendChild(el("span", null, sub));
+    return head;
+  }
+
+  function onHold(m) {
+    requests.delete(m.id);
+    if (m.id !== holdId || $("sheet").hidden) return; // closed while it was on its way
+    const item = holdItem;
+    const acts = (m.actions || []).map(a => button(a.label, a.primary ? "primary" : a.confirm ? "danger" : null, () => holdAction(a, item)));
+    if (!acts.length) acts.push(el("p", null, "Nothing to do with this one."));
+    openSheet(holdHead(m.title, m.sub), ...acts, button("Cancel", null, closeSheet));
+  }
+
+  function holdAction(a, item) {
+    closeSheet();
+    if (a.id === "open" || a.id === "series") { openPage(item); return; } // pages open on the phone, never on the TV
+    if (a.id === "schedule") { openSchedule(item.ref); return; }
+    const playing = ["play", "resume", "playstart", "watch"].includes(a.id) || a.id.startsWith("from:");
+    const id = request({ t: "action", ref: item.ref, action: a.id }, { kind: "action", label: a.label, playing: playing });
+    if (playing) startPlay(id, item.title);
+  }
+
+  // ---- A channel's schedule ------------------------------------------------------------------------------------------
+  let scheduleId = 0, scheduleChannel = null;
+  function openSchedule(channelRef) {
+    scheduleChannel = channelRef;
+    scheduleId = request({ t: "schedule", ref: channelRef }, { kind: "schedule" });
+    if (scheduleId) openSheet(el("p", "loading", "Loading the schedule…"));
+  }
+  function onSchedule(m) {
+    requests.delete(m.id);
+    if (m.id !== scheduleId || $("sheet").hidden) return;
+    const rows = (m.items || []).map(p => {
+      const row = el("div", "listing tap" + (p.progress != null ? " now" : ""));
+      row.append(el("b", null, p.time), el("span", null, p.title));
+      // On now: watch it; later: what holding it offers (its page).
+      row.addEventListener("click", () => {
+        if (p.progress != null) { closeSheet(); playOnTv(scheduleChannel, m.title); }
+        else openHold({ ref: p.ref, title: p.title, sub: p.time });
+      });
+      return row;
+    });
+    if (!rows.length) rows.push(el("p", null, "The guide has nothing more for this channel."));
+    openSheet(el("h2", null, m.title), ...rows, button("Close", null, closeSheet));
+  }
+
   // ---- Artwork ------------------------------------------------------------------------------------------------------
   /** A picture by ref (art/<ref>, beside this page), over a placeholder that shows when there is none or it fails to load. */
   function art(shape, ref, has, placeholder) {
@@ -236,6 +382,7 @@
   const search = { id: 0, query: "", results: null, done: true, error: "", timer: 0 };
 
   field.addEventListener("input", () => {
+    $("search-clear").hidden = !field.value;
     clearTimeout(search.timer);
     search.timer = setTimeout(() => runSearch(false), DEBOUNCE_MS);
   });
@@ -244,8 +391,54 @@
     e.preventDefault();
     clearTimeout(search.timer);
     runSearch(false);
+    remember();
     field.blur(); // put the keyboard away to see the results
   });
+  // ✕ empties the field (keyboard stays up, ready for the next search) and shows the recent searches again.
+  $("search-clear").addEventListener("pointerdown", e => e.preventDefault()); // the field keeps focus
+  $("search-clear").addEventListener("click", () => {
+    field.value = "";
+    $("search-clear").hidden = true;
+    clearTimeout(search.timer);
+    runSearch(false);
+    field.focus();
+  });
+
+  /** The search acted on goes into the household's recent searches (the TV's list), as the TV keeps one when a result is chosen. */
+  function remember() {
+    const q = field.value.trim();
+    if (q) send({ t: "remember", q: q.slice(0, 200) });
+  }
+
+  // ---- Recent searches ------------------------------------------------------------------------------------------------
+  /** Shown while the field is empty: tap one to search for it again. */
+  let recent = [], recentId = 0;
+  function loadRecent() {
+    recentId = request({ t: "recent" }, { kind: "recent" }, true);
+  }
+  function onRecent(m) {
+    requests.delete(m.id);
+    if (m.id !== recentId) return;
+    recent = m.terms || [];
+    renderRecent();
+  }
+  function renderRecent() {
+    const box = $("recent");
+    box.replaceChildren();
+    if (search.query || !recent.length) return;
+    box.appendChild(el("div", "group", "Recent searches"));
+    for (const term of recent) {
+      const b = el("button", "recent", term);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        field.value = term;
+        $("search-clear").hidden = false;
+        runSearch(false);
+        remember();
+      });
+      box.appendChild(b);
+    }
+  }
 
   /** What a card's internal badge code reads as; codes not listed here stay hidden. */
   function badgeText(code) {
@@ -264,6 +457,7 @@
     if (!q) {
       search.id = 0; search.results = null; search.done = true;
       renderResults();
+      loadRecent();
       return;
     }
     search.done = false;
@@ -294,6 +488,7 @@
     const list = $("results");
     list.replaceChildren();
     searchStatus();
+    renderRecent();
     const r = search.results;
     if (!r || !search.query) return;
     const groups = [["Top", r.top ? [r.top] : []], ["Channels", r.channels || []], ["Shows & films", r.titles || []], ["On TV", r.onTv || []]];
@@ -325,7 +520,12 @@
     if (item.kind === "listing" && item.now) row.appendChild(el("span", "live", "LIVE"));
     const watchable = item.kind === "channel" || item.kind === "listing";
     if (watchable && !item.now) row.classList.add("later"); // on later: nothing to do yet (reminders come with the guide)
-    row.addEventListener("click", () => (onTap || openItem)(item));
+    row.addEventListener("click", () => {
+      if (wasHeld(row)) return;
+      if (!onTap && search.query && $("results").contains(row)) remember(); // chosen from the results: a search worth keeping
+      (onTap || openItem)(item);
+    });
+    holdable(row, item);
     return row;
   }
 
@@ -345,19 +545,23 @@
    * The open page: the ref tapped and its title (until the page arrives), the request answering it (id), the latest page
    * Baird sent (show), whether that's final, a failure, the season on screen and whether it has scrolled to its focus.
    */
-  let page = null, resultsScroll = 0;
+  let page = null;
 
-  /** Opens a page on the Search tab (from Now playing too, which it closes; an open page is replaced, keeping its entry). */
+  /** Opens a page over the tab it was tapped on (from Now playing too, which it closes; an open page is replaced, keeping its entry). */
   function openPage(item) {
     if (np) { closeNowPlaying(); dropEntry(); }
-    if ($("search-view").hidden) openTab("search");
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     const had = !!page;
-    if (!had) resultsScroll = resultsPane.scrollTop;
     page = { tapped: item.ref, title: item.title, id: 0, show: null, done: false, error: "", season: null, focused: false, queuedSeason: null };
-    resultsPane.hidden = true;
+    $("back").textContent = "‹ " + TAB_NAMES[tab];
     showPane.hidden = false;
     showPane.scrollTop = 0;
-    if (!had) pushEntry();
+    if (!had) {
+      showPane.style.transition = showPane.style.transform = "";
+      void showPane.offsetWidth; // from off to the right, then slide in
+      showPane.classList.add("in");
+      pushEntry();
+    }
     loadPage(item.ref);
     renderPage();
   }
@@ -376,15 +580,14 @@
     if (!page.id) { page.done = true; toast("Not connected to Baird — try again in a moment."); }
   }
 
-  /** Back to the results as they were (results and scroll kept). */
+  /** Back to the tab as it was (it was never hidden): the page slides away to the right. */
   function closePage() {
     page = null;
     closeSheet();
-    showPane.hidden = true;
     showPane.style.transition = showPane.style.transform = "";
-    $("show").replaceChildren();
-    resultsPane.hidden = false;
-    resultsPane.scrollTop = resultsScroll;
+    showPane.classList.remove("in");
+    clearTimeout(closePage.timer);
+    closePage.timer = setTimeout(() => { if (!page) { showPane.hidden = true; $("show").replaceChildren(); } }, 280);
   }
 
   // ---- History and back ---------------------------------------------------------------------------------------------
@@ -659,6 +862,163 @@
     requestAnimationFrame(() => row.scrollIntoView({ block: "center" }));
   }
 
+  // ==== Home ========================================================================================================
+  // The TV's Home rows (Continue watching, On now, the watchlist, Downloads, Discover…), as the TV holds them; tap opens or watches.
+  const home = { id: 0, rows: null, error: "" };
+  function loadHome() {
+    home.id = request({ t: "home" }, { kind: "home" }, true);
+    if (!home.id && !home.rows) home.error = "Not connected to Baird — reconnecting…";
+    renderHome();
+  }
+  function onHome(m) {
+    requests.delete(m.id);
+    if (m.id !== home.id) return;
+    home.rows = m.rows || [];
+    home.error = "";
+    renderHome();
+  }
+  function renderHome() {
+    const root = $("home");
+    $("home-status").textContent = home.rows ? "" : home.error || "Loading…";
+    if (!home.rows) { root.replaceChildren(); return; }
+    // Rows keep their sideways scroll across a refresh.
+    const kept = {};
+    root.querySelectorAll(".tiles").forEach(t => { kept[t.dataset.row] = t.scrollLeft; });
+    root.replaceChildren();
+    for (const row of home.rows) {
+      section(root, row.title);
+      const posters = row.items.filter(i => i.kind === "film" || i.kind === "series").length > row.items.length / 2;
+      tiles(root, row.items, openItem, posters ? "poster" : null);
+      const strip = root.lastChild;
+      strip.dataset.row = row.title;
+      if (kept[row.title]) strip.scrollLeft = kept[row.title];
+    }
+    if (!home.rows.length) root.appendChild(el("p", "empty", "Home is still loading on the TV."));
+  }
+
+  // ==== Guide =======================================================================================================
+  // Now & next: one row per channel. Tap watches it; ⋯ (or holding the row) offers its programme's page and its schedule.
+  const GUIDE_FRESH_MS = 60000;
+  const guide = { id: 0, channels: null, at: 0, error: "" };
+  function loadGuide(force) {
+    if (!force && guide.channels && Date.now() - guide.at < GUIDE_FRESH_MS) return;
+    guide.id = request({ t: "guide" }, { kind: "guide" }, true);
+    if (!guide.id && !guide.channels) guide.error = "Not connected to Baird — reconnecting…";
+    renderGuide();
+  }
+  function onGuide(m) {
+    requests.delete(m.id);
+    if (m.id !== guide.id) return;
+    guide.channels = m.channels || [];
+    guide.at = Date.now();
+    guide.error = "";
+    renderGuide();
+  }
+  function renderGuide() {
+    const root = $("guide");
+    $("guide-status").textContent = guide.channels ? "" : guide.error || "Loading the guide…";
+    root.replaceChildren();
+    if (!guide.channels) return;
+    for (const c of guide.channels) {
+      const item = { ref: c.ref, kind: "channel", title: c.name, sub: c.number + " " + c.name, now: true };
+      const row = el("div", "ch");
+      row.appendChild(art("square", c.ref, c.art, initials(c.name)));
+      const meta = el("div", "meta");
+      meta.appendChild(el("span", "num", c.number + "  " + c.name));
+      meta.appendChild(el("b", null, c.now ? c.now.title : "No programme information"));
+      if (c.now && c.now.progress != null) {
+        const prog = el("div", "prog"), fill = el("i");
+        fill.style.width = Math.min(Math.max(c.now.progress, 0), 1) * 100 + "%";
+        prog.appendChild(fill);
+        meta.appendChild(prog);
+      }
+      if (c.next) meta.appendChild(el("span", null, "Next " + c.next.time.split("–")[0] + "  " + c.next.title));
+      row.appendChild(meta);
+      const more = el("button", "more", "⋯");
+      more.type = "button";
+      more.setAttribute("aria-label", "More for " + c.name);
+      more.addEventListener("click", e => { e.stopPropagation(); openHold(item); });
+      row.appendChild(more);
+      row.addEventListener("click", () => { if (!wasHeld(row)) playOnTv(c.ref, c.name); });
+      holdable(row, item);
+      root.appendChild(row);
+    }
+    if (!guide.channels.length) root.appendChild(el("p", "empty", "No channels in the guide."));
+  }
+
+  // ==== Settings ====================================================================================================
+  // The TV's Settings rows, used from here: a choice steps ‹ ›, a button does what OK does. Read again every few seconds while
+  // open (checks finish, sources answer).
+  const SETTINGS_POLL_MS = 3000;
+  let settingsId = 0, settingsRows = null, settingsError = "", settingsPoll = 0;
+  function stopSettingsPoll() { clearInterval(settingsPoll); settingsPoll = 0; }
+  function loadSettings(refresh) {
+    settingsId = request({ t: "settings", refresh: !!refresh }, { kind: "settings" }, true);
+    if (!settingsId && !settingsRows) { settingsError = "Not connected to Baird — reconnecting…"; renderSettings(); }
+  }
+  function onSettings(m) {
+    requests.delete(m.id);
+    if (m.id < settingsId) return; // an older read
+    settingsRows = m.rows || [];
+    settingsError = "";
+    renderSettings();
+  }
+  function useSetting(row, op, confirmed) {
+    settingsId = request({ t: "setting", row: row.id, op: op, confirmed: !!confirmed }, { kind: "settings", label: row.label });
+  }
+  /** The TV's words for the remote's OK, as a phone says them. */
+  function phoneWords(text) {
+    return String(text || "").replace(/\bPress OK again\b/g, "Tap again").replace(/(^|· )OK to /g, (_, a) => a + (a ? "tap to " : "Tap to "));
+  }
+  /** Rows whose OK can't be taken back ask on the phone first. */
+  const ASK_FIRST = {
+    restart: "Restart Baird? The TV shows nothing for a few seconds.",
+    phones: "Forget every connected phone? This one too — you'll need to connect it again from the TV.",
+  };
+  function renderSettings() {
+    const root = $("settings");
+    $("settings-status").textContent = settingsRows ? "" : settingsError || "Loading…";
+    root.replaceChildren();
+    if (!settingsRows) return;
+    let card = null;
+    for (const r of settingsRows) {
+      if (r.group || !card) {
+        if (r.group) root.appendChild(el("div", "set-group", r.group));
+        card = el("div", "set-card");
+        root.appendChild(card);
+      }
+      const isButton = r.kind === "button";
+      const row = el(isButton ? "button" : "div", "set");
+      if (isButton) row.type = "button";
+      if (r.dot) row.appendChild(el("span", "dot " + r.dot));
+      row.appendChild(el("span", "label", r.label));
+      if (r.kind === "choice") {
+        const step = el("div", "stepper");
+        const prev = el("button", null, "‹"), next = el("button", null, "›");
+        prev.type = next.type = "button";
+        prev.setAttribute("aria-label", "Back to the previous choice");
+        next.setAttribute("aria-label", "On to the next choice");
+        prev.addEventListener("click", () => useSetting(r, "prev"));
+        next.addEventListener("click", () => useSetting(r, "next"));
+        step.append(prev, el("span", null, r.value), next);
+        row.appendChild(step);
+      } else {
+        let value = phoneWords(r.value);
+        if (r.id === "phone") value = "Tap to show the codes on the TV";
+        row.appendChild(el("span", "value", value));
+      }
+      if (isButton) row.addEventListener("click", () => {
+        const ask = ASK_FIRST[r.id];
+        if (ask && !(r.id === "phones" && /^None/.test(r.value))) {
+          openSheet(el("p", null, ask), button(r.label, "danger", () => { closeSheet(); useSetting(r, "ok"); }), button("Cancel", null, closeSheet));
+          return;
+        }
+        useSetting(r, "ok");
+      });
+      card.appendChild(row);
+    }
+  }
+
   // ==== Remote ======================================================================================================
   // ---- Keys ---------------------------------------------------------------------------------------------------------
   /** Keys this phone holds down, so they can be let go if the page is hidden mid-press. */
@@ -685,7 +1045,8 @@
 
   // ---- Buttons (and the digit pad) ----------------------------------------------------------------------------------
   // Volume and channel repeat while held, like the physical remote's: the press is re-sent every 150 ms after 400 ms.
-  const REPEATS = new Set(["voldown", "volup", "chdown", "chup"]), REPEAT_DELAY_MS = 400, REPEAT_MS = 150;
+  // The arrow pad's arrows repeat too (faster), as the physical remote's do when held.
+  const REPEATS = new Set(["voldown", "volup", "chdown", "chup", "up", "down", "left", "right"]), REPEAT_DELAY_MS = 400, REPEAT_MS = 150;
   function stopRepeat(b) { clearTimeout(b._repeatDelay); clearInterval(b._repeat); }
   document.querySelectorAll("button[data-key]").forEach(b => {
     const name = b.dataset.key;
@@ -712,14 +1073,22 @@
     b.addEventListener("pointerleave", up);
   });
 
-  $("mode").addEventListener("click", () => {
-    const digits = $("digits").hidden;
-    resetGesture();
-    $("digits").hidden = !digits;
-    $("touchpad").hidden = digits;
-    $("mode").textContent = digits ? "Pad" : "123";
-    $("mode").setAttribute("aria-label", digits ? "Touchpad" : "Number keys");
-  });
+  // Swipe pad, arrow keys with OK, or number keys: one tap apart, and the phone remembers which you used last.
+  const SURFACES = { pad: "touchpad", arrows: "arrows", digits: "digits" };
+  function setMode(mode, first) {
+    if (!SURFACES[mode]) mode = "pad";
+    if (!first) letGo(true); // nothing stays held on a surface that's gone
+    for (const [m, id] of Object.entries(SURFACES)) $(id).hidden = m !== mode;
+    document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+    try { localStorage.setItem("bairdRemoteMode", mode); } catch (_) {}
+  }
+  document.querySelectorAll("#modes button").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  let savedMode = "pad";
+  try { savedMode = localStorage.getItem("bairdRemoteMode") || "pad"; } catch (_) {}
+  setMode(savedMode, true);
+
+  // What's playing, at the top: a tap opens Now playing (as the strip does on the other tabs).
+  $("remote-head").addEventListener("click", e => { if (!e.target.closest(".scrub") && tv.nowPlaying) showNowPlaying(); });
 
   // ---- What the TV holds, inside the keyboard field -----------------------------------------------------------------
   // Shows exactly what Baird says it holds (state.input); the page keeps no copy and never edits it. Drawn over the field
@@ -728,10 +1097,13 @@
   let input = null;
   function showInput(next) {
     input = next || null;
+    // Only there while the TV is asking for text (its Search, a channel number, a sign-in code): there's nowhere else to type.
+    const typing = document.activeElement === $("kb");
+    $("keyboard").hidden = !input && !typing;
     kbtext.replaceChildren();
     kbtext.classList.toggle("tv", !!input);
     if (!input) {
-      kbtext.textContent = document.activeElement === $("kb") ? "Typing on the TV…" : "Type to search…";
+      kbtext.textContent = typing ? "Typing on the TV…" : "Tap to type…";
       return;
     }
     const text = input.text || "", hint = input.hint || "";
@@ -915,9 +1287,8 @@
 
   /** What the page goes back to: the Remote tab, the show page, or Search. */
   function underneath() {
-    if (!$("remote-view").hidden) return "Remote";
-    if (page) return (page.show && page.show.title) || page.title || "Search";
-    return "Search";
+    if (page) return (page.show && page.show.title) || page.title || TAB_NAMES[tab];
+    return TAB_NAMES[tab] || "Back";
   }
 
   function openNowPlaying() {
@@ -929,18 +1300,25 @@
     np = { openedBy: 0, starting: null, startTimer: 0, lists: null, listsFor: undefined, listsId: 0, listsError: "", artKey: null };
     $("np-back").textContent = "‹ " + underneath();
     document.body.classList.add("np-open");
-    $("now-playing").hidden = false;
+    const sheet = $("now-playing");
+    clearTimeout(npHideTimer);
+    sheet.hidden = false;
+    npPane.style.transition = npPane.style.transform = "";
+    void sheet.offsetHeight; // from below the screen, then slide up
+    sheet.classList.add("in");
     npPane.scrollTop = 0;
     pushEntry();
   }
 
+  let npHideTimer = 0;
   function closeNowPlaying() {
     clearTimeout(np.startTimer);
     np = null;
     npScrub.cancel();
-    $("now-playing").hidden = true;
     npPane.style.transition = npPane.style.transform = "";
-    $("np-lists").replaceChildren();
+    $("now-playing").classList.remove("in"); // slides back down
+    clearTimeout(npHideTimer);
+    npHideTimer = setTimeout(() => { if (!np) { $("now-playing").hidden = true; $("np-lists").replaceChildren(); } }, 320);
     document.body.classList.remove("np-open");
     renderStrip();
   }
@@ -1069,26 +1447,29 @@
     return b;
   }
 
-  /** A picture with its title under it, in a row that scrolls sideways; the one playing now does nothing. */
-  function tile(item, onTap) {
-    const t = el("button", "tile");
+  /** A picture with its title under it, in a row that scrolls sideways; the one playing now does nothing (but can still be held). */
+  function tile(item, onTap, shape) {
+    shape = shape || (item.kind === "channel" ? "square" : "wide");
+    const t = el("button", "tile " + shape);
     t.type = "button";
-    const pic = art("wide", item.ref, item.art, item.kind === "channel" ? initials(item.title) : "");
+    const pic = art(shape, item.ref, item.art, item.kind === "channel" ? initials(item.title) : "");
     const bar = progressBar(item.progress);
     if (bar) pic.appendChild(bar);
     t.appendChild(pic);
     t.appendChild(el("b", null, item.title));
     const playing = item.badge === "playing";
-    const sub = playing ? "Playing" : item.sub;
+    const badge = badgeText(item.badge);
+    const sub = playing ? "Playing" : [badge, item.sub].filter(Boolean).join(" · ");
     if (sub) t.appendChild(el("span", null, sub));
     if (playing) t.classList.add("playing");
-    else t.addEventListener("click", () => onTap(item));
+    t.addEventListener("click", () => { if (!wasHeld(t) && !playing) onTap(item); });
+    holdable(t, item);
     return t;
   }
 
-  function tiles(root, items, onTap) {
+  function tiles(root, items, onTap, shape) {
     const row = el("div", "tiles");
-    for (const item of items) row.appendChild(tile(item, onTap));
+    for (const item of items) row.appendChild(tile(item, onTap, shape));
     root.appendChild(row);
   }
 
@@ -1242,7 +1623,18 @@
   kb.addEventListener("focus", () => { showInput(input); keepField(); });
   // A keyboard that never sent compositionend (dismissed mid-word) must not leave typing switched off.
   kb.addEventListener("blur", () => { composing = false; keepField(); showInput(input); });
+  // The field sits near the top so the keyboard never covers it: the page itself mustn't be pushed up out of view.
+  kb.addEventListener("focus", () => setTimeout(() => window.scrollTo(0, 0), 60));
   keepField();
+
+  // ---- The keyboard goes away with a tap anywhere else ----------------------------------------------------------------
+  // (Not on the field itself or its ✕, which keeps it up for the next search.)
+  document.addEventListener("pointerdown", e => {
+    const a = document.activeElement;
+    if (!a || (a.tagName !== "INPUT" && a.tagName !== "TEXTAREA")) return;
+    if (e.target === a || e.target.closest("#search-clear, #keyboard")) return;
+    a.blur();
+  }, true);
 
   // ---- Page lifecycle -----------------------------------------------------------------------------------------------
   /** Let go of everything mid-press: telling Baird (a hidden page never sees the finger lift) or not (the socket is gone). */
@@ -1269,5 +1661,8 @@
   });
   window.addEventListener("pagehide", () => letGo(true));
 
+  let startTab = "home";
+  try { startTab = localStorage.getItem("bairdTab") || "home"; } catch (_) {}
   connect();
+  openTab(startTab);
 })();

@@ -74,7 +74,15 @@ namespace Baird.Tests.NewUi
                 new JellyseerrSearchResult { Id = 7, MediaType = "tv", Title = "Andor", PosterPath = "/a.jpg", ReleaseDate = "2022-09-21", MediaInfoStatus = 1 },
                 new JellyseerrSearchResult { Id = 8, MediaType = "movie", Title = "Alien", ReleaseDate = "1979-05-25", MediaInfoStatus = 5 },
             };
-            public Task<IEnumerable<JellyseerrSearchResult>> GetTrendingAsync(int p, CancellationToken ct = default) => Task.FromResult<IEnumerable<JellyseerrSearchResult>>(Trending);
+            /// <summary>Trending (discover) asks, and an answer held back until this completes (null: at once).</summary>
+            public int TrendingCalls;
+            public Task? TrendingGate;
+            public async Task<IEnumerable<JellyseerrSearchResult>> GetTrendingAsync(int p, CancellationToken ct = default)
+            {
+                Interlocked.Increment(ref TrendingCalls);
+                if (TrendingGate != null) await TrendingGate;
+                return Trending;
+            }
             public Task<JellyseerrRequestResponse> CreateRequestAsync(int id, string t, CancellationToken ct = default) => Task.FromResult(new JellyseerrRequestResponse());
             public Task<IEnumerable<JellyseerrRequest>> GetRequestsAsync(CancellationToken ct = default) => RequestsThrow ? throw new InvalidOperationException("down") : Task.FromResult<IEnumerable<JellyseerrRequest>>(Requests);
         }

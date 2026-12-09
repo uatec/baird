@@ -125,190 +125,60 @@ namespace Baird.NewUi.Screens
         public void OnFocusOut() { _lit = false; Draw(); }
     }
 
-    /// <summary>Settings: Interface size, guide layout, playback options, sources and updates. ◂ ▸ change values.</summary>
+    /// <summary>Settings: Interface size, guide layout, playback options, sources and updates. ◂ ▸ change values. Draws a <see cref="SettingsModel"/>.</summary>
     public sealed class SettingsScreen : ListScreen
     {
-        private readonly ListRow _size;
-        private double _scale;
-        private readonly Action<double> _setScale;
-        private readonly Func<Model.GuideLayout>? _getLayout;
-        private readonly Action<Model.GuideLayout>? _setLayout;
-        private readonly ListRow? _layout;
+        private readonly SettingsModel _model;
+        private readonly Dictionary<string, ListRow> _byId = new();
+        private readonly List<string> _ids = new();
 
         public SettingsScreen(double scale, Action<double> setScale,
             Func<Model.GuideLayout>? getGuideLayout = null, Action<Model.GuideLayout>? setGuideLayout = null, UpdateService? updates = null,
-            SettingsOptions? options = null) : base("Settings", null)
+            SettingsOptions? options = null) : this(new SettingsModel(scale, setScale, getGuideLayout, setGuideLayout, updates, options)) { }
+
+        /// <summary>Settings over a model shared with the phones' Settings tab.</summary>
+        public SettingsScreen(SettingsModel model) : base("Settings", null)
         {
-            _scale = scale; _setScale = setScale;
-            _getLayout = getGuideLayout; _setLayout = setGuideLayout; _options = options;
-            _size = new ListRow("Interface size", $"‹  {_scale * 100:0}%  ›");
+            _model = model;
             var rows = new List<ListRow>();
             var groups = new Dictionary<ListRow, string>();
-            // About Baird: version and update, restart Baird.
-            _updates = updates;
-            if (updates != null) { rows.Add(_update = new ListRow("Baird version", $"{updates.Current} · checking…")); _ = CheckAsync(); }
-            else if (options?.About != null) rows.Add(_update = new ListRow("Baird version", options.About));
-            if (options?.RestartBaird != null) rows.Add(_restartBaird = new ListRow("Restart Baird", "OK to restart"));
-            if (rows.Count > 0) groups[rows[0]] = "About Baird";
-            // About this system: waiting OS updates, restart the device.
-            var systemStart = rows.Count;
-            if (options?.SystemUpdates != null) { rows.Add(_systemUpdates = new ListRow("System updates", "checking…")); _ = CheckSystemAsync(); }
-            if (options?.RestartDevice != null) rows.Add(_restartDevice = new ListRow("Restart device", "OK to restart"));
-            if (rows.Count > systemStart) groups[rows[systemStart]] = "About this system";
-            rows.Add(_size);
-            groups[_size] = "Picture and sound";
-            if (_getLayout != null && _setLayout != null) rows.Add(_layout = new ListRow("Guide layout", LayoutText(_getLayout())));
-            if (options != null)
+            foreach (var r in model.Rows)
             {
-                rows.Add(_subtitles = new ListRow("Subtitles by default", OnOff(options.GetSubtitles())));
-                rows.Add(_autoplay = new ListRow("Play the next episode automatically", OnOff(options.GetAutoplay())));
-                if (options.GetScreensaverMinutes != null && options.SetScreensaverMinutes != null)
-                    rows.Add(_saver = new ListRow("Screensaver in menus after", SaverText(options.GetScreensaverMinutes())));
-            }
-            if (options?.Phones != null)
-            {
-                rows.Add(_connectPhone = new ListRow("Connect a phone", "OK to show the codes"));
-                rows.Add(_forgetPhones = new ListRow("Connected phones", PhonesText(options.Phones.Connected())));
-                groups[_connectPhone] = "Phones";
-            }
-            if (options?.Sources != null)
-            {
-                foreach (var name in options.SourceNames)
-                {
-                    var row = new ListRow(name, "Checking…") { Dot = SourceHealth.Off };
-                    if (_sources.Count == 0) groups[row] = "Sources";
-                    _sources[name] = row;
-                    rows.Add(row);
-                }
+                var row = new ListRow(r.Label, Display(r)) { Dot = r.Dot };
+                if (r.Group != null) groups[row] = r.Group;
+                _byId[r.Id] = row;
+                _ids.Add(r.Id);
+                rows.Add(row);
             }
             SetRows(rows, groups);
-            if (options?.Sources != null) Loaded = RefreshSourcesAsync();
+            model.Changed += Redraw;
         }
 
-        private readonly SettingsOptions? _options;
-        private readonly ListRow? _subtitles, _autoplay, _restartBaird, _systemUpdates, _restartDevice, _saver, _connectPhone, _forgetPhones;
-        private bool _confirmDevice;
+        /// <summary>What the row says on the TV: a choice between its arrows.</summary>
+        private static string Display(SettingRow r) => r.Kind == SettingKind.Choice ? $"‹  {r.Value}  ›" : r.Value;
 
-        public static string SaverText(int minutes) => "‹  " + (minutes <= 0 ? "Never" : minutes % 60 == 0 ? $"{minutes / 60} hour{(minutes == 60 ? "" : "s")}" : $"{minutes} minutes") + "  ›";
-        private static string PhonesText(int n) => n == 0 ? "None" : $"{n} · OK to forget {(n == 1 ? "it" : "them")}";
-        private readonly Dictionary<string, ListRow> _sources = new();
-        public Task Loaded { get; private set; } = Task.CompletedTask;
-        public IReadOnlyList<(string Label, string Value)> RowTexts => Rows.Select(r => (r.LabelText, r.ValueText)).ToList();
-        private static string OnOff(bool on) => on ? "‹  On  ›" : "‹  Off  ›";
-
-        private async Task RefreshSourcesAsync()
+        private void Redraw()
         {
-            try
+            void Apply()
             {
-                var statuses = await _options!.Sources!();
-                void Apply()
-                {
-                    foreach (var st in statuses)
-                        if (_sources.TryGetValue(st.Name, out var row)) { row.Value = st.Text; row.Dot = st.Health; }
-                }
-                if (Dispatcher.UIThread.CheckAccess()) Apply(); else Dispatcher.UIThread.Post(Apply);
+                foreach (var r in _model.Rows)
+                    if (_byId.TryGetValue(r.Id, out var row)) { row.Value = Display(r); if (r.Dot != null) row.Dot = r.Dot; }
             }
-            catch (Exception ex) { Console.WriteLine($"[Settings] Source status failed: {ex.Message}"); }
+            if (Dispatcher.UIThread.CheckAccess()) Apply(); else Dispatcher.UIThread.Post(Apply);
         }
 
-        private readonly UpdateService? _updates;
-        private readonly ListRow? _update;
-        private string _updateText = "";
-        private string? _latest;
-        private bool _updating, _checking;
-        public string UpdateText => _updateText;
+        public Task Loaded => _model.Loaded;
+        public IReadOnlyList<(string Label, string Value)> RowTexts => Rows.Select(r => (r.LabelText, r.ValueText)).ToList();
+        public string UpdateText => _model.UpdateText;
 
-        private void SetUpdate(string text) { _updateText = text; if (_update != null) _update.Value = text; }
-
-        private async System.Threading.Tasks.Task CheckAsync()
-        {
-            if (_updates == null || _checking) return;
-            _checking = true;
-            SetUpdate($"{_updates.Current} · checking…");
-            _latest = await _updates.LatestAsync();
-            _checking = false;
-            if (_updating) return;
-            if (_latest == null) SetUpdate($"{_updates.Current} · couldn't check for updates · OK to try again");
-            else if (UpdateService.IsNewer(_latest, _updates.Current)) SetUpdate($"{_updates.Current} · {_latest} available · OK to update");
-            else SetUpdate($"{_updates.Current} · up to date · OK to check again");
-        }
-
-        private async System.Threading.Tasks.Task CheckSystemAsync()
-        {
-            var n = await _options!.SystemUpdates!();
-            var text = n == null ? "couldn't check · OK to try again" : n == 0 ? "up to date" : n == 1 ? "1 update waiting" : $"{n} updates waiting";
-            if (Dispatcher.UIThread.CheckAccess()) _systemUpdates!.Value = text; else Dispatcher.UIThread.Post(() => _systemUpdates!.Value = text);
-        }
-
-        private static string LayoutText(Model.GuideLayout l) => l == Model.GuideLayout.Columns ? "‹  Channels across  ›" : "‹  Channels down  ›";
-
-        public override void OnShow()
-        {
-            if (_layout != null) _layout.Value = LayoutText(_getLayout!()); // the guide's strip may have switched it
-            if (_forgetPhones != null) _forgetPhones.Value = PhonesText(_options!.Phones!.Connected()); // back from connecting one
-            if (_options?.Sources != null) Loaded = RefreshSourcesAsync();
-        }
+        public override void OnShow() => _model.Refresh(); // the guide's strip may have switched its layout; back from connecting a phone
 
         public override bool OnAction(UiAction a, bool repeat)
         {
-            if (_update != null && Index < Rows.Count && Rows[Index] == _update && a == UiAction.Ok)
-            {
-                if (_updating) return true;
-                if (_updates != null && UpdateService.IsNewer(_latest, _updates.Current))
-                {
-                    _updating = true;
-                    SetUpdate($"Updating to {_latest}… Baird restarts by itself when it's ready");
-                    _updates.StartUpdate();
-                }
-                else _ = CheckAsync();
-                return true;
-            }
-            var lit = Index < Rows.Count ? Rows[Index] : null;
-            if (a == UiAction.Ok && lit != null && lit == _restartBaird) { lit.Value = "Restarting…"; _options!.RestartBaird!(); return true; }
-            if (a == UiAction.Ok && lit != null && lit == _systemUpdates) { lit.Value = "checking…"; _ = CheckSystemAsync(); return true; }
-            if (lit != null && lit == _restartDevice && a == UiAction.Ok)
-            {
-                if (!_confirmDevice) { _confirmDevice = true; lit.Value = "Press OK again to restart the device"; }
-                else { lit.Value = "Restarting the device…"; _options!.RestartDevice!(); }
-                return true;
-            }
-            if (_confirmDevice && _restartDevice != null && a != UiAction.Ok) { _confirmDevice = false; _restartDevice.Value = "OK to restart"; }
-            if (lit != null && lit == _connectPhone && a == UiAction.Ok) { _options!.Phones!.Connect(); return true; }
-            if (lit != null && lit == _forgetPhones && a == UiAction.Ok)
-            {
-                if (_options!.Phones!.Connected() > 0) { _options.Phones.ForgetAll(); lit.Value = "Forgotten · connect them again to use them"; }
-                return true;
-            }
-            if (lit != null && (lit == _subtitles || lit == _autoplay) && a is UiAction.Left or UiAction.Right or UiAction.Ok)
-            {
-                if (lit == _subtitles) { var on = !_options!.GetSubtitles(); _options.SetSubtitles(on); lit.Value = OnOff(on); }
-                else { var on = !_options!.GetAutoplay(); _options.SetAutoplay(on); lit.Value = OnOff(on); }
-                return true;
-            }
-            if (lit != null && lit == _saver && a is UiAction.Left or UiAction.Right or UiAction.Ok)
-            {
-                var choices = SettingsOptions.ScreensaverChoices;
-                var at = Array.IndexOf(choices, _options!.GetScreensaverMinutes!());
-                if (at < 0) at = Array.IndexOf(choices, 10);
-                at = (at + (a == UiAction.Left ? -1 : 1) + choices.Length) % choices.Length;
-                _options.SetScreensaverMinutes!(choices[at]);
-                lit.Value = SaverText(choices[at]);
-                return true;
-            }
-            if (lit == _size && a is UiAction.Left or UiAction.Right)
-            {
-                _scale = Math.Clamp(Math.Round(_scale + (a == UiAction.Left ? -0.1 : 0.1), 1), 0.8, 1.3);
-                _size.Value = $"‹  {_scale * 100:0}%  ›";
-                _setScale(_scale);
-                return true;
-            }
-            if (lit != null && lit == _layout && a is UiAction.Left or UiAction.Right or UiAction.Ok)
-            {
-                var next = _getLayout!() == Model.GuideLayout.Rows ? Model.GuideLayout.Columns : Model.GuideLayout.Rows;
-                _setLayout!(next);
-                _layout.Value = LayoutText(next);
-                return true;
-            }
+            var id = Index < _ids.Count ? _ids[Index] : null;
+            var op = a switch { UiAction.Ok => SettingOp.Ok, UiAction.Left => SettingOp.Prev, UiAction.Right => SettingOp.Next, _ => (SettingOp?)null };
+            if (id != null && op is { } o && _model.Act(id, o)) return true;
+            _model.Leave(a == UiAction.Ok ? id : null);
             return base.OnAction(a, repeat);
         }
     }

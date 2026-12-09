@@ -10,6 +10,8 @@ namespace Baird.NewUi.Screens
         /// <summary>Handle an action; false lets the shell act (e.g. ▴ off the top lights the tab bar, Back pops).</summary>
         bool OnAction(UiAction action, bool repeat);
         void OnShow() { }
+        /// <summary>A page covered by the next page or left for the video: still in the stack (it may be shown again), but off screen.</summary>
+        void OnHide() { }
         void OnFocusIn() { }
         void OnFocusOut() { }
         void Destroy() { }

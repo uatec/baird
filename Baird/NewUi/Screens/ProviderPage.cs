@@ -15,6 +15,7 @@ using Baird.NewUi.Controls;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
 using Baird.NewUi.Theme;
+using MenuItem = Baird.NewUi.Theme.MenuItem;
 
 namespace Baird.NewUi.Screens
 {
@@ -24,11 +25,15 @@ namespace Baird.NewUi.Screens
     /// </summary>
     public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope);
 
+    /// <summary>Where a provider page's focus is: on the rows (a card lit), on the hero's buttons, or on the header's menu.</summary>
+    public enum ProviderFocus { Rows, Buttons, Menu }
+
     /// <summary>
     /// A streaming service's own page, a "space" in its look (<see cref="ProviderSkin"/>): its ground, its wordmark (or logo)
     /// top left with its menu words, then its rows of titles (Continue watching, trending, new, genres), in its order and by its
     /// names, as its own tiles, under its own style of hero (<see cref="ProviderHero"/>) describing the lit card. OK plays what can play and opens the rest inside the
-    /// provider (its copy first). Back is the shell's (no Back chip here: the logo sits where it would); the lit card stays
+    /// provider (its copy first). ▴ from the first row lights the hero's buttons (Play, More info, the watchlist), then the
+    /// header's menu; ▾ comes back down, and Back returns to the card that was lit. Back is the shell's (no Back chip here: the logo sits where it would); the lit card stays
     /// where it was when the page comes back. Its signature rows: a Top 10 with ranked posters, Disney+'s brand tiles (each opens
     /// a brand page: this page narrowed to that brand, pushed, so Back returns to the tile), iPlayer's category pills (choosing one
     /// swaps the rows below it, without leaving the page) and live channels (OK plays the channel).
@@ -69,16 +74,42 @@ namespace Baird.NewUi.Screens
         private ProviderOpening? _opening;
         /// <summary>The opening that played, kept so going stops its sound if it's still ringing on.</summary>
         private ProviderOpening? _played;
+        /// <summary>When the page was made (OK pressed on Home), on <see cref="ProviderOpening.Now"/>'s clock: the opening logs its start against it.</summary>
+        private readonly double _madeAt = ProviderOpening.Now();
+        /// <summary>The clock its opening runs on (null: the real one); tests set it before the page is shown.</summary>
+        internal Func<double>? OpeningClock { get; set; }
+        /// <summary>A key skipped the opening: its repeats (it's still held) are swallowed until a fresh press.</summary>
+        private bool _skipKeyHeld;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
         private bool _shown;
+        private ProviderFocus _focus = ProviderFocus.Rows;
+        /// <summary>The lit button (in <see cref="ProviderFocus.Buttons"/>) and menu item (in <see cref="ProviderFocus.Menu"/>).</summary>
+        private int _button, _menuAt;
+        /// <summary>The header's menu items as drawn (none on a brand page).</summary>
+        private readonly List<(MenuItem Item, Border View, TextBlock Words)> _menu = new();
+        /// <summary>The hero as last drawn: its buttons are what <see cref="ProviderFocus.Buttons"/> lights.</summary>
+        private Control? _heroView;
+        /// <summary>Seerr's cards resolved to a title with a copy to add to the watchlist, by card id.</summary>
+        private readonly Dictionary<string, CatalogueTitle> _resolved = new();
+        /// <summary>A watchlist change is under way (a second press is ignored until it's done).</summary>
+        private bool _toggling;
 
         public Control View => _root;
-        public Control? LitElement => _browser.LitElement;
+        public Control? LitElement => _focus switch
+        {
+            ProviderFocus.Buttons => Buttons() is { Count: > 0 } b ? b[Math.Min(_button, b.Count - 1)].View : null,
+            ProviderFocus.Menu => _menu.Count > 0 ? _menu[_menuAt].View : null,
+            _ => _browser.LitElement,
+        };
+        /// <summary>Where the focus is: the rows, the hero's buttons or the menu.</summary>
+        public ProviderFocus Focus => _focus;
         /// <summary>Completes once the rows (or the empty message) are on screen.</summary>
         public Task Loaded { get; }
         public IReadOnlyList<string> RowTitles => _browser.CurrentRows().Select(r => r.Title).ToList();
-        /// <summary>Narrowed to a brand (a page pushed from a brand tile): no opening, as it's the same space.</summary>
+        /// <summary>Narrowed to a brand (a page pushed from a brand tile) or a menu word's page: no opening, as it's the same space.</summary>
         public bool Scoped => _scope != null;
+        /// <summary>A menu word's page (TV Shows, My List, Categories...): its rows are shown as its sources give them, none left out.</summary>
+        private bool MenuPage => _scope?.Kind is { } kind && kind != MenuTarget.Home;
 
         /// <summary>
         /// The page for a "provider" route: its parameter is the provider's key (the whole space, from Home) or a
@@ -105,7 +136,24 @@ namespace Baird.NewUi.Screens
                 ScrimTint = _skin.GroundEnd,
                 EmptyHero = new HeroContent("empty:" + p.Key, null, "", "", $"Loading what's on {p.Name}…", null),
                 HeroFor = Hero,
-                HeroRenderer = (hero, card, limit) => { ShowPicture(hero.Image); return ProviderHero.Build(_skin, hero, card, limit, _picture); },
+                HeroRenderer = (hero, card, limit) =>
+                {
+                    ShowPicture(hero.Image);
+                    _heroView = ProviderHero.Build(_skin, hero, card, limit, _picture, card != null && OnWatchlist(card));
+                    if (_focus == ProviderFocus.Buttons) // a new hero while its buttons are lit (the rows came again)
+                    {
+                        var count = ProviderHero.ButtonsOf(_heroView).Count;
+                        _button = Math.Min(_button, Math.Max(0, count - 1));
+                        LightButtons();
+                        // No buttons now (a brand tile, pill or channel came under them): up to the menu, else back to the rows,
+                        // once this hero is in place.
+                        if (count == 0) Dispatcher.UIThread.Post(() =>
+                        {
+                            if (_focus == ProviderFocus.Buttons && Buttons().Count == 0) FocusOn(_menu.Count > 0 ? ProviderFocus.Menu : ProviderFocus.Rows);
+                        });
+                    }
+                    return _heroView;
+                },
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
             };
             _browser.Activated += (card, _) => Open(card);
@@ -113,7 +161,12 @@ namespace Baird.NewUi.Screens
             _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {
-                Text = $"Nothing to show from {p.Name} yet",
+                Text = scope?.Kind switch
+                {
+                    MenuTarget.Live => "Nothing on live right now",
+                    { } kind when kind != MenuTarget.Home => $"Nothing in {scopeName} yet",
+                    _ => $"Nothing to show from {p.Name} yet",
+                },
                 FontSize = T.Body,
                 Foreground = T.Text2,
                 IsVisible = false,
@@ -132,7 +185,7 @@ namespace Baird.NewUi.Screens
                 VerticalAlignment = VerticalAlignment.Top,
             };
             _root.Children.Add(_browser.View);
-            _root.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null));
+            _root.Children.Add(Header(p, _skin, scope != null ? scopeName ?? "" : null, _menu));
             _root.Children.Add(_empty);
             _root.Children.Add(_categoryNote);
             _browser.Layout(); // the loading hero until the rows come
@@ -187,7 +240,7 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>The space's ground: top to bottom, or (Disney+) radiating from the top centre.</summary>
-        private static IBrush Ground(ProviderSkin s) => s.RadialGround
+        internal static IBrush Ground(ProviderSkin s) => s.RadialGround
             ? new RadialGradientBrush
             {
                 Center = new RelativePoint(0.5, 0, RelativeUnit.Relative),
@@ -204,10 +257,10 @@ namespace Baird.NewUi.Screens
             };
 
         /// <summary>
-        /// Top left, where the Back chip would be: the wordmark (else the logo), then the menu words (decoration only), or on a
-        /// brand page the brand's name.
+        /// Top left, where the Back chip would be: the wordmark (else the logo), then the menu (each item added to
+        /// <paramref name="menu"/>, lit by an underline in the accent), or on a brand page the brand's name.
         /// </summary>
-        private static Control Header(Provider p, ProviderSkin s, string? scopeName)
+        private static Control Header(Provider p, ProviderSkin s, string? scopeName, List<(MenuItem, Border, TextBlock)> menu)
         {
             var header = new StackPanel
             {
@@ -217,19 +270,28 @@ namespace Baird.NewUi.Screens
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
             };
-            header.Children.Add(Wordmark(p.Key) is { } mark
-                ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
-                : ProviderIcon.Create(p, 64));
+            header.Children.Add(Logo(p));
             var font = ProviderAssets.BodyFont(s.Key);
             if (scopeName != null)
             {
                 header.Children.Add(new TextBlock { Name = "scopeName", Text = scopeName, FontSize = 40, FontWeight = FontWeight.Bold, FontFamily = font, Foreground = T.Text, VerticalAlignment = VerticalAlignment.Center });
                 return header;
             }
-            foreach (var word in s.MenuWords)
-                header.Children.Add(new TextBlock { Text = word, FontSize = 24, FontFamily = font, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center });
+            foreach (var item in s.Menu)
+            {
+                var words = new TextBlock { Text = item.Label, FontSize = 24, FontFamily = font, Foreground = T.Text2 };
+                // The underline's room is kept above too, so lighting an item moves nothing and the words stay centred.
+                var view = new Border { Name = "menuItem", Child = words, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0, 0, 0, 3), Padding = new Thickness(0, 3, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                menu.Add((item, view, words));
+                header.Children.Add(view);
+            }
             return header;
         }
+
+        /// <summary>The space's mark, top left: its wordmark, else its logo.</summary>
+        internal static Control Logo(Provider p) => Wordmark(p.Key) is { } mark
+            ? new Image { Name = "wordmark", Source = mark, Height = 64, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center }
+            : ProviderIcon.Create(p, 64);
 
         /// <summary>The service's wordmark, decoded once; null if it has none.</summary>
         private static Bitmap? Wordmark(string key)
@@ -247,8 +309,8 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>
-        /// The rows as the space shows them: in its order (kinds it doesn't list are left out), under its names (genre
-        /// rows keep theirs), as wide 16:9 tiles, the Top 10 as ranked posters and the categories as pills (the chosen one
+        /// The rows as the space shows them: in its order (kinds it doesn't list are left out; a menu word's page keeps every
+        /// row, in its sources' order, so ITVX's Categories keeps its pills), under its names (genre rows keep theirs), as wide 16:9 tiles, the Top 10 as ranked posters and the categories as pills (the chosen one
         /// marked "selected").
         /// </summary>
         private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
@@ -256,7 +318,8 @@ namespace Baird.NewUi.Screens
             int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
             _kindOf.Clear();
             var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
-            foreach (var r in rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind))) // a stable sort: same-kind rows (genres) keep their order
+            IEnumerable<ProviderRow> ordered = MenuPage ? rows : rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind)); // a stable sort: same-kind rows (genres) keep their order
+            foreach (var r in ordered)
             {
                 var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
                 if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
@@ -320,9 +383,14 @@ namespace Baird.NewUi.Screens
         /// <summary>
         /// Each source's rows go up as they come (Continue watching needn't wait for Seerr), in the space's order (see
         /// <see cref="Show"/> for which card is lit); the loading hero stays until the first rows, and "nothing to show" waits until every source has answered.
+        /// While the opening plays none of this starts (no fetching, no rows or pictures to build under it): it waits until the
+        /// opening is nearly over (or skipped, or ended), then builds under its fade-out. With no opening it starts at once.
         /// </summary>
         private async Task LoadAsync()
         {
+            // Shown first (the page is made and shown in the same pass): OnShow decides whether an opening plays.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (_opening is { } opening) await opening.NearlyOver;
             IReadOnlyList<ProviderRow> rows = Array.Empty<ProviderRow>();
             void Arrived(IReadOnlyList<ProviderRow> soFar) => Dispatcher.UIThread.Post(() => { if (soFar.Count > 0) Show(soFar); });
             try { if (_ctx.Providers is { } data) rows = await data.RowsAsync(_p, _scope, progress: Arrived); }
@@ -342,7 +410,11 @@ namespace Baird.NewUi.Screens
             _browser.View.IsVisible = !none;
         }
 
-        /// <summary>Shown again (back from a show page or the video): Continue watching may have moved on; the lit card stays lit.</summary>
+        /// <summary>
+        /// Shown again (back from a show page or the video): Continue watching may have moved on; the lit card stays lit. An empty
+        /// answer keeps what's shown rather than blank the page, except on the watchlist's page, where it means the last title
+        /// was taken off.
+        /// </summary>
         private async Task RefreshAsync()
         {
             if (_ctx.Providers is not { } data) return;
@@ -351,7 +423,7 @@ namespace Baird.NewUi.Screens
             catch (Exception ex) { Console.WriteLine($"[Provider] {_p.Name} refresh failed: {ex.Message}"); return; }
             Dispatcher.UIThread.Post(() =>
             {
-                if (rows.Count == 0) return; // keep what's shown rather than blank the page
+                if (rows.Count == 0 && _scope?.Kind != MenuTarget.Watchlist) return;
                 Show(rows);
                 ShowEmpty();
             });
@@ -378,19 +450,206 @@ namespace Baird.NewUi.Screens
         /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
         private void PlayOpening()
         {
-            var opening = new ProviderOpening(_skin, _ctx.Sounds);
+            var opening = OpeningClock is { } clock
+                ? new ProviderOpening(_skin, _ctx.Sounds) { Clock = clock, OkAt = clock() }
+                : new ProviderOpening(_skin, _ctx.Sounds) { OkAt = _madeAt };
             _opening = _played = opening;
+            // Background work already queued (Home's warming, yt-dlp) waits until it's gone however it ends: only the page's
+            // own rows build under its fade-out.
+            var hold = _ctx.HoldForOpening();
+            _ = opening.Gone.ContinueWith(_ => hold.Dispose(), TaskScheduler.Default);
             _root.Children.Add(opening);
             opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
         }
 
         public bool OnAction(UiAction a, bool repeat)
         {
-            if (_opening is { } opening) { _opening = null; opening.Skip(); return true; } // any key ends the opening, and that's all it does
+            if (_opening is { } opening) { _opening = null; _skipKeyHeld = true; opening.Skip(); return true; } // any key ends the opening, and that's all it does
+            if (_skipKeyHeld) { if (repeat) return true; _skipKeyHeld = false; } // the skipping key's repeats, while it's held, are spent too
+            if (_focus != ProviderFocus.Rows) return OnHeaderAction(a);
             if (a == UiAction.Back) return false; // the shell pops to Home
-            if (_browser.RowCount == 0) return InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
+            if (_browser.RowCount == 0)
+            {
+                if (a == UiAction.Up && _menu.Count > 0) { FocusOn(ProviderFocus.Menu); return true; }
+                return InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
+            }
             if (_browser.OnAction(a)) return true;
-            return a == UiAction.Up; // nothing above the first row (no tab bar over a page)
+            if (a != UiAction.Up) return false;
+            // Above the first row: the hero's buttons, else (none over a brand tile or category pill) the menu.
+            if (Buttons().Count > 0) FocusOn(ProviderFocus.Buttons);
+            else if (_menu.Count > 0) FocusOn(ProviderFocus.Menu);
+            return true;
+        }
+
+        /// <summary>A key with the hero's buttons or the menu lit: ◂ ▸ along them, ▴ up to the menu, ▾ back down (through the
+        /// buttons, if the hero has any), Back to the rows, OK (or Play/Pause) does what the lit one says.</summary>
+        private bool OnHeaderAction(UiAction a)
+        {
+            var inMenu = _focus == ProviderFocus.Menu;
+            switch (a)
+            {
+                case UiAction.Left or UiAction.Right:
+                    var step = a == UiAction.Right ? 1 : -1;
+                    if (inMenu) _menuAt = Math.Clamp(_menuAt + step, 0, _menu.Count - 1);
+                    else _button = Math.Clamp(_button + step, 0, Math.Max(0, Buttons().Count - 1));
+                    FocusOn(_focus);
+                    return true;
+                case UiAction.Up:
+                    if (!inMenu && _menu.Count > 0) FocusOn(ProviderFocus.Menu);
+                    return true;
+                case UiAction.Down:
+                    FocusOn(inMenu && Buttons().Count > 0 ? ProviderFocus.Buttons : ProviderFocus.Rows);
+                    return true;
+                case UiAction.Back:
+                    FocusOn(ProviderFocus.Rows); // the card that was lit, lit again
+                    return true;
+                case UiAction.Ok or UiAction.PlayPause:
+                    if (inMenu) OpenMenu(_menu[_menuAt].Item);
+                    else if (Buttons() is { Count: > 0 } b) Press(b[Math.Min(_button, b.Count - 1)]);
+                    return true;
+            }
+            return InputMap.DigitOf(a) == null; // digits are channel numbers: not ours to swallow
+        }
+
+        /// <summary>The buttons the hero shows now.</summary>
+        private IReadOnlyList<(HeroButton Kind, Control View)> Buttons() => ProviderHero.ButtonsOf(_heroView);
+
+        /// <summary>
+        /// Moves the focus to <paramref name="to"/>, restyling only: the lit card is put out (not moved) while the buttons or menu are
+        /// lit, the hero stays as drawn (Pi 5: nothing is rebuilt for ▴ ▾).
+        /// </summary>
+        private void FocusOn(ProviderFocus to)
+        {
+            if (to == ProviderFocus.Buttons && _focus != ProviderFocus.Buttons) _button = 0;
+            if (to == ProviderFocus.Menu && _focus != ProviderFocus.Menu) _menuAt = 0;
+            var wasRows = _focus == ProviderFocus.Rows;
+            _focus = to;
+            LightButtons();
+            for (var i = 0; i < _menu.Count; i++)
+            {
+                var lit = to == ProviderFocus.Menu && i == _menuAt;
+                _menu[i].View.BorderBrush = lit ? new SolidColorBrush(_skin.Accent) : Brushes.Transparent;
+                _menu[i].Words.Foreground = lit ? T.Text : T.Text2;
+            }
+            if (wasRows != (to == ProviderFocus.Rows)) _browser.Lit = to == ProviderFocus.Rows;
+        }
+
+        private void LightButtons()
+        {
+            var buttons = Buttons();
+            for (var i = 0; i < buttons.Count; i++) ProviderHero.Light(_skin, buttons[i].View, _focus == ProviderFocus.Buttons && i == Math.Min(_button, buttons.Count - 1));
+        }
+
+        /// <summary>A hero button's action, on the lit card: Play is OK on it; More info opens its page inside this provider; the
+        /// watchlist button adds it to (takes it off) Baird's watchlist and says which.</summary>
+        private void Press((HeroButton Kind, Control View) button)
+        {
+            if (_browser.LitCard is not { } card) return;
+            switch (button.Kind)
+            {
+                case HeroButton.Play: Open(card); return;
+                case HeroButton.MoreInfo: _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service }); return;
+                case HeroButton.Watchlist: _ = ToggleWatchlistAsync(card); return;
+            }
+        }
+
+        /// <summary>A card's title for the watchlist: what Seerr's card resolved to (see <see cref="ToggleWatchlistAsync"/>), else the card's own.</summary>
+        private CatalogueTitle TitleOf(HomeCard card) => _resolved.TryGetValue(card.Id, out var t) ? t : ShowData.FromCard(card);
+
+        private bool OnWatchlist(HomeCard card) => _ctx.Shows is { } shows && card.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel) && shows.InWatchlist(TitleOf(card));
+
+        /// <summary>
+        /// Adds the card's title to the watchlist, or takes it off, and relabels the button. A title Seerr found (no copy of its own
+        /// to add) is looked up first, as its page would be inside this provider (the provider's copy first), the button reading
+        /// "…" meanwhile; that's kept for the card, so its hero says "✓ Added" when drawn again. The press means "make it what the
+        /// button didn't say": if the title already is (a Seerr card's "+ Add" over a copy that's on the watchlist), it's only
+        /// relabelled, never toggled back. A press while one is still going is ignored.
+        /// </summary>
+        private async Task ToggleWatchlistAsync(HomeCard card)
+        {
+            if (_ctx.Shows is not { } shows || _toggling) return;
+            _toggling = true;
+            try
+            {
+                var title = TitleOf(card);
+                var showedOn = WatchlistButtonSays() is { } words ? words == ProviderHero.WatchlistLabel(_skin, true) : OnWatchlist(card);
+                if (title.Best == null)
+                {
+                    RelabelWatchlist(card, Resolving);
+                    try
+                    {
+                        var details = await shows.DetailsAsync(title with { PreferService = _p.Service });
+                        title = (details.Title with { PreferService = _p.Service }).Preferring();
+                        if (title.Best != null) _resolved[card.Id] = title;
+                    }
+                    catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} failed: {ex.Message}"); }
+                }
+                if (title.Best == null)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        RelabelWatchlist(card, ProviderHero.WatchlistLabel(_skin, showedOn));
+                        _ctx.Toast($"Baird can't find a copy of {card.Label} to add to the watchlist.");
+                    });
+                    return;
+                }
+                var was = shows.InWatchlist(title);
+                if (was != showedOn)
+                {
+                    // Already what the press asked for (the button spoke for the card before its copy was known): say so, change nothing.
+                    await Dispatcher.UIThread.InvokeAsync(() => RelabelWatchlist(card, ProviderHero.WatchlistLabel(_skin, was)));
+                    return;
+                }
+                bool now;
+                try { now = await shows.ToggleWatchlistAsync(title); }
+                catch (Exception ex) { Console.WriteLine($"[Provider] watchlist {card.Label} failed: {ex.Message}"); now = was; }
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    RelabelWatchlist(card, ProviderHero.WatchlistLabel(_skin, now));
+                    if (now == was) _ctx.Toast(was ? $"Baird couldn't take {card.Label} off the watchlist." : $"Baird can't add {card.Label} to the watchlist.");
+                });
+            }
+            finally { _toggling = false; }
+        }
+
+        /// <summary>What the watchlist button reads while a Seerr title is looked up.</summary>
+        internal const string Resolving = "…";
+
+        /// <summary>The words on the hero's watchlist button now; null if it has none.</summary>
+        private string? WatchlistButtonSays()
+        {
+            foreach (var b in Buttons())
+                if (b.Kind == HeroButton.Watchlist && b.View is Border { Child: TextBlock words }) return words.Text;
+            return null;
+        }
+
+        /// <summary>Relabels the hero's watchlist button, if the card it's for is still lit (else the next hero reads it afresh).</summary>
+        private void RelabelWatchlist(HomeCard card, string? label)
+        {
+            if (label == null || _browser.LitCard?.Id != card.Id) return;
+            foreach (var b in Buttons()) if (b.Kind == HeroButton.Watchlist) ProviderHero.Relabel(b.View, label);
+        }
+
+        /// <summary>
+        /// A menu item chosen. Home: back to the space's own rows, the first card lit. Search: search inside this space. The rest:
+        /// that word's page (this space narrowed to it, named by the word), pushed, so Back returns here with the word still lit.
+        /// </summary>
+        public void OpenMenu(MenuItem item)
+        {
+            switch (item.Target)
+            {
+                case MenuTarget.Home:
+                    _browser.Rewind();
+                    if (_focus == ProviderFocus.Rows) _browser.Layout();
+                    else FocusOn(ProviderFocus.Rows); // lights the rows again, laid out from the first card
+                    return;
+                case MenuTarget.Search:
+                    _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderSearchPage, _p.Key, $"Search {_p.Name}"));
+                    return;
+                default:
+                    _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams(_p.Key, ProviderScope.For(item.Target, _p)), item.Label));
+                    return;
+            }
         }
 
         /// <summary>Gone for good (popped, or left behind): its sound stops and nothing is left waiting to run.</summary>
@@ -400,6 +659,13 @@ namespace Baird.NewUi.Screens
             _opening = _played = null;
             _pictureSwap?.Dispose();
             _pictureSwap = null;
+        }
+
+        /// <summary>Covered (a video started from the phone or Play on Baird, a page opened over it): the opening, if it's still going, ends with its sound.</summary>
+        public void OnHide()
+        {
+            _opening = null;
+            _played?.Stop();
         }
 
         public void OnShow()

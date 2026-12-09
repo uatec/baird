@@ -35,6 +35,8 @@ namespace Baird.NewUi.Core
         private List<PageRef> _originPages = new();
         /// <summary>The page route for a streaming service's page.</summary>
         public const string ProviderPage = "provider";
+        /// <summary>The page route for search inside a streaming service's space (its parameter is the provider's key).</summary>
+        public const string ProviderSearchPage = "provider-search";
         private Place _place = Place.Home;
 
         public event Action? Changed;

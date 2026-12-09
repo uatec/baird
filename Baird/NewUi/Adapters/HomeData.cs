@@ -302,7 +302,7 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>The providers row on Home: one round icon per provider, in order. Needs no network.</summary>
         public static IReadOnlyList<HomeCard> ProviderCards() => Providers.All
-            .Select(p => new HomeCard(CardKind.Provider, $"provider:{p.Key}", p.Name, $"Films and series on {p.Name}", null, null, null, p.Service, PlayVia.None))
+            .Select(p => new HomeCard(CardKind.Provider, $"provider:{p.Key}", p.Name, null, null, null, null, p.Service, PlayVia.None))
             .ToList();
 
         private const int ServiceRowCards = 20;

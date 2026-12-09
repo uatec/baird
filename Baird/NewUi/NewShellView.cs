@@ -33,7 +33,7 @@ namespace Baird.NewUi
         private readonly DispatcherTimer _holdTick = new() { Interval = TimeSpan.FromMilliseconds(50) };
         private readonly Shell.Shell _shell;
         private readonly NewUiContext _ctx;
-        private Key? _lastKey;
+        private readonly KeyRepeats _repeats = new();
         private readonly TvLifecycle _life;
         private int _saverMinutes = 10;
         private readonly ICecService _cec;
@@ -113,12 +113,12 @@ namespace Baird.NewUi
                 if (playing && router.ActiveBrowser == null) _ = avSampler.TickAsync();
             };
             sampler.Start();
-            var warmGate = new WarmGate(() => gateInputs.Playing, () => gateInputs.Drops, () => gateInputs.FullScreen, () => DateTimeOffset.Now);
+            var warmGate = new WarmGate(() => gateInputs.Playing, () => gateInputs.Drops, () => gateInputs.FullScreen, () => DateTimeOffset.Now, () => _ctx.OpeningPlaying);
             _ctx.Work = new WorkQueue(timers, warmGate);
             _ctx.WorkCostly = new WorkQueue(timers, warmGate);   // the browser's and yt-dlp's work: one job at a time, apart from the rest
             _ctx.Sounds = new PwPlaySoundPlayer();   // a space's opening sound (pw-play is on the Pi)
             _ctx.Providers = new ProviderData(new IProviderRowSource[] { new ContinueWatchingSource(home), new SeerrProviderSource(home, services.Seerr, () => DateTimeOffset.Now),
-                new Top10Source(home), new LiveChannelsSource(home), new BrandTilesSource(), new CategoryPillsSource() });
+                new Top10Source(home), new LiveChannelsSource(home), new BrandTilesSource(), new CategoryPillsSource(), new WatchlistSource(home) });
             _ctx.About = new AboutData(services.Seerr);
             _ctx.Shows = new ShowData(services.Data, services.Seerr, _ctx.Search, store: _ctx.ShowStore)
             {
@@ -208,6 +208,12 @@ namespace Baird.NewUi
 
             var scale = double.TryParse(config["Baird:NewUiSize"], NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0 ? s : 1.0;
             global::Baird.NewUi.Theme.T.SetScale(scale);
+            // Settings' rows and rules, shared by the TV's Settings page and the phones' Settings tab (made when either first wants it).
+            var settings = new Lazy<SettingsModel>(() => new SettingsModel(scale, v =>
+            {
+                ApplyScale(v);
+                IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
+            }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions));
             _shell = new Shell.Shell(new Shell.ShellDeps(
                 surface, nav,
                 CreatePlace: p => p switch
@@ -215,14 +221,11 @@ namespace Baird.NewUi
                     Place.Home => new HomeScreen(_ctx),
                     Place.LiveTv => new GuideScreen(_ctx, guideData.LoadAsync, timers),
                     Place.Search => new SearchScreen(_ctx),
-                    _ => new SettingsScreen(scale, v =>
-                    {
-                        ApplyScale(v);
-                        IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
-                    }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions),
+                    _ => new SettingsScreen(settings.Value),
                 },
                 CreatePage: p => p.Name == "show" && p.Params is Model.CatalogueTitle t ? new ShowPage(_ctx, t)
                     : ProviderPage.For(_ctx, p) is { } space ? space
+                    : p.Name == NewUiContext.ProviderSearchPage && p.Params is string key && Model.Providers.ByKey(key) is { } within ? new SearchScreen(_ctx, within: within)
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch
@@ -516,7 +519,15 @@ namespace Baird.NewUi
                 var phonePlayer = new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run()));
                 // Now playing: what plays and what the TV already holds around it (never fetched); mpv can change audio track, a browser service can't.
                 var nowPlaying = new ShellNowPlaying(_ctx, () => router.ActiveBrowser == null, () => guideData.Held);
-                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying);
+                // Its Home, Guide and Settings tabs: Home's rows as the TV's Home holds them, the guide as the TV's guide loads it, Settings' shared rows.
+                var browse = new PhoneBrowse(
+                    HomeRows: () => Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<(string Title, IReadOnlyList<Model.HomeCard> Cards)>)
+                        ((_shell?.PlaceScreen(Place.Home) as HomeScreen)?.CurrentRows().Select(r => (r.Title, r.Cards)).ToList()
+                         ?? new List<(string, IReadOnlyList<Model.HomeCard>)>())).GetTask(),
+                    Guide: guideData.LoadAsync,
+                    Settings: () => settings.Value,
+                    OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask());
+                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse);
                 _phoneNowPlaying = (nowPlaying, phoneApp);
                 // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.
                 var phoneArt = Controls.BoundedImageLoader.Current?.Disk is { } disk ? new PhoneArt(disk, PhoneArt.HttpFetchAsync, refs) : null;
@@ -654,8 +665,7 @@ namespace Baird.NewUi
             }
             if (_input.Map(e.Key) is not { } action) return;
             e.Handled = true;
-            var repeat = _lastKey == e.Key;
-            _lastKey = e.Key;
+            var repeat = _repeats.Down(e.Key);
             // OK is decided on release: a tap is OK, a hold (500 ms) is "more options".
             if (action == UiAction.Ok) { _hold.Down(); _holdTick.Start(); return; }
             Dispatch(action, repeat);
@@ -664,7 +674,7 @@ namespace Baird.NewUi
         private void OnKeyUp(object? sender, KeyEventArgs e)
         {
             if (_voice != null && e.Key == _voiceKey) { e.Handled = true; _ = _voice.ReleaseAsync(); return; }
-            if (_lastKey == e.Key) _lastKey = null;
+            _repeats.Up(e.Key);
             if (_input.Map(e.Key) is not { } action) return;
             e.Handled = true;
             if (action == UiAction.Ok)

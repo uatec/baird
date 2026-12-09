@@ -76,6 +76,30 @@ namespace Baird.Services.Remote
     /// </summary>
     public sealed record ActionRequest(int Id, string Ref, string Action, bool Confirmed, IReadOnlyList<int>? Seasons) : RemoteCommand;
 
+    /// <summary>Home's rows as the TV's Home has them (not Apps).</summary>
+    public sealed record HomeRequest(int Id) : RemoteCommand;
+
+    /// <summary>The guide as now and next: one row per channel.</summary>
+    public sealed record GuideRequest(int Id) : RemoteCommand;
+
+    /// <summary>A channel's schedule (from now on), for a channel ref.</summary>
+    public sealed record ScheduleRequest(int Id, string Ref) : RemoteCommand;
+
+    /// <summary>The household's recent searches (the TV's list).</summary>
+    public sealed record RecentRequest(int Id) : RemoteCommand;
+
+    /// <summary>A search the phone acted on, for the recent searches (as the TV remembers one when a result is chosen).</summary>
+    public sealed record RememberCommand(string Query) : RemoteCommand;
+
+    /// <summary>What holding a result, tile or row offers (the TV's hold-OK menu for the same thing).</summary>
+    public sealed record HoldRequest(int Id, string Ref) : RemoteCommand;
+
+    /// <summary>Settings' rows, as the TV's Settings page has them.</summary>
+    public sealed record SettingsRequest(int Id, bool Refresh) : RemoteCommand;
+
+    /// <summary>One of Settings' rows used: <paramref name="Op"/> is "ok", "prev" or "next" (OK, ◂, ▸ on the TV).</summary>
+    public sealed record SettingCommand(int Id, string Row, string Op, bool Confirmed) : RemoteCommand;
+
     /// <summary>
     /// What the TV is asking for: the search so far ("search"), a channel number ("channel") or a sign-in code ("code"). The hint is
     /// the matched channel's name or the error for a channel number, or the code's length.
@@ -133,6 +157,11 @@ namespace Baird.Services.Remote
             ["9"] = RemoteKey.D9,
         };
 
+        /// <summary>The phone app's requests (answered by the app, not pressed on the TV).</summary>
+        public static bool IsAppRequest(RemoteCommand c) =>
+            c is SearchRequest or ShowRequest or PlayRequest or ActionRequest or SeasonRequest or NowPlayingRequest or HomeRequest or GuideRequest
+                or ScheduleRequest or RecentRequest or RememberCommand or HoldRequest or SettingsRequest or SettingCommand;
+
         /// <summary>Reads one message from the phone; anything malformed or unknown is null (the hub just ignores it).</summary>
         public static RemoteCommand? Parse(string json)
         {
@@ -179,6 +208,27 @@ namespace Baird.Services.Remote
                         return ParseAction(root);
                     case "nowplaying":
                         return TryId(root, out var nid) ? new NowPlayingRequest(nid) : null;
+                    case "home":
+                        return TryId(root, out var hid) ? new HomeRequest(hid) : null;
+                    case "guide":
+                        return TryId(root, out var gid) ? new GuideRequest(gid) : null;
+                    case "schedule":
+                        return TryId(root, out var scid) && TryRef(root, out var scref) ? new ScheduleRequest(scid, scref) : null;
+                    case "recent":
+                        return TryId(root, out var rid) ? new RecentRequest(rid) : null;
+                    case "remember":
+                        return TryString(root, "q", MaxTextLength, out var rq) && rq.Trim().Length > 0 ? new RememberCommand(rq.Trim()) : null;
+                    case "hold":
+                        return TryId(root, out var hoid) && TryRef(root, out var horef) ? new HoldRequest(hoid, horef) : null;
+                    case "settings":
+                        return TryId(root, out var stid) ? new SettingsRequest(stid, root.TryGetProperty("refresh", out var rf) && rf.ValueKind == JsonValueKind.True) : null;
+                    case "setting":
+                        {
+                            if (!TryId(root, out var sgid) || !TryString(root, "row", 32, out var row) || !TryString(root, "op", 8, out var op)
+                                || op is not ("ok" or "prev" or "next")) return null;
+                            var sure = root.TryGetProperty("confirmed", out var sc) && sc.ValueKind == JsonValueKind.True;
+                            return new SettingCommand(sgid, row, op, sure);
+                        }
                     case "subtitles":
                         return new SubtitlesCommand();
                     case "audio":
