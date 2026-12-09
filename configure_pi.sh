@@ -395,11 +395,16 @@ WEBTV_AAC = "08a6b3fbb5082eeeee29ee52cb0b88d4"
 def write(path, obj):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".baird-tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(obj, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(obj, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)  # never leave a stray temp file for TvHeadend to load
+        raise
 
 # Codec profile first (see the hazard above).
 write(f"{d}/codec/{CODEC}", {
@@ -464,10 +469,12 @@ if [ -d "$TVH_DIR" ] && command -v systemctl >/dev/null 2>&1; then
     if [ "$TVH_WAS_ACTIVE" = 1 ] && ! systemctl stop tvheadend; then
         echo "[Radio] WARNING: could not stop tvheadend; the radio profile was not written."
     elif (
-        # Chained with && because errexit is off inside an if condition. Owner/group as TvHeadend's own files.
-        baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE" &&
+        # errexit is off inside an if condition, so the statuses are combined by hand. The chown always runs, even
+        # after a partial write, so TvHeadend (not root) can read whatever was written. Owner/group as its own files.
+        baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE"; TVH_RC=$?
         TVH_OWNER="$(stat -c '%U:%G' "$TVH_DIR")" &&
-        chown -R "$TVH_OWNER" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol"
+            chown -R "$TVH_OWNER" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol" || TVH_RC=1
+        [ "$TVH_RC" -eq 0 ]
     ); then
         if [ -n "$SONOS_HOST_VALUE" ]; then
             echo "[Radio] Only $SONOS_HOST_VALUE may stream the radio profile."
