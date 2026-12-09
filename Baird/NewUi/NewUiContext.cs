@@ -206,7 +206,7 @@ namespace Baird.NewUi
             var from = PlaceLabel();
             Playback.PlayLive(channel);
             AudioLabel = null;
-            _nowPlaying = new HomeCard(CardKind.Channel, channel.Id, $"{channel.Number}  {channel.Name}", null, channel.LogoUrl, null, "playing",
+            _nowPlaying = new HomeCard(CardKind.Channel, channel.Id, channel.Label, null, channel.LogoUrl, null, "playing",
                 "TV", PlayVia.Mpv, channel.StreamUrl, Channel: channel);
             Tuning?.Invoke(channel);
             Nav.Play(new VideoRef("live", channel.Id), keepOverlay: Nav.State.AtVideo && Nav.State.Overlay != null);

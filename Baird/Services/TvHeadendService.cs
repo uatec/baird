@@ -104,6 +104,7 @@ namespace Baird.Services
                     response.EnsureSuccessStatusCode();
 
                     var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var radioTagIds = await GetRadioTagIdsAsync().ConfigureAwait(false);
 
                     // Using Source Generator context
                     var grid = JsonSerializer.Deserialize(json, TvHeadendJsonContext.Default.TvHeadendGrid);
@@ -112,21 +113,7 @@ namespace Baird.Services
                     {
                         Console.WriteLine($"[TvHeadendService] Fetched {grid.Entries.Count()} channels");
                         _cachedListing = grid.Entries
-                            .Select(c => new MediaItemData
-                            {
-                                Id = c.Uuid,
-                                Name = c.Name,
-                                Details = "", // Channel number moved to ChannelNumber
-                                ChannelNumber = c.Number > 0 ? c.Number.ToString() : "",
-                                // TVHeadend icon URL: prefer icon_public_url, fallback to imagecache
-                                ImageUrl = GetChannelImageUrl(c),
-                                IsLive = true,
-                                StreamUrl = GetStreamUrlInternal(c.Uuid),
-                                Source = "Live TV",
-                                Type = MediaType.Channel,
-                                Subtitle = "",
-                                Synopsis = "",
-                            })
+                            .Select(c => ToItem(c, radioTagIds, _serverUrl, GetStreamUrlInternal(c.Uuid), GetChannelImageUrl(c)))
                             .OrderBy(c => c.Name)
                             .ToList(); // Materialize to avoid re-execution
 
@@ -149,6 +136,57 @@ namespace Baird.Services
             {
                 _cacheLock.Release();
             }
+        }
+
+        /// <summary>The channel tag TvHeadend files radio services under.</summary>
+        private const string RadioTagName = "Radio channels";
+
+        /// <summary>Ids of the radio tag(s). If the lookup fails no channel is radio (logged), and the listing still returns.</summary>
+        private async Task<ISet<string>> GetRadioTagIdsAsync()
+        {
+            try
+            {
+                var json = await _httpClient.GetStringAsync("api/channeltag/list").ConfigureAwait(false);
+                var tags = JsonSerializer.Deserialize(json, TvHeadendJsonContext.Default.TvHeadendTagList);
+                return (tags?.Entries ?? Array.Empty<TvHeadendTag>())
+                    .Where(t => t.Name == RadioTagName)
+                    .Select(t => t.Key)
+                    .ToHashSet();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[TvHeadendService] Channel tag lookup failed, no channel will be marked radio: {ex.Message}");
+                return new HashSet<string>();
+            }
+        }
+
+        internal static MediaItemData ToItem(TvHeadendEntry e, ISet<string> radioTagIds, string baseUrl, string streamUrl, string imageUrl)
+        {
+            var isRadio = e.Tags.Any(radioTagIds.Contains);
+            return new MediaItemData
+            {
+                Id = e.Uuid,
+                Name = e.Name,
+                Details = "", // Channel number moved to ChannelNumber
+                ChannelNumber = e.Number > 0 ? e.Number.ToString() : "",
+                ImageUrl = imageUrl,
+                IsLive = true,
+                StreamUrl = streamUrl,
+                Source = "Live TV",
+                Type = MediaType.Channel,
+                Subtitle = "",
+                Synopsis = "",
+                IsRadio = isRadio,
+                SonosUrl = isRadio ? SonosUrlFor(baseUrl, e.Uuid) : null,
+            };
+        }
+
+        /// <summary>Where the Sonos fetches a radio channel: AAC-transcoded, with no credentials (an access entry lets the speaker in).</summary>
+        public static string SonosUrlFor(string baseUrl, string channelUuid)
+        {
+            var uri = new Uri(baseUrl);
+            var root = $"{uri.Scheme}://{uri.Host}:{uri.Port}"; // no user:pass
+            return $"{root}/stream/channel/{channelUuid}?profile=baird-radio-aac";
         }
 
         public async Task<IEnumerable<MediaItemData>> SearchAsync(string query, System.Threading.CancellationToken cancellationToken = default)
@@ -507,6 +545,25 @@ namespace Baird.Services
 
         [JsonPropertyName("icon_public_url")]
         public string IconPublicUrl { get; set; } = null!;
+
+        /// <summary>Uuids of the channel tags this channel carries ("Radio channels", "HDTV", ...).</summary>
+        [JsonPropertyName("tags")]
+        public string[] Tags { get; set; } = Array.Empty<string>();
+    }
+
+    public class TvHeadendTagList
+    {
+        [JsonPropertyName("entries")]
+        public TvHeadendTag[] Entries { get; set; } = Array.Empty<TvHeadendTag>();
+    }
+
+    public class TvHeadendTag
+    {
+        [JsonPropertyName("key")]
+        public string Key { get; set; } = "";
+
+        [JsonPropertyName("val")]
+        public string Name { get; set; } = "";
     }
 
     public class TvHeadendEpgGrid
@@ -557,6 +614,7 @@ namespace Baird.Services
 
     [JsonSerializable(typeof(TvHeadendGrid))]
     [JsonSerializable(typeof(TvHeadendEpgGrid))]
+    [JsonSerializable(typeof(TvHeadendTagList))]
     internal partial class TvHeadendJsonContext : JsonSerializerContext
     {
     }

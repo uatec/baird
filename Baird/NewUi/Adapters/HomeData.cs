@@ -206,9 +206,9 @@ namespace Baird.NewUi.Adapters
         private async Task<HomeCard?> ChannelCardAsync(MediaItemViewModel m)
         {
             if (string.IsNullOrEmpty(m.StreamUrl)) return null;
-            var channel = new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, m.StreamUrl);
+            var channel = new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, m.StreamUrl, m.IsRadio, m.SonosUrl);
             var p = await CurrentProgrammeAsync(m.Id).ConfigureAwait(false);
-            var label = string.IsNullOrEmpty(channel.Number) ? channel.Name : $"{channel.Number}  {channel.Name}";
+            var label = channel.Label;
             return new HomeCard(CardKind.Channel, m.Id, label, p?.Title, channel.LogoUrl, null, "live", "TV", PlayVia.Mpv, channel.StreamUrl, Channel: channel, Programme: p, Synopsis: p?.Synopsis);
         }
 
@@ -223,7 +223,7 @@ namespace Baird.NewUi.Adapters
             return LastOnNow = channels.Select((c, k) =>
             {
                 var p = programmes[k];
-                return new HomeCard(CardKind.Channel, c.Id, $"{c.Number}  {c.Name}", p?.Title, c.LogoUrl, p?.ProgressAt(now), "live",
+                return new HomeCard(CardKind.Channel, c.Id, c.Label, p?.Title, c.LogoUrl, p?.ProgressAt(now), "live",
                     "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
             }).ToList();
         }
@@ -237,7 +237,7 @@ namespace Baird.NewUi.Adapters
 
             return listing.Where(i => i.IsLive && !string.IsNullOrEmpty(i.ChannelNumber) && i.ChannelNumber != "0" && !string.IsNullOrEmpty(i.StreamUrl))
                 .OrderBy(i => int.TryParse(i.ChannelNumber, out var n) ? n : int.MaxValue)
-                .Select(i => new Channel(i.Id, i.ChannelNumber!, i.Name, string.IsNullOrEmpty(i.ImageUrl) ? null : i.ImageUrl, i.StreamUrl!))
+                .Select(i => new Channel(i.Id, i.ChannelNumber!, i.Name, string.IsNullOrEmpty(i.ImageUrl) ? null : i.ImageUrl, i.StreamUrl!, i.IsRadio, i.SonosUrl))
                 .ToList();
         }
 

@@ -157,7 +157,7 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>A channel as search lists it: what's on now under its name.</summary>
         internal static HomeCard ChannelCard(Channel c, Programme? p, DateTimeOffset now) =>
-            new(CardKind.Channel, c.Id, $"{c.Number}  {c.Name}", p?.Title, c.LogoUrl, p?.ProgressAt(now), "live", "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
+            new(CardKind.Channel, c.Id, c.Label, p?.Title, c.LogoUrl, p?.ProgressAt(now), "live", "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
 
         // ------------------------------------------------------------------ asking each source
         private Task<T> Within<T>(Func<CancellationToken, Task<T>> call, T fallback, string what, CancellationToken ct) =>
@@ -322,7 +322,7 @@ namespace Baird.NewUi.Adapters
             var chanHits = new List<SearchHit>();
             foreach (var m in liveItems)
             {
-                var c = channels.FirstOrDefault(x => x.Id == m.Id) ?? (m.StreamUrl is { Length: > 0 } s ? new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, s) : null);
+                var c = channels.FirstOrDefault(x => x.Id == m.Id) ?? (m.StreamUrl is { Length: > 0 } s ? new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, s, m.IsRadio, m.SonosUrl) : null);
                 if (c == null || c.Number is "" or "0") continue;
                 var p = nowOn?.Invoke(c.Id) ?? listings.FirstOrDefault(l => l.Channel.Id == c.Id && l.Programme.Start <= now && now < l.Programme.End).Programme;
                 var score = digits ? (c.Number == q ? 100 : c.Number.StartsWith(q, StringComparison.Ordinal) ? 90 - c.Number.Length : 0) : SearchRelevance.Score(c.Name, q);

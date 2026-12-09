@@ -3,7 +3,11 @@ using System;
 namespace Baird.NewUi.Model
 {
     /// <summary>Plain records the new UI works with. The legacy service types never appear above the adapters.</summary>
-    public sealed record Channel(string Id, string Number, string Name, string? LogoUrl, string StreamUrl);
+    public sealed record Channel(string Id, string Number, string Name, string? LogoUrl, string StreamUrl, bool IsRadio = false, string? SonosUrl = null)
+    {
+        /// <summary>The words for a card: "702  BBC Radio 2", or just the name for a station with no channel number.</summary>
+        public string Label => string.IsNullOrEmpty(Number) || Number == "0" ? Name : $"{Number}  {Name}";
+    }
 
     /// <summary>A broadcast. <paramref name="NoInfo"/> marks a stretch the guide has nothing for (shown honestly, still watchable).</summary>
     public sealed record Programme(string Id, string ChannelId, string Title, string? Subtitle, string? Synopsis, DateTimeOffset Start, DateTimeOffset End, bool NoInfo = false,
