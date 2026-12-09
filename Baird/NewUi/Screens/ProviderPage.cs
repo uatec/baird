@@ -454,9 +454,10 @@ namespace Baird.NewUi.Screens
                 ? new ProviderOpening(_skin, _ctx.Sounds) { Clock = clock, OkAt = clock() }
                 : new ProviderOpening(_skin, _ctx.Sounds) { OkAt = _madeAt };
             _opening = _played = opening;
-            // Background work already queued (Home's warming) waits too, until the opening is nearly over or ends however it ends.
+            // Background work already queued (Home's warming, yt-dlp) waits until it's gone however it ends: only the page's
+            // own rows build under its fade-out.
             var hold = _ctx.HoldForOpening();
-            _ = opening.NearlyOver.ContinueWith(_ => hold.Dispose(), TaskScheduler.Default);
+            _ = opening.Gone.ContinueWith(_ => hold.Dispose(), TaskScheduler.Default);
             _root.Children.Add(opening);
             opening.Play(() => { if (ReferenceEquals(_opening, opening)) _opening = null; });
         }

@@ -24,7 +24,7 @@ namespace Baird.NewUi.Playback
         private DateTimeOffset? _lastIncrease;
 
         /// <param name="fullScreenPlayback">True when the video fills the screen and Home is not showing (the viewer is only watching).</param>
-        /// <param name="openingPlaying">True while a space's opening plays (until it's nearly over); null: never.</param>
+        /// <param name="openingPlaying">True while a space's opening plays (until it's gone); null: never.</param>
         public WarmGate(Func<bool> isPlaying, Func<long> droppedFrames, Func<bool> fullScreenPlayback, Func<DateTimeOffset> now, Func<bool>? openingPlaying = null)
         {
             _openingPlaying = openingPlaying;

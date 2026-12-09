@@ -127,7 +127,7 @@ namespace Baird.NewUi
         /// <summary>Plays short sounds (a space's opening); null: openings are silent.</summary>
         public ISoundPlayer? Sounds { get; set; }
         private int _openings;
-        /// <summary>A space's opening is playing (until it's nearly over): the warm gate pauses background work for it. Read from any thread.</summary>
+        /// <summary>A space's opening is playing (until it's gone): the warm gate pauses background work for it. Read from any thread.</summary>
         public bool OpeningPlaying => System.Threading.Volatile.Read(ref _openings) > 0;
 
         /// <summary>

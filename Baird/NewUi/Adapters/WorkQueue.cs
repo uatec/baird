@@ -131,7 +131,7 @@ namespace Baird.NewUi.Adapters
             return true;
         }
 
-        /// <summary>Something the gate reads has changed (an opening is nearly over): a Paused wait re-checks now, not in up to a second.</summary>
+        /// <summary>Something the gate reads has changed (an opening has gone): a Paused wait re-checks now, not in up to a second.</summary>
         public void Nudge()
         {
             TaskCompletionSource wake;

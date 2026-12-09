@@ -81,14 +81,14 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(300); // its first frame and sound (the page loads only at the very end, after the closing ribbon)
             Assert.True(HasOpening(page));
             var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
             Assert.Equal(OpeningStyle.NetflixN, opening.Style);
             Assert.Equal(new[] { ProviderAssets.OpeningSound("netflix")! }, rig.Sounds.Played);
 
             await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
+            Assert.True(page.Loaded.IsCompleted);
             Assert.False(HasOpening(page)); // it removes itself at the end
             rig.Window.Close();
         }
@@ -121,8 +121,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(300); // on screen (its page loads only at its very end, after the closing ribbon)
             Assert.True(HasOpening(page));
 
             Assert.Equal(0, rig.Sounds.Stopped);
@@ -131,6 +130,7 @@ namespace Baird.Tests.NewUi
             Assert.Single(rig.Ctx.Nav.State.Pages); // OK opened nothing
             await Wait(400);
             Assert.False(HasOpening(page));
+            await page.Loaded; // skipped: it loads at once
 
             Assert.True(page.OnAction(UiAction.Ok, false)); // now it's the page's: the lit card opens
             Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
@@ -144,8 +144,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(300); // on screen (its page loads only at its very end, after the closing ribbon)
             Assert.True(HasOpening(page));
             Assert.Equal(0, rig.Sounds.Stopped);
 
@@ -290,7 +289,8 @@ namespace Baird.Tests.NewUi
             var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
             opening.Frame();
             opening.Frame(); // its first frame on screen: its clock starts at 0
-            var cue = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLead).TotalSeconds;
+            var cue = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLeadOf("netflix")).TotalSeconds;
+            Assert.True(cue >= 3.95, $"cue at {cue}"); // after its closing ribbon (3.45–3.95), within its fade-out
             for (now = 0; now < cue - 0.01; now += 0.1) { opening.Frame(); await Wait(20); }
             now = cue - 0.001; // right up to the cue
             opening.Frame();
@@ -299,7 +299,7 @@ namespace Baird.Tests.NewUi
             Assert.Empty(page.RowTitles);
             Assert.False(page.Loaded.IsCompleted);
             now = cue;
-            opening.Frame(); // 0.6 s before the end it loads, under the opening's fade-out
+            opening.Frame(); // at the cue it loads, under the opening's fade-out
             await page.Loaded;
             Assert.Equal(1, source.Asked);
             Assert.True(HasOpening(page));
@@ -371,7 +371,7 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Warming_already_queued_waits_until_the_opening_is_nearly_over()
+        public async Task Warming_already_queued_waits_until_the_opening_ends()
         {
             double now = 0;
             var (rig, _) = Counted(page => page.OpeningClock = () => now);
@@ -388,14 +388,20 @@ namespace Baird.Tests.NewUi
             work.Submit(new[] { new WorkItem("home-warm", Rank.Page, _ => { Interlocked.Increment(ref ran); return Task.CompletedTask; }) }); // Home's warming, still queued
             opening.Frame();
             opening.Frame();
-            var cue = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLead).TotalSeconds;
-            now = cue - 0.001;
-            opening.Frame();
+            var cue = (ProviderOpening.DurationOf("netflix") - ProviderOpening.NearlyOverLeadOf("netflix")).TotalSeconds;
+            var end = ProviderOpening.DurationOf("netflix").TotalSeconds;
+            now = cue;
+            opening.Frame(); // nearly over: the page's own rows may build, but warming still waits
             await Wait(300);
+            Assert.True(opening.NearlyOver.IsCompleted);
             Assert.Equal(0, ran);
             Assert.Equal(WarmMode.Paused, gate.Mode);
-            now = cue;
-            opening.Frame(); // nearly over: the queue goes on at once
+            now = end - 0.001;
+            opening.Frame();
+            await Wait(100);
+            Assert.Equal(0, ran);
+            now = end;
+            opening.Frame(); // gone: the queue goes on at once
             await Wait(300);
             Assert.Equal(WarmMode.Run, gate.Mode);
             Assert.Equal(1, ran);
@@ -411,7 +417,7 @@ namespace Baird.Tests.NewUi
             var page = rig.Pages.Single();
             Assert.True(rig.Ctx.OpeningPlaying);
             Assert.True(page.OnAction(UiAction.Ok, false));
-            await Wait(50);
+            await Wait(300); // gone once its 0.15 s fade is over
             Assert.False(rig.Ctx.OpeningPlaying);
             rig.Window.Close();
         }
@@ -609,8 +615,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(300); // on screen (its page loads only at its very end, after the closing ribbon)
             Assert.True(HasOpening(page));
 
             rig.Ctx.Nav.Play(new VideoRef("test", "from the phone")); // the phone remote or Play on Baird, while the space enters
@@ -652,8 +657,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("netflix", "Netflix");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(300); // on screen (its page loads only at its very end, after the closing ribbon)
             Assert.True(HasOpening(page));
 
             // OK held down from Home: its repeats keep coming
@@ -662,6 +666,7 @@ namespace Baird.Tests.NewUi
             Assert.Single(rig.Ctx.Nav.State.Pages); // nothing opened
             Assert.False(HasOpening(page));
             Assert.Equal(1, rig.Sounds.Stopped);
+            await page.Loaded;
 
             Assert.True(page.OnAction(UiAction.Ok, false)); // a fresh press is the page's
             Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
@@ -715,6 +720,15 @@ namespace Baird.Tests.NewUi
             solo.Window.UpdateLayout();
             return solo;
         }
+
+        [Theory]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void The_page_is_cued_0_6_s_before_the_end_in_a_still_hold(string key) =>
+            Assert.Equal(TimeSpan.FromSeconds(0.6), ProviderOpening.NearlyOverLeadOf(key));
 
         [Fact]
         public void The_warp_maps_tightened_times_onto_the_longer_ones()
@@ -912,7 +926,7 @@ namespace Baird.Tests.NewUi
         {
             var solo = At("iplayer", 2.6);
             var o = solo.Opening;
-            Assert.Equal(1, o.Opacity); // the fade out is 4.5–4.8
+            Assert.Equal(1, o.Opacity); // the fade out is 2.9–3.2
             Assert.All(o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock"), b => Assert.Equal(0, b.Opacity));
             var triangle = Part<Avalonia.Controls.Shapes.Path>(o, "iplayerTriangle");
             Assert.Equal(1, triangle.Opacity);

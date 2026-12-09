@@ -40,8 +40,14 @@ namespace Baird.NewUi.Screens
 
         public OpeningStyle Style => _skin.Opening;
 
-        /// <summary>How long before its end the page behind may start its own work (it builds under the fade-out).</summary>
-        public static readonly TimeSpan NearlyOverLead = TimeSpan.FromSeconds(0.6);
+        /// <summary>
+        /// How long before its end the page behind may start its own rows (they build under the fade-out): 0.6 s, where each
+        /// opening holds still; Netflix moves until its closing ribbon is gone (3.95), so its page waits until then.
+        /// </summary>
+        public static TimeSpan NearlyOverLeadOf(string key) => key == "netflix" ? TimeSpan.FromSeconds(0.05) : TimeSpan.FromSeconds(0.6);
+
+        /// <summary>This one's <see cref="NearlyOverLeadOf"/>.</summary>
+        public TimeSpan NearlyOverLead => NearlyOverLeadOf(_skin.Key);
         /// <summary>
         /// Should no frame come (a headless or hidden top level), it starts on the wall clock once two waits this long pass in a
         /// row with no frame callback: the first wait may end only because a stall did (its timer runs late, after the stall), so
@@ -49,6 +55,7 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private static readonly TimeSpan FirstFrameWait = TimeSpan.FromSeconds(0.5);
         private readonly TaskCompletionSource _nearlyOver = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>The clock's time at OK, at its first frame and its last; NaN until then.</summary>
         private double _okAt = double.NaN, _start = double.NaN, _last = double.NaN;
         /// <summary>A frame callback has come (the frame it draws, t=0, is being laid out): the next one starts the clock.</summary>
@@ -64,6 +71,9 @@ namespace Baird.NewUi.Screens
         /// skipped or stopped.
         /// </summary>
         public Task NearlyOver => _nearlyOver.Task;
+
+        /// <summary>Done once it's gone, however it ended (its end, a skip's fade, or <see cref="Stop"/>): background work may go on.</summary>
+        public Task Gone => _gone.Task;
 
         /// <summary>When OK was pressed, on <see cref="Clock"/>'s scale (null: when it's played); for the log's start delay.</summary>
         internal double? OkAt { get; set; }
@@ -1184,6 +1194,7 @@ namespace Baird.NewUi.Screens
         {
             StopSound();
             _nearlyOver.TrySetResult();
+            _gone.TrySetResult();
             if (_over) return;
             _over = true;
             _playing = false;
