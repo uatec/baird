@@ -242,6 +242,7 @@ namespace Baird.NewUi.Shell
                     var v = leaving.View;
                     Motion.Exit(v, 0, popped ? 14 : 0, () => { if (_shownPage == null || !ReferenceEquals(_pages.GetValueOrDefault(_shownPage), leaving)) _pageHost.Children.Remove(v); }); // no page (at the video, on a place): nothing to keep
                     if (popped) { leaving.Destroy(); _pages.Remove(_shownPage!); }
+                    else leaving.OnHide();
                 }
                 _shownPage = page;
             }

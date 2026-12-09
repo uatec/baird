@@ -646,6 +646,13 @@ namespace Baird.NewUi.Screens
             _pictureSwap = null;
         }
 
+        /// <summary>Covered (a video started from the phone or Play on Baird, a page opened over it): the opening, if it's still going, ends with its sound.</summary>
+        public void OnHide()
+        {
+            _opening = null;
+            _played?.Stop();
+        }
+
         public void OnShow()
         {
             if (!_shown && !Scoped) PlayOpening(); // entered from Home: a brand page is the same space, a return isn't an entry

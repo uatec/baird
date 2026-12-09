@@ -313,6 +313,97 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task The_page_going_mid_opening_ends_it_once()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("prime", "Prime Video");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
+            await Wait(300); // mid-opening
+            Assert.Equal(0, rig.Sounds.Stopped);
+
+            page.Destroy();
+            Assert.Equal(1, rig.Sounds.Stopped); // at once
+            Assert.False(HasOpening(page));
+            var time = opening.Time;
+            await Wait(100);
+            opening.Frame(); // a frame after it's gone draws nothing
+            Assert.Equal(time, opening.Time);
+            page.Destroy(); // going twice stops nothing more
+            await Wait((int)ProviderOpening.DurationOf("prime").TotalMilliseconds); // nor does its wall-clock end
+            Assert.Equal(1, rig.Sounds.Stopped);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Stopped_mid_opening_it_ends_once()
+        {
+            var solo = new Solo("disney");
+            solo.Play();
+            solo.Now = 1.2;
+            solo.Opening.Frame();
+            solo.Opening.Stop();
+            Assert.Equal(1, solo.Sounds.Stopped);
+            Assert.Equal(1, solo.Ended);
+            Assert.DoesNotContain(solo.Opening, solo.Host.Children);
+
+            solo.Now = 2;
+            solo.Opening.Frame(); // a no-op now
+            Assert.Equal(1.2, solo.Opening.Time, 6);
+            solo.Opening.Stop();
+            solo.Opening.Skip();
+            Assert.Equal(1, solo.Ended);
+            Assert.Equal(1, solo.Sounds.Stopped);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_video_started_mid_opening_ends_it_and_its_sound()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+
+            rig.Ctx.Nav.Play(new VideoRef("test", "from the phone")); // the phone remote or Play on Baird, while the space enters
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, rig.Sounds.Stopped); // the ta-dum doesn't play over the video
+            Assert.False(HasOpening(page));
+
+            rig.Ctx.Nav.Back(); // back to the space: no second opening, nothing more stopped
+            await Wait(100);
+            Assert.Same(page, rig.Pages.Single());
+            Assert.False(HasOpening(page));
+            Assert.Single(rig.Sounds.Played);
+            Assert.Equal(1, rig.Sounds.Stopped);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_opened_over_it_mid_opening_ends_it()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+
+            rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor"));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, rig.Sounds.Stopped);
+            Assert.False(HasOpening(page));
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
         public async Task A_held_key_skips_once()
         {
             var rig = Shell();
@@ -459,6 +550,20 @@ namespace Baird.Tests.NewUi
 
         private static Avalonia.Media.Color ColourOf(Avalonia.Media.IBrush? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
 
+        /// <summary>How opaque a part is drawn: hidden is 0, else its opacity × its paint's (the parts that fade by their brush).</summary>
+        private static double Seen(Control c)
+        {
+            if (!c.IsVisible) return 0;
+            var brush = c switch
+            {
+                Avalonia.Controls.Shapes.Shape s => s.Stroke ?? s.Fill,
+                Border b => b.Background,
+                Panel p => p.Background,
+                _ => null,
+            };
+            return c.Opacity * (brush?.Opacity ?? 1);
+        }
+
         [AvaloniaFact]
         public void Iplayer_at_0_5_shows_white_bbc_blocks()
         {
@@ -544,20 +649,6 @@ namespace Baird.Tests.NewUi
         }
 
         private static readonly string[] Channel4Colours = { "#1F3A93", "#7B2CBF", "#F4C20D", "#8ECAE6", "#E63946", "#2EC4B6" };
-
-        /// <summary>How opaque a part is drawn: hidden is 0, else its opacity × its paint's (the parts that fade by their brush).</summary>
-        private static double Seen(Control c)
-        {
-            if (!c.IsVisible) return 0;
-            var brush = c switch
-            {
-                Avalonia.Controls.Shapes.Shape s => s.Stroke ?? s.Fill,
-                Border b => b.Background,
-                Panel p => p.Background,
-                _ => null,
-            };
-            return c.Opacity * (brush?.Opacity ?? 1);
-        }
 
         [AvaloniaFact]
         public void Channel4_at_1_0_shows_four_coloured_blocks()
