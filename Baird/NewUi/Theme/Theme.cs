@@ -49,6 +49,10 @@ namespace Baird.NewUi.Theme
         public static readonly TimeSpan Fast = TimeSpan.FromMilliseconds(220);
         public static readonly TimeSpan Med = TimeSpan.FromMilliseconds(420);
         public static readonly TimeSpan Slow = TimeSpan.FromMilliseconds(600);
+        // Reads as CSS's "ease" (cubic-bezier(.25,.1,.25,1)), but Avalonia 11.3's SplineEasing(x1, y1, x2, y2) constructor
+        // stores y2 as y1, so this is effectively cubic-bezier(.25,1,.25,1): a strong ease-out (X1, Y1, X2, Y2 read back
+        // .25, 1, .25, 1). The app's motion was tuned against that curve, so it stays as it is (owner's decision).
+        // ProviderOpening's CSS curves use CubicBezier (a SplineEasing built from a KeySpline), which honours all four.
         public static readonly Easing Ease = new SplineEasing(0.25, 0.1, 0.25, 1);
 
         public const double FocusLift = 1.12;
