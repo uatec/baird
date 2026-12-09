@@ -422,45 +422,67 @@ if host:
     write(speaker_path, {
         "enabled": True, "username": "*", "prefix": f"{host}/32", "streaming": ["basic"], "profile": [PROFILE],
         "webui": False, "admin": False, "dvr": [], "comment": "Baird: the Sonos may stream radio"})
-else:
-    if os.path.exists(speaker_path):
-        os.remove(speaker_path)
-    for path in sorted(glob.glob(f"{d}/accesscontrol/*")):
-        if path.endswith(".baird-tmp"):
-            continue
-        try:
-            e = json.load(open(path))
-        except (ValueError, OSError):
-            continue
-        if e.get("username") == "*" and "profile" in e and PROFILE not in e["profile"]:
-            e["profile"].append(PROFILE)
-            write(path, e)
+elif os.path.exists(speaker_path):
+    os.remove(speaker_path)
+
+# The `*` entry (any address) lists the radio profile only when there is no speaker address to restrict it to.
+for path in sorted(glob.glob(f"{d}/accesscontrol/*")):
+    if path.endswith(".baird-tmp") or path == speaker_path:
+        continue
+    try:
+        e = json.load(open(path))
+    except (ValueError, OSError):
+        continue
+    if e.get("username") != "*" or "profile" not in e:
+        continue
+    if host and PROFILE in e["profile"]:
+        e["profile"] = [x for x in e["profile"] if x != PROFILE]
+        write(path, e)
+    elif not host and PROFILE not in e["profile"]:
+        e["profile"].append(PROFILE)
+        write(path, e)
 TVH_PY
 }
 
 TVH_DIR="/var/lib/tvheadend"
 if [ -d "$TVH_DIR" ] && command -v systemctl >/dev/null 2>&1; then
     # config.ini mixes key=value and [Section] lines, so read the one key rather than source it.
-    TVH_CONFIG_HOME="$(getent passwd "${TARGET_USER:-}" 2>/dev/null | cut -d: -f6)"
     SONOS_HOST_VALUE=""
-    if [ -n "$TVH_CONFIG_HOME" ] && [ -f "$TVH_CONFIG_HOME/.baird/config.ini" ]; then
-        SONOS_HOST_VALUE="$(sed -n 's/^[[:space:]]*SONOS_HOST[[:space:]]*=[[:space:]]*//p' "$TVH_CONFIG_HOME/.baird/config.ini" | head -n1 | tr -d '[:space:]"'"'")"
+    if [ -z "${TARGET_USER:-}" ] || [ "$TARGET_USER" = "root" ]; then
+        echo "[Radio] WARNING: no sudo user; SONOS_HOST was not read, so the radio profile is allowed for any address."
+    else
+        TVH_CONFIG_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+        if [ -f "$TVH_CONFIG_HOME/.baird/config.ini" ]; then
+            SONOS_HOST_VALUE="$(sed -n 's/^[[:space:]]*SONOS_HOST[[:space:]]*=[[:space:]]*//p' "$TVH_CONFIG_HOME/.baird/config.ini" | head -n1 | sed 's/#.*//' | tr -d '[:space:]"'"'")"
+        fi
+        if [ -n "$SONOS_HOST_VALUE" ] && ! printf '%s\n' "$SONOS_HOST_VALUE" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+            echo "[Radio] SONOS_HOST must be an IP address (got '$SONOS_HOST_VALUE'); allowing the radio profile for any address instead."
+            SONOS_HOST_VALUE=""
+        fi
     fi
+    # TvHeadend rewrites its config when it exits, so write only while it is really stopped, and never leave it down.
+    TVH_WAS_ACTIVE=0
+    if systemctl is-active --quiet tvheadend; then TVH_WAS_ACTIVE=1; fi
     echo "[Radio] Writing the AAC-LC radio profile for the Sonos (stopping tvheadend briefly)..."
-    systemctl stop tvheadend || true
-    if baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE"; then
+    if [ "$TVH_WAS_ACTIVE" = 1 ] && ! systemctl stop tvheadend; then
+        echo "[Radio] WARNING: could not stop tvheadend; the radio profile was not written."
+    elif (
+        set -e
+        baird_tvheadend_radio_profiles "$TVH_DIR" "$SONOS_HOST_VALUE"
         # Same owner/group as the files TvHeadend already keeps there.
-        TVH_OWNER="$(stat -c '%U:%G' "$TVH_DIR")"
-        chown -R "$TVH_OWNER" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol"
+        chown -R "$(stat -c '%U:%G' "$TVH_DIR")" "$TVH_DIR/codec" "$TVH_DIR/profile" "$TVH_DIR/accesscontrol"
+    ); then
         if [ -n "$SONOS_HOST_VALUE" ]; then
             echo "[Radio] Only $SONOS_HOST_VALUE may stream the radio profile."
         else
-            echo "[Radio] SONOS_HOST not set in ~/.baird/config.ini; the profile is allowed for the '*' access entry."
+            echo "[Radio] SONOS_HOST not set; the radio profile is allowed for the '*' access entry."
         fi
     else
-        echo "[Radio] ERROR: could not write the TvHeadend radio profile."
+        echo "[Radio] WARNING: could not write the TvHeadend radio profile."
     fi
-    systemctl start tvheadend || echo "[Radio] ERROR: tvheadend did not start."
+    if [ "$TVH_WAS_ACTIVE" = 1 ]; then
+        systemctl start tvheadend || echo "[Radio] WARNING: tvheadend did not start."
+    fi
 else
     echo "[Radio] TvHeadend not installed here; skipping the Sonos radio profile."
 fi
