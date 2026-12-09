@@ -28,6 +28,8 @@ namespace Baird.NewUi.Screens
         private readonly ProviderSkin _skin;
         private readonly ISoundPlayer? _sounds;
         private readonly List<IDisposable> _timers = new();
+        /// <summary>The pictures it decoded for itself (wordmarks, glows): freed once it's gone.</summary>
+        private readonly List<Bitmap> _bitmaps = new();
         private Action? _ended;
         private bool _built, _playing, _over;
         /// <summary>Its sound while it may still be playing (it ends with the picture, however that ends).</summary>
@@ -962,7 +964,9 @@ namespace Baird.NewUi.Screens
             try
             {
                 using var stream = AssetLoader.Open(uri);
-                return new Bitmap(stream);
+                var bitmap = new Bitmap(stream);
+                _bitmaps.Add(bitmap);
+                return bitmap;
             }
             catch (Exception ex) { Console.WriteLine($"[Opening] {_skin.Key} {uri}: {ex.Message}"); return null; }
         }
@@ -982,6 +986,8 @@ namespace Baird.NewUi.Screens
             Cancel();
             Transitions = null;
             (Parent as Panel)?.Children.Remove(this);
+            foreach (var bitmap in _bitmaps) bitmap.Dispose(); // off screen now: nothing draws them again
+            _bitmaps.Clear();
             _ended?.Invoke();
         }
 
