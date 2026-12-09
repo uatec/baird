@@ -469,12 +469,12 @@ namespace Baird.NewUi.Screens
             var panel = new StackPanel { Width = 440, Spacing = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 40, 0, 0) };
             string kind = h.Kind switch
             {
-                HitKind.Channel => $"Channel {c.Channel?.Number}",
+                HitKind.Channel => c.Channel?.Number is null or "" or "0" ? "Radio" : $"Channel {c.Channel.Number}",
                 HitKind.Listing => "On TV",
                 _ => h.Title?.Kind switch { TitleKind.Series => "Series", TitleKind.Episode => "Episode", _ => "Film" },
             };
             panel.Children.Add(new TextBlock { Text = kind, FontSize = T.Small, FontWeight = FontWeight.SemiBold, Foreground = c.Badge == "live" ? T.Live : T.Text2 });
-            var where = h.Kind == HitKind.Channel ? c.Programme is { } p ? $"Now: {p.Title}" : "No programme information" : h.Title?.Where ?? c.Sublabel;
+            var where = h.Kind == HitKind.Channel ? c.Programme is { } p ? $"Now: {p.Title}" : c.Channel?.IsRadio == true && c.Sublabel is { } rs ? rs : "No programme information" : h.Title?.Where ?? c.Sublabel;
             if (where != null) panel.Children.Add(new TextBlock { Text = where, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap });
             if (c.Synopsis is { Length: > 0 } syn) panel.Children.Add(new TextBlock { Text = syn, FontSize = T.Small, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap, MaxLines = 4, TextTrimming = TextTrimming.WordEllipsis });
             return panel;

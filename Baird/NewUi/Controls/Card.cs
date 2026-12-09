@@ -301,6 +301,7 @@ namespace Baird.NewUi.Controls
         private Border? Badge(HomeCard data) => data.Badge switch
         {
             "live" => Pill("● Live", T.Live, T.Text, HorizontalAlignment.Left),
+            "radio" => Pill("Radio", T.Pill, T.Text, HorizontalAlignment.Left),
             "playing" => Pill(data.Kind == CardKind.Channel ? "● Live · Now playing" : "▶ Now playing", data.Kind == CardKind.Channel ? T.Live : T.FocusFill, data.Kind == CardKind.Channel ? T.Text : T.FocusInk, HorizontalAlignment.Left),
             "get" => Pill("⤓ Request", T.FocusFill, T.FocusInk, HorizontalAlignment.Right),
             "requested" => Pill("Requested", T.Waiting, T.FocusInk, HorizontalAlignment.Right),

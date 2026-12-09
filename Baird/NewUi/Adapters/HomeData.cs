@@ -209,7 +209,7 @@ namespace Baird.NewUi.Adapters
             var channel = new Channel(m.Id, m.ChannelNumber ?? "", m.Name, string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl, m.StreamUrl, m.IsRadio, m.SonosUrl);
             var p = await CurrentProgrammeAsync(m.Id).ConfigureAwait(false);
             var label = channel.Label;
-            return new HomeCard(CardKind.Channel, m.Id, label, p?.Title, channel.LogoUrl, null, "live", "TV", PlayVia.Mpv, channel.StreamUrl, Channel: channel, Programme: p, Synopsis: p?.Synopsis);
+            return new HomeCard(CardKind.Channel, m.Id, label, p?.Title ?? (channel.IsRadio ? "Radio" : null), channel.LogoUrl, null, channel.IsRadio ? "radio" : "live", "TV", PlayVia.Mpv, channel.StreamUrl, Channel: channel, Programme: p, Synopsis: p?.Synopsis);
         }
 
         /// <summary>Live channels in channel-number order, each with what's on now (when the guide answers in time).</summary>
@@ -223,7 +223,7 @@ namespace Baird.NewUi.Adapters
             return LastOnNow = channels.Select((c, k) =>
             {
                 var p = programmes[k];
-                return new HomeCard(CardKind.Channel, c.Id, c.Label, p?.Title, c.LogoUrl, p?.ProgressAt(now), "live",
+                return new HomeCard(CardKind.Channel, c.Id, c.Label, p?.Title ?? (c.IsRadio ? "Radio" : null), c.LogoUrl, p?.ProgressAt(now), c.IsRadio ? "radio" : "live",
                     "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
             }).ToList();
         }

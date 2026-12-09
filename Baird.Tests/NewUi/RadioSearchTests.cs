@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Baird.Models;
+using Baird.NewUi.Adapters;
+using Baird.NewUi.Model;
+using Baird.Services;
+using Baird.ViewModels;
+using Xunit;
+
+namespace Baird.Tests.NewUi
+{
+    public class RadioSearchTests
+    {
+        private static readonly DateTimeOffset Now = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+
+        private static MediaItemViewModel Station(string id, string name, string country = "UK") => new(new MediaItemData
+        {
+            Id = id, Name = name, Details = country, ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = "", Source = "Radio",
+            StreamUrl = "http://radio/" + id, IsRadio = true,
+        });
+
+        private static MediaItemViewModel Tvh(string id, string name, string number) => new(new MediaItemData
+        {
+            Id = id, Name = name, Details = "", ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = number, Source = "TV",
+            StreamUrl = "http://tvh/" + id, IsRadio = true,
+        });
+
+        private static List<SearchHit> Channels(SearchResults r) =>
+            new[] { r.Top }.Where(h => h != null).Select(h => h!).Concat(r.Channels).Where(h => h.Kind == HitKind.Channel).ToList();
+
+        private static SearchResults Assemble(string q, IEnumerable<MediaItemViewModel> library, params Channel[] channels) =>
+            CatalogueSearch.Assemble(q, library, Array.Empty<JellyseerrSearchResult>(), Array.Empty<(Channel, Programme)>(), channels, Now);
+
+        [Fact]
+        public void Internet_twin_of_a_freesat_channel_is_dropped()
+        {
+            var tvh = new Channel("tvh1", "750", "UK - Classic FM", null, "http://tvh/tvh1", true);
+            var hits = Channels(Assemble("classic", new[] { Tvh("tvh1", "UK - Classic FM", "750"), Station("radio:classic", "Classic FM") }, tvh));
+            Assert.Single(hits);
+            Assert.Equal("tvh1", hits[0].Card.Id);
+        }
+
+        [Fact]
+        public void Numberless_radio_station_is_a_channel_hit()
+        {
+            var hits = Channels(Assemble("kiss", new[] { Station("radio:kiss", "Kiss") }));
+            var card = Assert.Single(hits).Card;
+            Assert.Equal("Kiss", card.Label);
+            Assert.Equal(CardKind.Channel, card.Kind);
+            Assert.True(card.Channel!.IsRadio);
+        }
+
+        [Fact]
+        public void Gb_order_from_the_provider_is_kept_among_equal_scores()
+        {
+            var hits = Channels(Assemble("zzz", new[] { Station("radio:a", "Alpha"), Station("radio:b", "Bravo"), Station("radio:c", "Charlie") }));
+            Assert.Equal(new[] { "radio:a", "radio:b", "radio:c" }, hits.Select(h => h.Card.Id));
+        }
+
+        [Fact]
+        public void Station_card_has_a_radio_pill_and_country()
+        {
+            var hits = Channels(Assemble("zzz", new[] { Station("radio:a", "Alpha", "Germany") }));
+            var card = Assert.Single(hits).Card;
+            Assert.Equal("radio", card.Badge);
+            Assert.Equal("Radio · Germany", card.Sublabel);
+        }
+
+        [Fact]
+        public void Freesat_radio_card_is_a_radio_pill_and_a_tv_channel_keeps_live()
+        {
+            var r = new Channel("r4", "704", "UK - BBC R4", null, "http://tvh/r4", true);
+            var tv = new Channel("bbc1", "101", "BBC One", null, "http://tvh/bbc1");
+            Assert.Equal("radio", CatalogueSearch.ChannelCard(r, null, Now).Badge);
+            Assert.Equal("live", CatalogueSearch.ChannelCard(tv, null, Now).Badge);
+        }
+
+        [Fact]
+        public void The_programme_title_wins_the_sub_line()
+        {
+            var r = new Channel("r4", "704", "UK - BBC R4", null, "http://tvh/r4", true);
+            var p = new Programme("p", "r4", "Today", null, "", Now.AddMinutes(-5), Now.AddMinutes(55));
+            Assert.Equal("Today", CatalogueSearch.ChannelCard(r, p, Now, "UK").Sublabel);
+        }
+    }
+}

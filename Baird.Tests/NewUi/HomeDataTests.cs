@@ -174,6 +174,29 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Station_tile_in_home_rows_says_radio()
+        {
+            var providers = new List<IMediaProvider> { new Baird.Tests.Mocks.MockMediaProvider("P", new[]
+            {
+                Item("radio:kiss", "Kiss", live: true, number: "", source: "Radio") with { Type = MediaType.Channel, IsRadio = true },
+                Item("r4", "UK - BBC R4", live: true, number: "704", source: "TV") with { Type = MediaType.Channel, IsRadio = true },
+            }) };
+            var history = new History();
+            history.Items.Add(new HistoryItem { Id = "radio:kiss", LastPosition = TimeSpan.Zero, Duration = TimeSpan.Zero, LastWatched = DateTime.Now });
+            var data = new DataService(providers, history, new Watchlist(), new MediaItemCache(), new MockMediaDataCache());
+            var home = new HomeData(data, new MockEpgService(), new Seerr());
+
+            var onNow = await home.OnNowAsync(DateTimeOffset.UtcNow);
+            var tile = Assert.Single(onNow);
+            Assert.Equal("radio", tile.Badge);
+            Assert.Equal("Radio", tile.Sublabel);
+
+            var cont = (await home.UpNextAsync()).Single(c => c.Id == "radio:kiss");
+            Assert.Equal("radio", cont.Badge);
+            Assert.Equal("Radio", cont.Sublabel);
+        }
+
+        [Fact]
         public async Task Home_loads_with_a_failing_provider()
         {
             var (home, _, _, _) = Build(withFailing: true);
