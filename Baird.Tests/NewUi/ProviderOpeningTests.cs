@@ -272,9 +272,46 @@ namespace Baird.Tests.NewUi
             Assert.Empty(lines); // nothing until it's over
             Step(duration - t + 0.004); // the last frame, past the end
             Assert.Equal(1, solo.Ended);
-            Assert.Equal($"[Opening] netflix: {frames} frames in {t.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} s, slowest 120 ms, 2 over 25 ms, started 50 ms after OK", Assert.Single(lines));
+            Assert.Equal(2, lines.Count);
+            Assert.Equal($"[Opening] netflix: {frames} frames in {t.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} s, slowest 120 ms, 2 over 25 ms, started 50 ms after OK", lines[0]);
+            Assert.Equal("[Opening] netflix slow: 0.06s/40ms, 0.19s/120ms", lines[1]); // where: the opening's time at each slow frame, and its gap
             solo.Opening.Stop();
-            Assert.Single(lines); // once per run
+            Assert.Equal(2, lines.Count); // once per run
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_slow_frames_listed_are_only_those_over_25_ms_and_at_most_30()
+        {
+            var solo = new Solo("prime");
+            var lines = new List<string>();
+            solo.Opening.Log = lines.Add;
+            solo.Start(); // its clock starts at 0
+            double t = 0;
+            void Step(double gap) { t += gap; solo.Now = t; solo.Opening.Frame(); }
+            Step(0.020); // under 25 ms: not listed
+            for (var i = 0; i < 40; i++) { Step(0.030); Step(0.016); } // 40 slow frames
+            while (t < solo.Opening.Duration.TotalSeconds) Step(0.016);
+            Assert.Equal(1, solo.Ended);
+            Assert.Contains("40 over 25 ms", lines[0]); // all counted
+            var listed = lines[1]["[Opening] prime slow: ".Length..].Split(", ");
+            Assert.StartsWith("[Opening] prime slow: ", lines[1]);
+            Assert.Equal(ProviderOpening.SlowListed, listed.Length); // the first 30 listed
+            Assert.Equal("0.05s/30ms", listed[0]); // 0.020 + 0.030
+            Assert.All(listed, entry => Assert.EndsWith("s/30ms", entry));
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void A_smooth_run_logs_no_slow_frames()
+        {
+            var solo = new Solo("iplayer");
+            var lines = new List<string>();
+            solo.Opening.Log = lines.Add;
+            solo.Start();
+            double t = 0;
+            while (t < solo.Opening.Duration.TotalSeconds) { t += 0.016; solo.Now = t; solo.Opening.Frame(); }
+            Assert.Equal("[Opening] iplayer slow: none", lines[1]);
             solo.Window.Close();
         }
 

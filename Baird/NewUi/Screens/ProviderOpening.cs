@@ -64,6 +64,10 @@ namespace Baird.NewUi.Screens
         private int _callbacks;
         private int _frames, _slowFrames;
         private double _slowest;
+        /// <summary>The most slow frames whose time and gap the run's log lists (the rest are only counted).</summary>
+        internal const int SlowListed = 30;
+        /// <summary>Each listed slow frame's opening time and its gap, in seconds: filled in place, nothing allocated per frame.</summary>
+        private readonly double[] _slowAt = new double[SlowListed], _slowGap = new double[SlowListed];
         private bool _wallClock;
 
         /// <summary>
@@ -232,8 +236,12 @@ namespace Baird.NewUi.Screens
             _last = now;
             _frames++;
             if (gap > _slowest) _slowest = gap;
-            if (gap > 0.025) _slowFrames++;
             var t = now - _start;
+            if (gap > 0.025)
+            {
+                if (_slowFrames < SlowListed) { _slowAt[_slowFrames] = t; _slowGap[_slowFrames] = gap; }
+                _slowFrames++;
+            }
             if (t >= Duration.TotalSeconds - NearlyOverLead.TotalSeconds) _nearlyOver.TrySetResult();
             if (t >= Duration.TotalSeconds) Finish();
             else Seek(t);
@@ -1199,14 +1207,35 @@ namespace Baird.NewUi.Screens
             _over = true;
             _playing = false;
             Cancel();
-            if (!double.IsNaN(_start)) Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "[Opening] {0}: {1} frames in {2:0.00} s, slowest {3:0} ms, {4} over 25 ms, started {5:0} ms after OK",
-                _skin.Key, _frames, _last - _start, _slowest * 1000, _slowFrames, (_start - _okAt) * 1000));
+            if (!double.IsNaN(_start))
+            {
+                Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "[Opening] {0}: {1} frames in {2:0.00} s, slowest {3:0} ms, {4} over 25 ms, started {5:0} ms after OK",
+                    _skin.Key, _frames, _last - _start, _slowest * 1000, _slowFrames, (_start - _okAt) * 1000));
+                Log(SlowLine());
+            }
             Transitions = null;
             (Parent as Panel)?.Children.Remove(this);
             foreach (var bitmap in _bitmaps) bitmap.Dispose(); // off screen now: nothing draws them again
             _bitmaps.Clear();
             _ended?.Invoke();
+        }
+
+        /// <summary>
+        /// Where its frames were slow: "[Opening] key slow: 1.23s/45ms, …", each frame gap over 25 ms at the opening's time it
+        /// drew (the first <see cref="SlowListed"/>; "none" if there were none).
+        /// </summary>
+        private string SlowLine()
+        {
+            var line = new System.Text.StringBuilder("[Opening] ").Append(_skin.Key).Append(" slow: ");
+            var listed = Math.Min(_slowFrames, SlowListed);
+            if (listed == 0) line.Append("none");
+            for (var i = 0; i < listed; i++)
+            {
+                if (i > 0) line.Append(", ");
+                line.Append(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.00}s/{1:0}ms", _slowAt[i], _slowGap[i] * 1000));
+            }
+            return line.ToString();
         }
 
         private sealed class Disposer(Action dispose) : IDisposable
