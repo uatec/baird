@@ -362,6 +362,9 @@ namespace Baird.NewUi.Remote
         /// Now playing's details and which of its buttons the TV offers, for the pushed state (any thread; reads one snapshot); null when
         /// nothing plays or there is no source. Its ref is the one a play reply named as started.
         /// </summary>
+        /// <summary>Now playing's line for a channel: "Channel 4 · 104", or just "Kiss" for a station with no number.</summary>
+        public static string LiveSubtitle(Channel channel) => channel.Number is "" or "0" ? channel.Name : $"{channel.Name} · {channel.Number}";
+
         public NowPlayingInfo? NowPlayingOf()
         {
             if (_nowPlaying?.Snapshot is not { } s) return null;
@@ -370,7 +373,7 @@ namespace Baird.NewUi.Remote
             if (s.IsLive)
             {
                 var channel = card.Channel;
-                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, channel != null ? $"{channel.Name} · {channel.Number}" : null,
+                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, channel != null ? LiveSubtitle(channel) : null,
                     Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name,
                     ListenOn: s.ListenOn);
             }

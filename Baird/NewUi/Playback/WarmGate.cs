@@ -36,9 +36,10 @@ namespace Baird.NewUi.Playback
         /// <summary>
         /// The gate's "playing" input: something is playing or loading, and not paused. A stream that is loading (a channel change) counts:
         /// it is when the player is busiest, so warming goes Slow rather than Run. A paused video does not (nothing to disturb).
-        /// Only the gate reads it this way; elsewhere loading is not playing.
+        /// Only the gate reads it this way; elsewhere loading is not playing. On the Sonos the speaker fetches the stream and mpv is
+        /// stopped, so the Pi has nothing to disturb: not playing.
         /// </summary>
-        public static bool BusyPlaying(bool current, bool paused, bool loading) => current && (loading || !paused);
+        public static bool BusyPlaying(bool current, bool paused, bool loading, bool onSonos = false) => current && !onSonos && (loading || !paused);
 
         public WarmMode Mode
         {

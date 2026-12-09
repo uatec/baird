@@ -104,9 +104,10 @@ namespace Baird.NewUi
                 total => gateInputs.Drops = total);   // read on mpv's command thread; skips a tick while one is pending, never throws
             sampler.Tick += (_, _) =>
             {
-                var playing = playback.Current != null && !playback.IsPaused && !playback.IsLoading;
+                // On the Sonos the speaker plays it: mpv is stopped and the Pi is idle, so background work runs as if nothing played.
+                var playing = playback.Current != null && !playback.IsPaused && !playback.IsLoading && playback.Output != AudioOutput.Sonos;
                 // A stream loading (a channel change) is the player's busiest moment: the gate reads it as playing (Slow), never Run.
-                gateInputs.Playing = WarmGate.BusyPlaying(playback.Current != null, playback.IsPaused, playback.IsLoading);
+                gateInputs.Playing = WarmGate.BusyPlaying(playback.Current != null, playback.IsPaused, playback.IsLoading, playback.Output == AudioOutput.Sonos);
                 // Full-screen playback with Home closed: only the video on screen (no page or overlay over it).
                 gateInputs.FullScreen = WarmGate.IsFullScreenPlayback(playing, nav.State.AtVideo, nav.State.Overlay != null, nav.State.Pages.Count);
                 if (playing && router.ActiveBrowser == null) _ = avSampler.TickAsync();

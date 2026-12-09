@@ -651,6 +651,9 @@ namespace Baird.NewUi.Screens
             _ => null,
         };
 
+        /// <summary>What the watchlist toast calls a card: a channel by its name ("BBC Radio 2", not "702  BBC Radio 2").</summary>
+        public static string WatchlistName(HomeCard card) => card.Kind == CardKind.Channel && card.Channel is { } ch ? ch.Name : card.Label;
+
         /// <summary>What an action does on the TV (<see cref="Adapters.CardActions"/> decides which there are).</summary>
         private Action Run(Adapters.CardAction a)
         {
@@ -685,7 +688,8 @@ namespace Baird.NewUi.Screens
                 Adapters.CardActionKind.Watchlist => async () =>
                 {
                     var now = await ctx.Shows!.ToggleWatchlistAsync(Adapters.ShowData.FromCard(card));
-                    ctx.Toast(now ? $"{card.Label} is in your watchlist." : $"{card.Label} is off your watchlist.");
+                    var name = WatchlistName(card);
+                    ctx.Toast(now ? $"{name} is in your watchlist." : $"{name} is off your watchlist.");
                 }
                 ,
                 Adapters.CardActionKind.Discard => () => ConfirmDiscard(ctx, ctx.Deleter!, card),

@@ -29,10 +29,9 @@ namespace Baird.Services.Sonos
                 Console.WriteLine($"[Sonos] found {room} at {host}");
                 return new SonosSpeaker(host, room);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // Said once by SonosFinder, not at every look.
-                _ = ex;
                 return null;
             }
         }

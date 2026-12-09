@@ -33,6 +33,15 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void Entry_with_no_tags_list_is_a_tv_channel()
+        {
+            var e = Entry(); e.Tags = null!; // TvHeadend sent "tags": null
+            var item = ToItem(e);
+            Assert.False(item.IsRadio);
+            Assert.Equal("702", item.ChannelNumber);
+        }
+
+        [Fact]
         public void SonosUrl_never_carries_credentials()
         {
             var url = TvHeadendService.SonosUrlFor("http://user:pw@tvh:9981/", "u1");

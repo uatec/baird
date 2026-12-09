@@ -59,6 +59,8 @@ namespace Baird.Tests.NewUi
             Assert.Equal(WarmMode.Run, i.Gate().Mode);
             Assert.False(WarmGate.BusyPlaying(current: false, paused: false, loading: false));
             Assert.True(WarmGate.BusyPlaying(current: true, paused: false, loading: false));
+            Assert.False(WarmGate.BusyPlaying(current: true, paused: false, loading: false, onSonos: true)); // the speaker plays it, not the Pi
+            Assert.False(WarmGate.BusyPlaying(current: true, paused: false, loading: true, onSonos: true));
         }
 
         [Fact]

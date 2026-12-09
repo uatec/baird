@@ -162,7 +162,7 @@ namespace Baird.Services
 
         internal static MediaItemData ToItem(TvHeadendEntry e, ISet<string> radioTagIds, string baseUrl, string streamUrl, string imageUrl)
         {
-            var isRadio = e.Tags.Any(radioTagIds.Contains);
+            var isRadio = (e.Tags ?? []).Any(radioTagIds.Contains); // a channel with no tags list is still a channel
             return new MediaItemData
             {
                 Id = e.Uuid,
