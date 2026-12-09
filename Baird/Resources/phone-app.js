@@ -244,6 +244,27 @@
   const HOLD_MS = 500, HOLD_SLOP_PX = 10;
   let holdId = 0, holdItem = null;
 
+  /**
+   * A haptic tick. Android: the vibration API. iPhone (iOS 18+): Safari has no vibration API, but toggling a switch-style checkbox
+   * gives the system's own tick, so a hidden one is toggled by clicking its label.
+   */
+  let tickLabel = null;
+  function tick() {
+    if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} return; }
+    if (!tickLabel) {
+      tickLabel = document.createElement("label");
+      tickLabel.setAttribute("aria-hidden", "true");
+      tickLabel.style.cssText = "position:fixed;left:-100px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("switch", "");
+      box.tabIndex = -1;
+      tickLabel.appendChild(box);
+      document.body.appendChild(tickLabel);
+    }
+    try { tickLabel.click(); } catch (_) {}
+  }
+
   function holdable(node, item) {
     let timer = 0, x = 0, y = 0;
     const cancel = () => { clearTimeout(timer); timer = 0; };
@@ -254,7 +275,7 @@
       timer = setTimeout(() => {
         timer = 0;
         node._heldAt = Date.now();
-        if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
+        tick();
         openHold(item);
       }, HOLD_MS);
     });
