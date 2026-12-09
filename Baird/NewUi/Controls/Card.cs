@@ -62,7 +62,6 @@ namespace Baird.NewUi.Controls
         private int _rank;
         private readonly TextBlock? _pillText;
         private bool _selected;
-        private readonly bool _fallbackTitle;
         private readonly Border _fallback = new();
         private readonly ArtImage _picture = new();
         private readonly Border _stillShade = new() { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#99000000"), 0), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) } } };
@@ -104,13 +103,12 @@ namespace Baird.NewUi.Controls
         /// <summary>A pill that's the chosen one (its card's badge is "selected"): outlined and lettered in the accent.</summary>
         public bool Selected => _selected;
 
-        public Card(HomeCard data, CardShape shape, Size? customSize = null, bool fallbackTitle = true, TileStyle? style = null, SpaceLook? look = null)
+        public Card(HomeCard data, CardShape shape, Size? customSize = null, TileStyle? style = null, SpaceLook? look = null)
         {
             Data = data;
             _shape = shape;
             _style = style;
             _look = look;
-            _fallbackTitle = fallbackTitle;
             var size = _size = customSize ?? SizeOf(shape);
             if (shape == CardShape.Pill)
             {
@@ -194,7 +192,7 @@ namespace Baird.NewUi.Controls
             var provider = data.Kind == CardKind.Provider && data.Id.StartsWith("provider:", StringComparison.Ordinal) ? Providers.ByKey(data.Id["provider:".Length..]) : null;
             _fallback.Child = provider != null ? ProviderIcon.Create(provider, _size.Width)
                 : data.Kind == CardKind.Brand ? new TextBlock { Text = data.Label, FontSize = 34, FontWeight = FontWeight.Bold, FontFamily = _look?.BodyFont ?? FontFamily.Default, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20) }
-                : !(_fallbackTitle && !isLogo) ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "" : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
+                : isLogo ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? data.Sublabel ?? "" : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
 
             // A channel's image is its logo: shown whole, smallish, above the name. Over a programme picture it's a small badge,
             // top left under the Live pill (posters sit on the right).
@@ -334,8 +332,6 @@ namespace Baird.NewUi.Controls
 
         private readonly Grid _layers;
 
-        /// <summary>Something drawn on the artwork (under the dimming), e.g. a name and pill set on it.</summary>
-        public void Overlay(Control c) => _layers.Children.Insert(_layers.Children.IndexOf(_dim), c);
 
         public bool Lit
         {
