@@ -130,7 +130,7 @@ namespace Baird.Tests.NewUi
             Assert.Single(rig.Ctx.Nav.State.Pages); // OK opened nothing
             await Wait(400);
             Assert.False(HasOpening(page));
-            await page.Loaded; // skipped: it loads at once
+            await page.Loaded; // skipped: it loads once its 0.15 s fade is over
 
             Assert.True(page.OnAction(UiAction.Ok, false)); // now it's the page's: the lit card opens
             Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
@@ -272,14 +272,51 @@ namespace Baird.Tests.NewUi
             Assert.Empty(lines); // nothing until it's over
             Step(duration - t + 0.004); // the last frame, past the end
             Assert.Equal(1, solo.Ended);
-            Assert.Equal($"[Opening] netflix: {frames} frames in {t.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} s, slowest 120 ms, 2 over 25 ms, started 50 ms after OK", Assert.Single(lines));
+            Assert.Equal(2, lines.Count);
+            Assert.Equal($"[Opening] netflix: {frames} frames in {t.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} s, slowest 120 ms, 2 over 25 ms, started 50 ms after OK", lines[0]);
+            Assert.Equal("[Opening] netflix slow: 0.06s/40ms, 0.19s/120ms", lines[1]); // where: the opening's time at each slow frame, and its gap
             solo.Opening.Stop();
-            Assert.Single(lines); // once per run
+            Assert.Equal(2, lines.Count); // once per run
             solo.Window.Close();
         }
 
         [AvaloniaFact]
-        public async Task The_page_defers_its_rows_until_the_opening_is_nearly_over()
+        public void The_slow_frames_listed_are_only_those_over_25_ms_and_at_most_30()
+        {
+            var solo = new Solo("prime");
+            var lines = new List<string>();
+            solo.Opening.Log = lines.Add;
+            solo.Start(); // its clock starts at 0
+            double t = 0;
+            void Step(double gap) { t += gap; solo.Now = t; solo.Opening.Frame(); }
+            Step(0.020); // under 25 ms: not listed
+            for (var i = 0; i < 40; i++) { Step(0.030); Step(0.016); } // 40 slow frames
+            while (t < solo.Opening.Duration.TotalSeconds) Step(0.016);
+            Assert.Equal(1, solo.Ended);
+            Assert.Contains("40 over 25 ms", lines[0]); // all counted
+            var listed = lines[1]["[Opening] prime slow: ".Length..].Split(", ");
+            Assert.StartsWith("[Opening] prime slow: ", lines[1]);
+            Assert.Equal(ProviderOpening.SlowListed, listed.Length); // the first 30 listed
+            Assert.Equal("0.05s/30ms", listed[0]); // 0.020 + 0.030
+            Assert.All(listed, entry => Assert.EndsWith("s/30ms", entry));
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void A_smooth_run_logs_no_slow_frames()
+        {
+            var solo = new Solo("iplayer");
+            var lines = new List<string>();
+            solo.Opening.Log = lines.Add;
+            solo.Start();
+            double t = 0;
+            while (t < solo.Opening.Duration.TotalSeconds) { t += 0.016; solo.Now = t; solo.Opening.Frame(); }
+            Assert.Equal("[Opening] iplayer slow: none", lines[1]);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task The_page_asks_for_its_rows_when_the_opening_is_nearly_over_and_builds_them_once_it_is_gone()
         {
             double now = 0;
             var (rig, source) = Counted(page => page.OpeningClock = () => now);
@@ -299,12 +336,18 @@ namespace Baird.Tests.NewUi
             Assert.Empty(page.RowTitles);
             Assert.False(page.Loaded.IsCompleted);
             now = cue;
-            opening.Frame(); // at the cue it loads, under the opening's fade-out
-            await page.Loaded;
+            opening.Frame(); // at the cue it asks for its rows, under the opening's fade-out
+            await Wait(200);
             Assert.Equal(1, source.Asked);
             Assert.True(HasOpening(page));
+            Assert.Empty(page.RowTitles); // but builds none while the opening still moves
+            Assert.False(page.Loaded.IsCompleted);
+            now = ProviderOpening.DurationOf("netflix").TotalSeconds;
+            opening.Frame(); // gone: now they're built
+            await page.Loaded;
             Dispatcher.UIThread.RunJobs();
             Assert.NotEmpty(page.RowTitles);
+            Assert.Equal(1, source.Asked);
             rig.Window.Close();
         }
 
@@ -319,8 +362,8 @@ namespace Baird.Tests.NewUi
             Assert.Equal(0, source.Asked);
             Assert.True(page.OnAction(UiAction.Ok, false)); // skipped
             await Wait(100);
-            Assert.Equal(1, source.Asked);
-            Assert.True(page.Loaded.IsCompleted);
+            Assert.Equal(1, source.Asked); // asked for at once, built once its 0.15 s fade is over
+            await Loads(page);
             rig.Window.Close();
         }
 
@@ -333,9 +376,10 @@ namespace Baird.Tests.NewUi
             var page = rig.Pages.Single();
             await Wait(200);
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor")); // OnHide ends the opening
-            await Wait(100);
+            await Loads(page);
             Assert.Equal(1, source.Asked);
-            Assert.True(page.Loaded.IsCompleted);
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.RowTitles);
             rig.Window.Close();
         }
 
@@ -432,6 +476,224 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor"));
             await Wait(50);
             Assert.False(rig.Ctx.OpeningPlaying);
+            rig.Window.Close();
+        }
+
+        /// <summary>The page's own content (header, hero, rows), under its opening.</summary>
+        private static Control Content(ProviderPage page) => page.View.GetLogicalDescendants().OfType<Control>().Single(c => c.Name == "pageContent");
+
+        private static ProviderOpening OpeningOf(ProviderPage page) => page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
+
+        /// <summary>Every colour a ground brush paints with is fully opaque (and so is the brush).</summary>
+        private static bool Opaque(Avalonia.Media.IBrush? brush) => brush switch
+        {
+            Avalonia.Media.ISolidColorBrush solid => solid.Opacity == 1 && solid.Color.A == 255,
+            Avalonia.Media.IGradientBrush gradient => gradient.Opacity == 1 && gradient.GradientStops.All(s => s.Color.A == 255),
+            _ => false,
+        };
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void Each_openings_ground_is_opaque_until_its_fade_out(string key)
+        {
+            var solo = new Solo(key);
+            var fade = solo.Opening.FadeFrom;
+            Assert.InRange(fade, 0.3, solo.Opening.Duration.TotalSeconds - 0.1); // it fades out, near its end
+            for (var t = 0.0; t < fade; t += 0.05)
+            {
+                solo.Opening.Seek(t);
+                Assert.Equal(1, solo.Opening.Opacity);
+                Assert.True(Opaque(solo.Opening.Background), $"{key} at {t}: its ground isn't opaque");
+            }
+            solo.Opening.Seek(fade + 0.05);
+            Assert.True(solo.Opening.Opacity < 1); // fading
+            solo.Window.Close();
+        }
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public async Task The_page_beneath_is_not_drawn_while_the_opening_covers_it(string key)
+        {
+            double now = 0;
+            var (rig, _) = Counted(page => page.OpeningClock = () => now);
+            rig.Ctx.OpenProvider(key, key);
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            var opening = OpeningOf(page);
+            Assert.False(Content(page).IsVisible); // from the moment it's on
+            Assert.Null(((Panel)page.View).Background); // nor the page's own ground
+            opening.Frame();
+            opening.Frame(); // its clock starts at 0
+            var fade = opening.FadeFrom;
+            for (now = 0; now < fade - 0.01; now += 0.1) { opening.Frame(); await Wait(5); }
+            now = fade - 0.001;
+            opening.Frame();
+            Assert.False(Content(page).IsVisible);
+            Assert.True(opening.Covers);
+            now = fade;
+            opening.Frame(); // its fade-out starts: the page shows through it
+            Assert.True(Content(page).IsVisible);
+            Assert.NotNull(((Panel)page.View).Background);
+            Assert.False(opening.Covers);
+            now = opening.Duration.TotalSeconds;
+            opening.Frame(); // gone
+            Assert.False(HasOpening(page));
+            Assert.True(Content(page).IsVisible);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_page_shows_through_a_skip_at_once()
+        {
+            var (rig, _) = Counted(page => page.OpeningClock = () => 0);
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.False(Content(page).IsVisible);
+            Assert.True(page.OnAction(UiAction.Ok, false)); // skipped: it fades, the page beneath it
+            Assert.True(Content(page).IsVisible);
+            Assert.NotNull(((Panel)page.View).Background);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_page_is_drawn_again_when_covered_or_gone_mid_opening()
+        {
+            var (rig, _) = Counted(page => page.OpeningClock = () => 0);
+            rig.Ctx.OpenProvider("prime", "Prime Video");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.False(Content(page).IsVisible);
+            rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Reacher")); // OnHide ends it
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Content(page).IsVisible); // there when it's back
+            rig.Window.Close();
+
+            var (rig2, _) = Counted(page => page.OpeningClock = () => 0);
+            rig2.Ctx.OpenProvider("itvx", "ITVX");
+            Dispatcher.UIThread.RunJobs();
+            var page2 = rig2.Pages.Single();
+            Assert.False(Content(page2).IsVisible);
+            page2.Destroy();
+            Assert.True(Content(page2).IsVisible);
+            rig2.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task An_opening_that_fails_to_build_leaves_the_page_drawn_and_loaded()
+        {
+            var (rig, source) = Counted(page =>
+            {
+                page.OpeningClock = () => 0;
+                page.OpeningMade = o => o.Building = () => throw new InvalidOperationException("broken opening");
+            });
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.False(HasOpening(page));
+            Assert.True(Content(page).IsVisible);
+            Assert.NotNull(((Panel)page.View).Background);
+            await Loads(page);
+            Assert.False(rig.Ctx.OpeningPlaying); // its hold on warming is let go
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.RowTitles);
+            Assert.Equal(1, source.Asked);
+            Assert.False(page.OnAction(UiAction.Back, false)); // keys are the page's: no opening left to skip
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_with_no_opening_is_drawn_from_the_start()
+        {
+            var (rig, _) = Counted();
+            var pixar = BrandTilesSource.Brands.Single(b => b.Name == "Pixar").Scope;
+            rig.Ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams("disney", pixar), "Pixar"));
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.True(Content(page).IsVisible);
+            await page.Loaded;
+            Assert.True(Content(page).IsVisible);
+            rig.Window.Close();
+        }
+
+        /// <summary>The page's rows are built within a few seconds (it never stays unloaded).</summary>
+        private static async Task Loads(ProviderPage page)
+        {
+            var until = DateTime.UtcNow.AddSeconds(3);
+            while (!page.Loaded.IsCompleted && DateTime.UtcNow < until) await Wait(20);
+            Assert.True(page.Loaded.IsCompleted, "the page never loaded");
+        }
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public async Task No_space_builds_its_rows_until_its_opening_is_gone(string key)
+        {
+            double now = 0;
+            var (rig, source) = Counted(page => page.OpeningClock = () => now);
+            rig.Ctx.OpenProvider(key, key);
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            var opening = OpeningOf(page);
+            opening.Frame();
+            opening.Frame();
+            var end = opening.Duration.TotalSeconds;
+            for (now = 0; now < end - 0.02; now += 0.1) { opening.Frame(); await Wait(5); }
+            now = end - 0.01; // its last moment, the rows long asked for
+            opening.Frame();
+            await Wait(150);
+            Assert.Equal(1, source.Asked);
+            Assert.Empty(page.RowTitles);
+            Assert.False(page.Loaded.IsCompleted);
+            now = end;
+            opening.Frame(); // gone
+            await Loads(page);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(page.RowTitles);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_skipped_opening_builds_the_rows_once_its_fade_is_over()
+        {
+            var (rig, source) = Counted(page => page.OpeningClock = () => 0);
+            rig.Ctx.OpenProvider("itvx", "ITVX");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            Assert.True(page.OnAction(UiAction.Ok, false)); // skipped: it fades for 0.15 s
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(page.RowTitles); // not under its fade
+            await Loads(page);
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEmpty(page.RowTitles);
+            Assert.Equal(1, source.Asked);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_gone_mid_opening_still_settles()
+        {
+            var (rig, _) = Counted(page => page.OpeningClock = () => 0);
+            rig.Ctx.OpenProvider("channel4", "Channel 4");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            rig.Ctx.Nav.Back(); // back to Home mid-opening: the page is destroyed
+            Dispatcher.UIThread.RunJobs();
+            await Loads(page); // nothing left waiting on an opening that's gone
             rig.Window.Close();
         }
 
@@ -545,12 +807,10 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("disney", "Disney+");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(600); // mid-opening
             Assert.True(HasOpening(page));
             Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, rig.Sounds.Played);
 
-            await Wait(300); // mid-opening
             Assert.True(page.OnAction(UiAction.Right, false));
             Assert.Equal(1, rig.Sounds.Stopped); // at once
             Assert.Single(rig.Ctx.Nav.State.Pages);
@@ -567,8 +827,6 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("prime", "Prime Video");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
             var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
             await Wait(300); // mid-opening
             Assert.Equal(0, rig.Sounds.Stopped);
@@ -639,8 +897,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.OpenProvider("disney", "Disney+");
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
-            await page.Loaded;
-            Dispatcher.UIThread.RunJobs();
+            await Wait(300); // mid-opening
             Assert.True(HasOpening(page));
 
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor"));

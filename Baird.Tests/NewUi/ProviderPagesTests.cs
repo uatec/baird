@@ -597,9 +597,9 @@ namespace Baird.Tests.NewUi
             var pixarTile = tiles.Single(c => c.Data.Id == "brand:pixar");
             var ground = Assert.IsType<Avalonia.Media.LinearGradientBrush>(pixarTile.FallbackBorder.Background);
             Assert.Equal(new[] { Avalonia.Media.Color.Parse("#0A6E8A"), Avalonia.Media.Color.Parse("#21A3C4") }, ground.GradientStops.Select(g => g.Color));
-            Assert.Contains(pixarTile.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Pixar" && t.IsEffectivelyVisible);
 
             Assert.True(disney.OnAction(UiAction.Left, false)); // skips the opening (entered from Home)
+            Assert.Contains(pixarTile.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Pixar" && t.IsEffectivelyVisible); // the page shows through as it goes
             disney.OnAction(UiAction.Right, false);
             Assert.Equal("brand:pixar", ((Card)disney.LitElement!).Data.Id);
             Assert.True(disney.OnAction(UiAction.Ok, false));

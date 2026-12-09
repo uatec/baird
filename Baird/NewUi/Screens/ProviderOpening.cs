@@ -41,8 +41,9 @@ namespace Baird.NewUi.Screens
         public OpeningStyle Style => _skin.Opening;
 
         /// <summary>
-        /// How long before its end the page behind may start its own rows (they build under the fade-out): 0.6 s, where each
-        /// opening holds still; Netflix moves until its closing ribbon is gone (3.95), so its page waits until then.
+        /// How long before its end the page behind may ask for its rows (off the UI thread; it builds them once the opening is
+        /// <see cref="Gone"/>): 0.6 s, where each opening holds still; Netflix moves until its closing ribbon is gone (3.95), so
+        /// its page waits until then.
         /// </summary>
         public static TimeSpan NearlyOverLeadOf(string key) => key == "netflix" ? TimeSpan.FromSeconds(0.05) : TimeSpan.FromSeconds(0.6);
 
@@ -64,7 +65,26 @@ namespace Baird.NewUi.Screens
         private int _callbacks;
         private int _frames, _slowFrames;
         private double _slowest;
+        /// <summary>The most slow frames whose time and gap the run's log lists (the rest are only counted).</summary>
+        internal const int SlowListed = 30;
+        /// <summary>Each listed slow frame's opening time and its gap, in seconds: filled in place, nothing allocated per frame.</summary>
+        private readonly double[] _slowAt = new double[SlowListed], _slowGap = new double[SlowListed];
         private bool _wallClock;
+        /// <summary>When its fade-out starts (the first moment the page beneath shows through), in seconds; never, until built.</summary>
+        private double _fadeFrom = double.PositiveInfinity;
+        private bool _uncovered;
+
+        /// <summary>
+        /// Raised once, on the UI thread, when the page beneath may be drawn again: its fade-out starts (it's opaque until then,
+        /// so the page needn't be drawn under it), it's skipped, or it ends however it ends.
+        /// </summary>
+        public event Action? Uncovering;
+
+        /// <summary>When its fade-out starts, in seconds (built on first use).</summary>
+        internal double FadeFrom { get { Build(); return _fadeFrom; } }
+
+        /// <summary>Whether it still covers the page wholly (opaque, playing or yet to play).</summary>
+        public bool Covers => !_uncovered;
 
         /// <summary>
         /// Done when the page behind may start its own work: <see cref="NearlyOverLead"/> before the end, or at once when it's
@@ -232,8 +252,13 @@ namespace Baird.NewUi.Screens
             _last = now;
             _frames++;
             if (gap > _slowest) _slowest = gap;
-            if (gap > 0.025) _slowFrames++;
             var t = now - _start;
+            if (gap > 0.025)
+            {
+                if (_slowFrames < SlowListed) { _slowAt[_slowFrames] = t; _slowGap[_slowFrames] = gap; }
+                _slowFrames++;
+            }
+            if (t >= _fadeFrom) Uncover(); // this frame starts to fade: the page shows through from it
             if (t >= Duration.TotalSeconds - NearlyOverLead.TotalSeconds) _nearlyOver.TrySetResult();
             if (t >= Duration.TotalSeconds) Finish();
             else Seek(t);
@@ -279,6 +304,7 @@ namespace Baird.NewUi.Screens
         {
             StopSound();
             _nearlyOver.TrySetResult(); // the page needn't wait for the fade
+            Uncover(); // it fades now: the page shows through
             if (_over) return;
             _playing = false;
             Cancel();
@@ -290,16 +316,27 @@ namespace Baird.NewUi.Screens
         /// <summary>The page is going: the opening ends (its sound with it), if it hadn't.</summary>
         public void Stop() => End();
 
+        private void Uncover()
+        {
+            if (_uncovered) return;
+            _uncovered = true;
+            Uncovering?.Invoke();
+        }
+
         private void StopSound()
         {
             _sound?.Dispose();
             _sound = null;
         }
 
+        /// <summary>Runs as it builds (tests: an opening whose build fails).</summary>
+        internal Action? Building { get; set; }
+
         private void Build()
         {
             if (_built) return;
             _built = true;
+            Building?.Invoke();
             var end = Duration.TotalSeconds;
             switch (_skin.Opening)
             {
@@ -1158,8 +1195,11 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>The whole opening, ground and all, fades out over [from, to].</summary>
-        private void FadeOut(double from, double to) =>
+        private void FadeOut(double from, double to)
+        {
+            _fadeFrom = from;
             Timeline.Add(this, OpacityProperty, new Key<double>(from, 1), new Key<double>(to, 0, CssEase));
+        }
 
         // ------------------------------------------------------------------ helpers
 
@@ -1194,19 +1234,41 @@ namespace Baird.NewUi.Screens
         {
             StopSound();
             _nearlyOver.TrySetResult();
+            Uncover();
             _gone.TrySetResult();
             if (_over) return;
             _over = true;
             _playing = false;
             Cancel();
-            if (!double.IsNaN(_start)) Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "[Opening] {0}: {1} frames in {2:0.00} s, slowest {3:0} ms, {4} over 25 ms, started {5:0} ms after OK",
-                _skin.Key, _frames, _last - _start, _slowest * 1000, _slowFrames, (_start - _okAt) * 1000));
+            if (!double.IsNaN(_start))
+            {
+                Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "[Opening] {0}: {1} frames in {2:0.00} s, slowest {3:0} ms, {4} over 25 ms, started {5:0} ms after OK",
+                    _skin.Key, _frames, _last - _start, _slowest * 1000, _slowFrames, (_start - _okAt) * 1000));
+                Log(SlowLine());
+            }
             Transitions = null;
             (Parent as Panel)?.Children.Remove(this);
             foreach (var bitmap in _bitmaps) bitmap.Dispose(); // off screen now: nothing draws them again
             _bitmaps.Clear();
             _ended?.Invoke();
+        }
+
+        /// <summary>
+        /// Where its frames were slow: "[Opening] key slow: 1.23s/45ms, …", each frame gap over 25 ms at the opening's time it
+        /// drew (the first <see cref="SlowListed"/>; "none" if there were none).
+        /// </summary>
+        private string SlowLine()
+        {
+            var line = new System.Text.StringBuilder("[Opening] ").Append(_skin.Key).Append(" slow: ");
+            var listed = Math.Min(_slowFrames, SlowListed);
+            if (listed == 0) line.Append("none");
+            for (var i = 0; i < listed; i++)
+            {
+                if (i > 0) line.Append(", ");
+                line.Append(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.00}s/{1:0}ms", _slowAt[i], _slowGap[i] * 1000));
+            }
+            return line.ToString();
         }
 
         private sealed class Disposer(Action dispose) : IDisposable
