@@ -1,7 +1,9 @@
 using System;
+using System.Threading.Tasks;
 using Baird.Mpv;
 using Baird.NewUi.Model;
 using Baird.Playback;
+using Baird.Services.Sonos;
 
 namespace Baird.NewUi.Playback
 {
@@ -12,6 +14,9 @@ namespace Baird.NewUi.Playback
     {
         public IDisposable After(TimeSpan delay, Action action) => Avalonia.Threading.DispatcherTimer.RunOnce(action, delay);
     }
+
+    /// <summary>Where the sound plays. Sticky: once on the Sonos, radio stations go there until something with a picture comes along.</summary>
+    public enum AudioOutput { Tv, Sonos }
 
     public sealed record NowPlaying(string Kind, string ItemId, string Title, string Url, Channel? Channel);
 
@@ -50,6 +55,20 @@ namespace Baird.NewUi.Playback
         private static readonly TimeSpan QuickDrop = TimeSpan.FromSeconds(10);
         private const int MaxQuickDrops = 3;
 
+        /// <summary>The Sonos to offer for sound-only streams; null when none is set up.</summary>
+        public ISonosSpeaker? Speaker { get; set; }
+        /// <summary>Where the sound is playing. On the Sonos, mpv is stopped and the speaker fetches the stream itself.</summary>
+        public AudioOutput Output { get; private set; }
+        private bool OnSonos => Output == AudioOutput.Sonos;
+        /// <summary>A short message for the viewer (the UI shows it as a toast).</summary>
+        public event Action<string>? Notice;
+        /// <summary>Bumped by every new play or output change, so a speaker answer that arrives late is dropped.</summary>
+        private int _generation;
+
+        /// <summary>What plays is a live sound-only stream the Sonos can fetch, and it is on the TV now.</summary>
+        public bool CanListenOnSonos =>
+            Speaker != null && !OnSonos && Current is { Kind: "live", Channel: { SonosUrl: not null } ch } && (ch.IsRadio || IsAudioOnly);
+
         public NowPlaying? Current { get; private set; }
         public bool IsLoading { get; private set; }
         public string? Failure { get; private set; }
@@ -65,7 +84,7 @@ namespace Baird.NewUi.Playback
         public bool IsAudioOnly { get; private set; }
         /// <summary>The song an internet station says it is playing; null when none or not a station.</summary>
         public string? StreamTitle { get; private set; }
-        public PlaybackState State => _engine.State;
+        public PlaybackState State => OnSonos ? (IsPaused ? PlaybackState.Paused : PlaybackState.Playing) : _engine.State;
         public TimeSpan Position => TimeSpan.FromSeconds(Math.Max(0, ShownPositionSeconds()));
 
         // A skip is acknowledged at once: the engine only reports its new position once the seek has landed, and until then it
@@ -104,16 +123,18 @@ namespace Baird.NewUi.Playback
             if (engine is EngineRouter router)
                 router.Failed += (_, reason) => _post(() =>
                 {
+                    if (OnSonos) return;
                     _loadTimer?.Dispose();
                     IsLoading = false;
                     Failure = reason;
                     Console.WriteLine($"[Playback] {Current?.Title}: {reason}");
                     Changed?.Invoke();
                 });
-            _engine.FileLoaded += (_, _) => _post(() => { _seekTarget = null; OnLoaded(); });
-            _engine.StreamEnded += (_, _) => _post(OnEnded);
-            _engine.StreamTitleChanged += (_, t) => _post(() => { StreamTitle = t; Changed?.Invoke(); });
-            _engine.PauseStateChanged += (_, paused) => _post(() => { IsPaused = paused; Changed?.Invoke(); });
+            // While the Sonos plays, mpv is stopped: what it says (it ended, it paused) is not about what is playing.
+            _engine.FileLoaded += (_, _) => _post(() => { if (OnSonos) return; _seekTarget = null; OnLoaded(); });
+            _engine.StreamEnded += (_, _) => _post(() => { if (!OnSonos) OnEnded(); });
+            _engine.StreamTitleChanged += (_, t) => _post(() => { if (OnSonos) return; StreamTitle = t; Changed?.Invoke(); });
+            _engine.PauseStateChanged += (_, paused) => _post(() => { if (OnSonos) return; IsPaused = paused; Changed?.Invoke(); });
             _engine.DurationChanged += (_, d) => _post(() => { if (d > 0) _lastDuration = TimeSpan.FromSeconds(d); Changed?.Invoke(); });
         }
 
@@ -123,11 +144,22 @@ namespace Baird.NewUi.Playback
             ClearParked();
             SaveCurrent();
             ResetWatched();
+            _generation++;
             Current = new NowPlaying("live", channel.Id, channel.Name, channel.StreamUrl, channel);
             BehindLive = TimeSpan.Zero; _pausedAt = null; IsPaused = false; Failure = null; IsLoading = true; IsAudioOnly = false; StreamTitle = null; _saved = false; _quickDrops = 0;
             _tuneTimer?.Dispose(); _loadTimer?.Dispose();
+            if (OnSonos && Speaker != null && channel is { IsRadio: true, SonosUrl: { } sonosUrl })
+            {
+                // The output stays on the Sonos across stations; the speaker gets the station you rest on.
+                IsLoading = false; IsAudioOnly = true;
+                _tuneTimer = _timers.After(TuneDebounce, () => _ = PlayOnSonosAsync(sonosUrl, channel.Name));
+                Changed?.Invoke();
+                return;
+            }
+            var toTv = LeaveSonos();
             _tuneTimer = _timers.After(TuneDebounce, () => Start(channel.StreamUrl, null));
             Changed?.Invoke();
+            if (toTv) Notice?.Invoke("Playing on the TV");
         }
 
         public void PlayItem(string itemId, string url, TimeSpan resume, string title)
@@ -135,12 +167,117 @@ namespace Baird.NewUi.Playback
             ClearParked();
             SaveCurrent();
             ResetWatched();
+            _generation++;
             _tuneTimer?.Dispose();
+            var toTv = LeaveSonos();
             Current = new NowPlaying("vod", itemId, title, url, null);
             IsAudioOnly = false; StreamTitle = null;
             BehindLive = TimeSpan.Zero; _pausedAt = null; IsPaused = false; Failure = null; _saved = false;
             _loadTimer?.Dispose();
             Start(url, resume > TimeSpan.Zero ? resume.TotalSeconds : null);
+            if (toTv) Notice?.Invoke("Playing on the TV");
+        }
+
+        /// <summary>Hand the live sound-only stream to the Sonos; mpv stops once the speaker has taken it.</summary>
+        public async Task ListenOnSonosAsync()
+        {
+            if (!CanListenOnSonos || Speaker is not { } speaker || Current?.Channel is not { SonosUrl: { } url } ch) return;
+            var generation = ++_generation;
+            var ok = await speaker.PlayAsync(url, ch.Name).ConfigureAwait(false);
+            await OnUi(() =>
+            {
+                if (generation != _generation)
+                {
+                    // Something else started meanwhile, on the TV: the speaker must not play over it.
+                    if (ok) _ = speaker.StopAsync();
+                    return;
+                }
+                if (!ok)
+                {
+                    Console.WriteLine($"[Playback] {speaker.Room} didn't take {ch.Name}; staying on the TV.");
+                    Notice?.Invoke($"{speaker.Room} isn't answering");
+                    Changed?.Invoke();
+                    return;
+                }
+                _tuneTimer?.Dispose(); _loadTimer?.Dispose();
+                ClearParked();
+                _engine.Stop();
+                Output = AudioOutput.Sonos;
+                OnSonosPlaying();
+            });
+        }
+
+        /// <summary>Bring the sound back from the Sonos to the TV: the speaker stops and mpv tunes what was playing.</summary>
+        public void ListenOnTv()
+        {
+            if (!OnSonos) return;
+            _generation++;
+            LeaveSonos();
+            if (Current == null) { Changed?.Invoke(); return; }
+            IsPaused = false; _pausedAt = null; Failure = null; _quickDrops = 0;
+            _tuneTimer?.Dispose();
+            Start(Current.Url, null);
+        }
+
+        /// <summary>The Sonos stopped, or plays something else, through no doing of ours (its app, its buttons).</summary>
+        public void SpeakerStoppedElsewhere()
+        {
+            if (!OnSonos) return;
+            _generation++;
+            SaveCurrent();
+            ResetWatched();
+            _tuneTimer?.Dispose(); _loadTimer?.Dispose();
+            Output = AudioOutput.Tv;
+            Current = null; IsLoading = false; IsPaused = false; IsAudioOnly = false; StreamTitle = null; Failure = null;
+            Changed?.Invoke();
+        }
+
+        /// <summary>A station while on the Sonos (after the tune debounce).</summary>
+        private async Task PlayOnSonosAsync(string url, string title)
+        {
+            if (Speaker is not { } speaker) return;
+            var generation = ++_generation;
+            Started?.Invoke();
+            var ok = await speaker.PlayAsync(url, title).ConfigureAwait(false);
+            await OnUi(() =>
+            {
+                if (generation != _generation || !OnSonos || Current == null) return;
+                if (ok) { OnSonosPlaying(); return; }
+                // The speaker isn't answering: the station plays on the TV instead.
+                Console.WriteLine($"[Playback] {speaker.Room} didn't take {title}; playing it on the TV.");
+                _ = speaker.StopAsync();
+                Output = AudioOutput.Tv;
+                IsAudioOnly = false;
+                Start(Current.Url, null);
+                Notice?.Invoke($"{speaker.Room} isn't answering");
+            });
+        }
+
+        /// <summary>The speaker has taken the stream: nothing is loading, and the minute for history starts.</summary>
+        private void OnSonosPlaying()
+        {
+            IsLoading = false; Failure = null; IsAudioOnly = true; IsPaused = false; _pausedAt = null; StreamTitle = null;
+            BehindLive = TimeSpan.Zero;
+            if (_watchTimer == null && !_watched) _watchTimer = _timers.After(WatchedAfter, () => { _watched = true; Persist(); });
+            Loaded?.Invoke();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Stops the speaker and puts the output back on the TV; true if it was on the Sonos.</summary>
+        private bool LeaveSonos()
+        {
+            if (!OnSonos) return false;
+            Output = AudioOutput.Tv;
+            _ = Speaker?.StopAsync();
+            return true;
+        }
+
+        /// <summary>Runs on the UI thread (through <c>post</c>), completing once it has run.</summary>
+        private Task OnUi(Action action)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _post(() => { try { action(); } finally { done.TrySetResult(); } });
+            return done.Task;
         }
 
         private void Start(string url, double? start)
@@ -223,6 +360,7 @@ namespace Baird.NewUi.Playback
         {
             if (Current == null) return;
             Failure = null;
+            if (OnSonos && Current.Channel is { SonosUrl: { } sonosUrl }) { _ = PlayOnSonosAsync(sonosUrl, Current.Channel.Name); return; }
             Start(Current.Url, Current.Kind == "live" ? null : _start);
         }
 
@@ -255,6 +393,7 @@ namespace Baird.NewUi.Playback
         public void TogglePause()
         {
             if (Current == null) return;
+            if (OnSonos) { _ = ToggleSonosPauseAsync(); return; }
             if (IsPaused || _engine.State == PlaybackState.Paused)
             {
                 if (_pausedAt is { } at && Current.Kind == "live") BehindLive += _now() - at;
@@ -269,9 +408,24 @@ namespace Baird.NewUi.Playback
             Changed?.Invoke();
         }
 
+        /// <summary>Play/pause on the Sonos: <see cref="IsPaused"/> follows what the speaker did.</summary>
+        private async Task ToggleSonosPauseAsync()
+        {
+            if (Speaker is not { } speaker) return;
+            var generation = _generation;
+            var pause = !IsPaused;
+            var ok = await (pause ? speaker.PauseAsync() : speaker.ResumeAsync()).ConfigureAwait(false);
+            await OnUi(() =>
+            {
+                if (!ok || generation != _generation || !OnSonos) return;
+                IsPaused = pause;
+                Changed?.Invoke();
+            });
+        }
+
         public void SeekRelative(TimeSpan delta)
         {
-            if (Current == null) return;
+            if (Current == null || OnSonos) return; // the Sonos plays live radio: nothing to seek
             if (Current.Kind == "live")
             {
                 // Can't go past live.
@@ -311,6 +465,8 @@ namespace Baird.NewUi.Playback
             ClearParked();
             SaveCurrent();
             ResetWatched();
+            _generation++;
+            LeaveSonos();
             _tuneTimer?.Dispose(); _loadTimer?.Dispose();
             _engine.Stop();
             Current = null; IsLoading = false; IsAudioOnly = false; StreamTitle = null;
@@ -334,7 +490,8 @@ namespace Baird.NewUi.Playback
         /// <summary>The picture was left for a menu: pause it now, and drop the stream after <see cref="ParkGrace"/>.</summary>
         public void Park()
         {
-            if (Current == null || _parked || Released || Failure != null) return;
+            // The Sonos keeps playing when the viewer leaves the player: there is no picture to park, and no tuner to free.
+            if (Current == null || OnSonos || _parked || Released || Failure != null) return;
             _parked = true;
             _parkedWasPaused = IsPaused || _engine.State == PlaybackState.Paused;
             if (!_parkedWasPaused) { _pausedAt = _now(); _engine.Pause(); }
@@ -359,7 +516,7 @@ namespace Baird.NewUi.Playback
         /// <summary>The picture is back: within the grace it carries on (a live channel jumps to now); after it, it tunes or resumes again.</summary>
         public void Unpark()
         {
-            if (Current == null) return;
+            if (Current == null || OnSonos) return;
             if (Released)
             {
                 Released = false;
