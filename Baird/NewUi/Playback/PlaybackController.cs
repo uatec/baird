@@ -85,6 +85,9 @@ namespace Baird.NewUi.Playback
         private bool OnSonos => Output == AudioOutput.Sonos;
         /// <summary>A short message for the viewer (the UI shows it as a toast).</summary>
         public event Action<string>? Notice;
+        /// <summary>The Sonos stopped (or plays something else, or stopped answering) through no doing of ours; nothing plays now.
+        /// The shell takes the viewer back to where they started, as Stop does.</summary>
+        public event Action? StoppedElsewhere;
         /// <summary>Bumped by every new play or output change, so a speaker answer that arrives late is dropped.</summary>
         private int _generation;
         /// <summary>A hand-over to the Sonos is waiting for the speaker's answer (a second OK must not send it twice).</summary>
@@ -316,6 +319,8 @@ namespace Baird.NewUi.Playback
         /// <summary>Polls running without an answer from the speaker.</summary>
         private int _unknownStreak;
         private bool _checking;
+        /// <summary>Bumped by every play/pause on the Sonos, so a poll sent before one is not read against the state after it.</summary>
+        private int _pauseToggles;
 
         /// <summary>
         /// One poll of the Sonos (the shell runs it every few seconds while on it): if it stopped, plays something else, or keeps
@@ -326,6 +331,7 @@ namespace Baird.NewUi.Playback
             if (!OnSonos || _checking || Speaker == null) return;
             _checking = true;
             var generation = _generation;
+            var toggles = _pauseToggles;
             try
             {
                 var (state, uri, expected) = await Speak(async s =>
@@ -337,27 +343,35 @@ namespace Baird.NewUi.Playback
                 {
                     // A station change or a hand-over meanwhile: this answer is about what played before.
                     if (generation != _generation || !OnSonos) { _unknownStreak = 0; return; }
+                    // Paused or resumed meanwhile: "stopped" may be the pause it answered before (the resume follows it).
+                    if (toggles != _pauseToggles) return;
                     _unknownStreak = state == SonosState.Unknown ? _unknownStreak + 1 : 0;
                     if (!SonosWatch.ShouldStop(state, expected == null ? null : uri, expected ?? "", _unknownStreak, IsPaused)) return;
                     Console.WriteLine($"[Playback] {Speaker?.Room} is {state}{(uri != null ? $" with {uri}" : "")}: stopped elsewhere.");
                     _unknownStreak = 0;
-                    SpeakerStoppedElsewhere();
+                    // Not answering: it may still be playing, so it's told to stop (if it hears). Stopped needs nothing; something
+                    // else playing is someone else's.
+                    SpeakerStoppedElsewhere(stopSpeaker: state == SonosState.Unknown);
                 });
             }
             finally { _checking = false; }
         }
 
-        /// <summary>The Sonos stopped, or plays something else, through no doing of ours (its app, its buttons).</summary>
-        public void SpeakerStoppedElsewhere()
+        /// <summary>The Sonos stopped, or plays something else, through no doing of ours (its app, its buttons), or stopped answering.</summary>
+        /// <param name="stopSpeaker">Also tell the speaker to stop (best effort), so a speaker Baird has forgotten doesn't play on.</param>
+        public void SpeakerStoppedElsewhere(bool stopSpeaker = true)
         {
             if (!OnSonos) return;
             _generation++;
+            if (stopSpeaker) _ = Speak(s => s.StopAsync());
             SaveCurrent();
             ResetWatched();
             _tuneTimer?.Dispose(); _loadTimer?.Dispose();
             Output = AudioOutput.Tv;
             Current = null; IsLoading = false; IsPaused = false; IsAudioOnly = false; StreamTitle = null; Failure = null;
             Changed?.Invoke();
+            Notice?.Invoke($"{Speaker?.Room ?? "The Sonos"} stopped");
+            StoppedElsewhere?.Invoke();
         }
 
         /// <summary>A station while on the Sonos (after the tune debounce).</summary>
@@ -550,6 +564,7 @@ namespace Baird.NewUi.Playback
             var generation = _generation;
             var pause = !IsPaused;
             IsPaused = pause;
+            _pauseToggles++;
             Changed?.Invoke();
             var ok = await Speak(s => pause ? s.PauseAsync() : s.ResumeAsync()).ConfigureAwait(false);
             await OnUi(() =>

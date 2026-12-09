@@ -284,7 +284,22 @@ namespace Baird.Tests.NewUi
             public Task<bool> PauseAsync(CancellationToken ct = default) => Call("pause");
             public Task<bool> ResumeAsync(CancellationToken ct = default) => Call("resume");
             public Task<bool> StopAsync(CancellationToken ct = default) => Call("stop");
-            public Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default) => Task.FromResult((SonosState.Playing, (string?)null));
+            /// <summary>Set to make the next poll wait for <see cref="Report"/>.</summary>
+            public TaskCompletionSource<(SonosState State, string? Uri)>? State;
+            public Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default)
+            {
+                Calls.Add("state");
+                return State?.Task ?? Task.FromResult((SonosState.Playing, (string?)null));
+            }
+            /// <summary>Answers the waiting poll (outside the test's SynchronizationContext, as <see cref="Answer"/>).</summary>
+            public void Report(SonosState state, string? uri = null)
+            {
+                var t = State!; State = null;
+                var context = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(null);
+                try { t.SetResult((state, uri)); }
+                finally { SynchronizationContext.SetSynchronizationContext(context); }
+            }
             public Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default) => Call($"vol {delta}");
             public Task<bool> ToggleMuteAsync(CancellationToken ct = default) => Call("mute");
         }
@@ -453,6 +468,7 @@ namespace Baird.Tests.NewUi
             s2.Reports = (SonosState.Playing, "x-sonos-spotify:spotify%3atrack%3a123");
             await c2.CheckSonosAsync();
             Assert.Equal(AudioOutput.Tv, c2.Output);
+            Assert.DoesNotContain("stop", s2.Calls); // someone else is using it: not ours to stop
 
             var (c3, _, _, s3, _, _) = await OnSonos();
             s3.Reports = (SonosState.Unknown, null);
@@ -465,6 +481,41 @@ namespace Baird.Tests.NewUi
             Assert.Equal(AudioOutput.Sonos, c3.Output);
             await c3.CheckSonosAsync();
             Assert.Equal(AudioOutput.Tv, c3.Output);
+            Assert.Equal("stop", s3.Calls.Last()); // not answering may still be playing: told to stop, in case it hears
+        }
+
+        [Fact]
+        public async Task Stopped_elsewhere_says_so_and_tells_the_shell()
+        {
+            var (c, _, _, s, _, notices) = await OnSonos();
+            var told = 0; c.StoppedElsewhere += () => told++;
+            s.Reports = (SonosState.Stopped, s.LastUri);
+
+            await c.CheckSonosAsync();
+
+            Assert.Equal(new[] { "Living Room stopped" }, notices);
+            Assert.Equal(1, told);
+        }
+
+        [Fact]
+        public async Task A_poll_answered_across_a_resume_does_not_stop_baird_or_the_resume()
+        {
+            var (c, _, _, s, _) = await OnSonosSlow();
+            c.TogglePause(); s.Answer(true);           // paused on the Sonos
+            Assert.True(c.IsPaused);
+            s.State = new TaskCompletionSource<(SonosState, string?)>();
+            var poll = c.CheckSonosAsync();            // asked while paused…
+            c.TogglePause();                           // …the viewer presses play; the resume waits behind the poll
+            Assert.False(c.IsPaused);
+
+            s.Report(SonosState.Stopped);              // the answer is about the pause
+            s.Answer(true);                            // the resume
+            await poll;
+
+            Assert.Equal(new[] { "pause", "state", "resume" }, s.Calls);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.NotNull(c.Current);
+            Assert.False(c.IsPaused);
         }
 
         [Fact]

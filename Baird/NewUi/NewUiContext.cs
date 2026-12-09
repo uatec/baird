@@ -160,6 +160,8 @@ namespace Baird.NewUi
         {
             Nav = nav; Playback = playback; Home = home; Now = now;
             Reminders = new Reminders(null, now);
+            // The Sonos stopped by itself: nothing plays, so the viewer goes back to where they started (as Stop does), not a black screen.
+            playback.StoppedElsewhere += () => { if (Nav.State.AtVideo) Nav.Stop(); };
         }
 
         private string PlaceLabel() => Nav.State.Pages.Count > 0 ? Nav.State.Pages[^1].Label : Nav.State.Place switch
@@ -253,10 +255,13 @@ namespace Baird.NewUi
         /// <summary>The guide, lit on a channel at a time (a programme, so a reminder can be set). Wired by the shell.</summary>
         public Action<string, DateTimeOffset> OpenGuide { get; set; } = (_, _) => { };
 
+        /// <summary>The channel <paramref name="step"/> away from what plays; null (with a toast) when what plays isn't in the
+        /// channel list (an internet station), so channel up/down doesn't jump to the first TV channel.</summary>
         public Channel? NeighbourChannel(int step)
         {
             if (Channels.Count == 0) return null;
             var i = Channels.ToList().FindIndex(c => c.Id == Playback.Current?.Channel?.Id);
+            if (i < 0 && Playback.Current?.Channel != null) { Toast("Internet stations aren't in the channel list"); return null; }
             return Channels[((i < 0 ? 0 : i + step) % Channels.Count + Channels.Count) % Channels.Count];
         }
     }
