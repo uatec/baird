@@ -48,6 +48,8 @@ namespace Baird.Tests.NewUi
             Assert.Equal(HeroStyle.Split, iplayer.Hero);
             Assert.Equal("Channels", iplayer.RowNames[ProviderRowKind.LiveChannels]);
             Assert.Empty(iplayer.Menu);
+            Assert.Equal(OpeningStyle.IPlayer2022, iplayer.Opening);
+            Assert.Equal(OpeningStyle.Itvx, ProviderSkins.For(Providers.ByKey("itvx")!).Opening);
             var c4 = ProviderSkins.For(Providers.ByKey("channel4")!);
             Assert.Equal(new[] { ProviderRowKind.Trending, ProviderRowKind.ContinueWatching, ProviderRowKind.LiveChannels, ProviderRowKind.New, ProviderRowKind.Genre }, c4.RowOrder);
             Assert.Equal("Box sets", c4.RowNames[ProviderRowKind.Trending]);

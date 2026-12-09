@@ -456,10 +456,94 @@ namespace Baird.Tests.NewUi
             solo.Window.Close();
         }
 
+        private static Avalonia.Media.Color ColourOf(Avalonia.Media.IBrush? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
+
+        [AvaloniaFact]
+        public void Iplayer_at_0_5_shows_white_bbc_blocks()
+        {
+            var solo = At("iplayer", 0.5);
+            var o = solo.Opening;
+            Assert.IsType<Avalonia.Media.RadialGradientBrush>(o.Background); // dark, with a purple bloom, edge to edge
+            Assert.Equal(1, o.Opacity);
+            var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock").ToList();
+            Assert.Equal(3, blocks.Count);
+            Assert.All(blocks, b => Assert.Equal(Avalonia.Media.Colors.White, ColourOf(b.Background)));
+            Assert.All(blocks, b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}")); // the C (0.29–0.59) nearly in
+            var letters = blocks.Select(b => (TextBlock)b.Child!).ToList();
+            Assert.Equal(new[] { "B", "B", "C" }, letters.Select(l => l.Text));
+            Assert.All(letters, l => Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(l.Foreground)));
+            Assert.All(letters, l => Assert.Equal(ProviderAssets.TitleFont("iplayer"), l.FontFamily)); // BBC Reith
+            // The last block is still sliding in from the right; the first has landed.
+            Assert.Equal(0, TransformOf(blocks[0]).M31, 3);
+            Assert.True(TransformOf(blocks[2]).M31 > 0, $"{TransformOf(blocks[2]).M31}");
+            Assert.Equal(0, Part<Control>(o, "iplayerTriangle").Opacity);
+            Assert.Equal(0, Part<TextBlock>(o, "iplayerWord").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Iplayer_at_2_2_is_the_triangle_and_iplayer()
+        {
+            var solo = At("iplayer", 2.2);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 2.35–2.6
+            Assert.All(o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock"), b => Assert.Equal(0, b.Opacity));
+            var triangle = Part<Avalonia.Controls.Shapes.Path>(o, "iplayerTriangle");
+            Assert.Equal(1, triangle.Opacity);
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(triangle)); // landed
+            var fill = Assert.IsType<Avalonia.Media.LinearGradientBrush>(triangle.Fill); // pink → violet
+            Assert.Equal(new[] { Avalonia.Media.Color.Parse("#FF4C98"), Avalonia.Media.Color.Parse("#B94FF0") }, fill.GradientStops.Select(s => s.Color));
+            Assert.Equal(Avalonia.Media.PenLineJoin.Round, triangle.StrokeJoin); // rounded corners
+            var word = Part<TextBlock>(o, "iplayerWord");
+            Assert.Equal("iPLAYER", word.Text);
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(Avalonia.Media.Color.Parse("#FF4C98"), ColourOf(word.Foreground));
+            Assert.Equal(ProviderAssets.TitleFont("iplayer"), word.FontFamily);
+            Assert.True(Part<Control>(o, "iplayerGlow").Opacity > 0.5); // the pink glow behind
+            Assert.True(word.Bounds.Left > triangle.Bounds.Right - 1, "iPLAYER beside the triangle");
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Itvx_at_1_0_shows_x_and_eight_chevrons()
+        {
+            var solo = At("itvx", 1.0);
+            var o = solo.Opening;
+            Assert.IsType<Avalonia.Media.RadialGradientBrush>(o.Background); // dark teal-navy
+            var lime = Avalonia.Media.Color.Parse("#DEEB52");
+            var x = Part<Avalonia.Controls.Shapes.Path>(o, "itvxX");
+            Assert.Equal(1, x.Opacity);
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(x)); // landed (0.38–0.63)
+            Assert.Equal(lime, ColourOf(x.Stroke));
+            var chevrons = o.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Polyline>().Where(c => c.Name == "itvxChevron").ToList();
+            Assert.Equal(8, chevrons.Count);
+            Assert.All(chevrons, c => Assert.Equal(lime, ColourOf(c.Stroke)));
+            Assert.All(chevrons, c => Assert.True(c.Opacity >= 0.35, $"chevron at {c.Opacity}")); // in, pulsing
+            Assert.All(chevrons, c => Assert.InRange(TransformOf(c).M31, -1, 1)); // flown in (the last lands at 0.96)
+            Assert.Equal(4, chevrons.Count(c => c.Bounds.Center.X < 960));
+            Assert.Equal(0, Part<Control>(o, "itvxTwinkle").Opacity);
+            Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Itvx_at_2_5_is_the_wordmark()
+        {
+            var solo = At("itvx", 2.5);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 2.7–3.0
+            var word = Part<Image>(o, "openingWordmark");
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(0, Part<Control>(o, "itvxX").Opacity);
+            Assert.All(o.GetLogicalDescendants().OfType<Control>().Where(c => c.Name == "itvxChevron"), c => Assert.Equal(0, c.Opacity));
+            var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
+            Assert.True(word.Bounds.Width <= px.Width + 0.5 && word.Bounds.Height <= px.Height + 0.5, $"{word.Bounds} vs {px}"); // never above its bitmap
+            Assert.InRange(word.Bounds.Width, 590, 600); // the mockup's size (298 px at 960)
+            solo.Window.Close();
+        }
+
         [AvaloniaTheory]
-        [InlineData("itvx", "openingWordmark")]
         [InlineData("prime", "openingWordmark")]
-        [InlineData("iplayer", "openingLogo")]
         [InlineData("channel4", "openingLogo")]
         public void A_logo_fade_shows_the_wordmark_where_there_is_one(string key, string shown)
         {

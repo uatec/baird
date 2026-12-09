@@ -7,10 +7,13 @@ Bundled under `Baird/Assets/`, exposed via `Baird.NewUi.Theme.ProviderAssets`.
 Copied unchanged from `logo-<key>.png` in this directory (300x300) for netflix, disney, iplayer, itvx, channel4, prime.
 
 ## Wordmarks (`Providers/<key>-wordmark.png`, transparent, 160 px tall)
-Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-w 804`, its opening size, 804x437). None bundled for iplayer, channel4.
+Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-w 804`, its opening size, 804x437; itvx: `-w 596`, 596x201). None bundled for iplayer, channel4.
 - netflix: https://commons.wikimedia.org/wiki/Special:FilePath/Netflix_2015_logo.svg
 - prime: https://commons.wikimedia.org/wiki/Special:FilePath/Prime_Video_logo_(2024).svg (blue "prime video" with smile)
 - itvx: https://en.wikipedia.org/wiki/Special:FilePath/ITVX_logo.svg
+  (sha256 952bfe73…8038; lime #DEEB52, used unchanged). Re-rasterised at `-w 596` (596x201) on 2026-12-09 for the
+  cinematic opening, which shows it 596 px wide, as the mockup does at 1080p (the `-h 160` raster was reproduced
+  byte-for-byte from the same SVG first, to confirm the recipe). The space header still shows it at its fixed height.
 - disney: https://commons.wikimedia.org/wiki/File:Disney%2B_logo.svg (original https://upload.wikimedia.org/wikipedia/commons/3/3e/Disney%2B_logo.svg,
   1041x565, sha256 ad0ea07c…6140; Commons lists it as public domain, by Disney Enterprises). The original is dark blue with a
   blue gradient arc; for the dark ground every colour was set to white and the arc gradient's last `stop-opacity="0"` to 1

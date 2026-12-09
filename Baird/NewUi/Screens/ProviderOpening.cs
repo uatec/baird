@@ -161,6 +161,8 @@ namespace Baird.NewUi.Screens
             {
                 case OpeningStyle.NetflixN: Netflix(Timeline); break;
                 case OpeningStyle.DisneyArc: Disney(Timeline); break;
+                case OpeningStyle.IPlayer2022: IPlayer(Timeline); break;
+                case OpeningStyle.Itvx: Itvx(Timeline); break;
                 default: LogoFade(end); break;
             }
         }
@@ -430,6 +432,283 @@ namespace Baird.NewUi.Screens
                 }
             });
             FadeOut(3.2, 3.5);
+        }
+
+        /// <summary>A CSS radial-gradient(ellipse at cx cy) ground, edge to edge: its farthest-corner ellipse, keeping the
+        /// farthest-side aspect, is √2 × the farthest sides (relative to the opening's own size, whatever that is).</summary>
+        private static RadialGradientBrush RadialGround(double cx, double cy, params (string Colour, double At)[] stops)
+        {
+            var at = new RelativePoint(cx, cy, RelativeUnit.Relative);
+            var brush = new RadialGradientBrush
+            {
+                Center = at,
+                GradientOrigin = at,
+                RadiusX = new RelativeScalar(Math.Sqrt(2) * Math.Max(cx, 1 - cx), RelativeUnit.Relative),
+                RadiusY = new RelativeScalar(Math.Sqrt(2) * Math.Max(cy, 1 - cy), RelativeUnit.Relative),
+            };
+            foreach (var (colour, offset) in stops) brush.GradientStops.Add(new GradientStop(Color.Parse(colour), offset));
+            return brush;
+        }
+
+        private static readonly double[] ThirdOffsets = { 0, 0.5, 1 };
+        private static readonly double[] IplayerGlowOpacity = { 0, 1, 0.6 };
+        /// <summary>Where each block's centre lands on the play triangle (from the stage's centre line) and its turn.</summary>
+        private static readonly (double X, double Y, double Turn)[] IplayerCorners = { (-120, -90, 20), (-120, 90, -25), (60, 0, 45) };
+
+        /// <summary>
+        /// BBC iPlayer, 2022 (2.6 s, silent), dark with a purple bloom: three white BBC blocks (B, B, C in Reith Bold) slide in
+        /// from the right (0.05/0.17/0.29); they turn pink as their letters vanish (0.75–0.90), then spin and shrink onto the
+        /// corners of a play triangle (0.90–1.40) and go; the rounded pink→violet triangle lands (1.35–1.70), "iPLAYER" slides
+        /// in beside it (1.55–1.90) with a pink glow swelling behind; it fades out 2.35–2.6.
+        /// </summary>
+        private void IPlayer(Timeline tl)
+        {
+            Background = RadialGround(0.7, 0.3, ("#3B1250", 0), ("#140B1F", 0.45), ("#0D0D0D", 0.8));
+            var stage = Stage();
+            var reith = ProviderAssets.TitleFont("iplayer");
+            Color pink = Color.Parse("#FF4C98"), violet = Color.Parse("#B94FF0");
+
+            // The glow: CSS radial-gradient(circle) in a 720×480 ellipse, a circle out to its farthest corner (432.7), clear at 70 %.
+            var glow = Place(stage, new Avalonia.Controls.Shapes.Ellipse
+            {
+                Name = "iplayerGlow",
+                Width = 720,
+                Height = 480,
+                Opacity = 0,
+                Fill = new RadialGradientBrush
+                {
+                    Center = new RelativePoint(360, 240, RelativeUnit.Absolute),
+                    GradientOrigin = new RelativePoint(360, 240, RelativeUnit.Absolute),
+                    RadiusX = new RelativeScalar(432.7, RelativeUnit.Absolute),
+                    RadiusY = new RelativeScalar(432.7, RelativeUnit.Absolute),
+                    GradientStops = { new GradientStop(Color.FromArgb(115, pink.R, pink.G, pink.B), 0), new GradientStop(Color.FromArgb(0, pink.R, pink.G, pink.B), 0.7) },
+                },
+            }, 600, 300);
+            tl.Add(t => glow.Opacity = Piece(Timeline.Progress(t, 1.4, 2.2, CssEase), ThirdOffsets, IplayerGlowOpacity));
+
+            // The blocks: 140 px squares, 180 apart, centred on the stage's centre line.
+            var spin = CubicBezier(0.5, 0, 0.2, 1);
+            for (var i = 0; i < 3; i++)
+            {
+                var ground = new SolidColorBrush(Colors.White);
+                var ink = new SolidColorBrush(Colors.Black);
+                var move = new MatrixTransform();
+                var block = Place(stage, new Border
+                {
+                    Name = "iplayerBlock",
+                    Width = 140,
+                    Height = 140,
+                    CornerRadius = new CornerRadius(8),
+                    Background = ground,
+                    Opacity = 0,
+                    RenderTransform = move,
+                    Child = new TextBlock
+                    {
+                        Text = i == 2 ? "C" : "B",
+                        FontFamily = reith,
+                        FontWeight = FontWeight.Bold,
+                        FontSize = 88,
+                        Foreground = ink,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                }, 720 + i * 180, 470);
+                var (cx, cy, turn) = IplayerCorners[i];
+                double inAt = 0.05 + i * 0.12, dx = 960 + cx - (790 + i * 180);
+                tl.Add(t =>
+                {
+                    var slide = Timeline.Progress(t, inAt, inAt + 0.3, Snap);
+                    var pinked = Timeline.Progress(t, 0.75, 0.9, CssEase);
+                    ground.Color = Timeline.Lerp(Colors.White, pink, pinked);
+                    ink.Color = Color.FromArgb((byte)Math.Round(255 * (1 - pinked)), 0, 0, 0);
+                    if (t < 0.9) move.Matrix = new TransformValue(TranslateX: 280 * (1 - slide)).ToMatrix();
+                    else
+                    {
+                        var g = Timeline.Progress(t, 0.9, 1.4, spin);
+                        var scale = Timeline.Lerp(1, 0.55, g);
+                        move.Matrix = new TransformValue(dx * g, cy * g, scale, scale, (turn + 180) * g).ToMatrix();
+                    }
+                    block.Opacity = t < 1.4 ? slide : 1 - Timeline.Progress(t, 1.4, 1.6, CssEase);
+                });
+            }
+
+            // The play triangle: a rounded triangle (a round-joined stroke round its fill), pink to violet across it.
+            var gradient = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(pink, 0), new GradientStop(violet, 1) },
+            };
+            var triangle = Place(stage, new Avalonia.Controls.Shapes.Path
+            {
+                Name = "iplayerTriangle",
+                Width = 220,
+                Height = 220,
+                Data = Geometry.Parse("M 44,28 L 192,110 L 44,192 Z"),
+                Fill = gradient,
+                Stroke = gradient,
+                StrokeThickness = 28,
+                StrokeJoin = PenLineJoin.Round,
+                Opacity = 0,
+                RenderTransformOrigin = new RelativePoint(110, 110, RelativeUnit.Absolute),
+            }, 636, 430);
+            tl.Add(triangle, new Key<TransformValue>(1.35, new TransformValue(240, 0, 0.5, 0.5, -30)), new Key<TransformValue>(1.7, new TransformValue(), Snap));
+            tl.Add(triangle, OpacityProperty, new Key<double>(1.35, 0), new Key<double>(1.7, 1, Snap));
+
+            // iPLAYER beside it, sliding in from the left.
+            var word = Place(stage, new TextBlock
+            {
+                Name = "iplayerWord",
+                Text = "iPLAYER",
+                FontFamily = reith,
+                FontWeight = FontWeight.Bold,
+                FontSize = 152,
+                LetterSpacing = 4,
+                Foreground = new SolidColorBrush(pink),
+                Opacity = 0,
+            }, 900, IplayerWordTop);
+            tl.Add(word, new Key<TransformValue>(1.55, TransformValue.Translate(-60, 0)), new Key<TransformValue>(1.9, new TransformValue(), CssEaseOut));
+            tl.Add(word, OpacityProperty, new Key<double>(1.55, 0), new Key<double>(1.9, 1, CssEaseOut));
+            FadeOut(2.35, 2.6);
+        }
+
+        /// <summary>The top of "iPLAYER"'s line box: the mockup's CSS top (228) ×2; its glyphs land within 1 px of the mockup's.</summary>
+        private const double IplayerWordTop = 456;
+
+        private static readonly double[] TwinkleScale = { 0, 1.6, 0.6 };
+        private static readonly double[] TwinkleOpacity = { 0, 1, 0 };
+        private static readonly double[] LandOffsets = { 0, 0.7, 1 };
+        private static readonly double[] LandScale = { 0.4, 1.1, 1 };
+        private static readonly double[] LandOpacity = { 0, 1, 1 };
+
+        /// <summary>
+        /// ITVX (3.0 s), dark teal-navy: a tiny lime × twinkles (0–0.35); the big X lands (0.38, ×0.4 → 1.1 → 1); four
+        /// chevrons each side fly in from off-screen (0.40–0.96, staggered 0.07) and pulse (0.85–1.6), then collapse into the X
+        /// (1.6–1.9); the X slides right into its place in the wordmark as the wordmark fades in (1.95–2.35); it fades out
+        /// 2.7–3.0. The wordmark is drawn at its bitmap's size, never larger.
+        /// </summary>
+        private void Itvx(Timeline tl)
+        {
+            Background = RadialGround(0.5, 0.5, ("#12344A", 0), ("#0B2232", 0.7), ("#081A27", 1));
+            var stage = Stage();
+            var lime = new SolidColorBrush(Color.Parse("#DEEB52"));
+
+            // The twinkle: a small ×, as the mockup's 40 px bold "×" glyph.
+            var twinkle = Place(stage, new Avalonia.Controls.Shapes.Path
+            {
+                Name = "itvxTwinkle",
+                Width = 40,
+                Height = 40,
+                Data = Geometry.Parse("M 12,12 L 28,28 M 28,12 L 12,28"),
+                Stroke = lime,
+                StrokeThickness = 5,
+                StrokeLineCap = PenLineCap.Round,
+                Opacity = 0,
+                RenderTransform = new MatrixTransform(),
+            }, 940, 520);
+            var twinkleMove = (MatrixTransform)twinkle.RenderTransform!;
+            tl.Add(t =>
+            {
+                var g = Timeline.Progress(t, 0, 0.35, CssEase);
+                twinkleMove.Matrix = TransformValue.Scale(Piece(g, ThirdOffsets, TwinkleScale)).ToMatrix();
+                twinkle.Opacity = Piece(g, ThirdOffsets, TwinkleOpacity);
+            });
+
+            // The X: lands with an overshoot, then slides right into the wordmark's X as it fades.
+            var xMove = new MatrixTransform();
+            var x = Place(stage, new Avalonia.Controls.Shapes.Path
+            {
+                Name = "itvxX",
+                Width = 240,
+                Height = 240,
+                Data = Geometry.Parse("M 40,40 L 200,200 M 200,40 L 40,200"),
+                Stroke = lime,
+                StrokeThickness = 52,
+                StrokeLineCap = PenLineCap.Round,
+                Opacity = 0,
+                RenderTransform = xMove,
+            }, 840, 420);
+            tl.Add(t =>
+            {
+                if (t < 1.95)
+                {
+                    var g = Timeline.Progress(t, 0.38, 0.63, CssEaseOut);
+                    xMove.Matrix = TransformValue.Scale(Piece(g, LandOffsets, LandScale)).ToMatrix();
+                    x.Opacity = Piece(g, LandOffsets, LandOpacity);
+                }
+                else
+                {
+                    var g = Timeline.Progress(t, 1.95, 2.25, CssEaseInOut);
+                    var scale = Timeline.Lerp(1, 0.9, g);
+                    xMove.Matrix = new TransformValue(220 * g, 0, scale, scale).ToMatrix();
+                    x.Opacity = 1 - g;
+                }
+            });
+
+            // Four chevrons each side, 140 px apart from 220 px out, pointing away from the X.
+            var collapse = CubicBezier(0.6, 0, 0.9, 0.5);
+            var chevrons = new Avalonia.Controls.Shapes.Polyline[8];
+            var moves = new MatrixTransform[8];
+            for (var i = 0; i < 4; i++)
+            {
+                foreach (var side in new[] { 1, -1 })
+                {
+                    var k = 2 * i + (side > 0 ? 0 : 1);
+                    var centre = 960 + side * (220 + i * 140);
+                    chevrons[k] = Place(stage, new Avalonia.Controls.Shapes.Polyline
+                    {
+                        Name = "itvxChevron",
+                        Width = 120,
+                        Height = 180,
+                        Points = side > 0
+                            ? new Points { new Point(24, 16), new Point(96, 90), new Point(24, 164) }
+                            : new Points { new Point(96, 16), new Point(24, 90), new Point(96, 164) },
+                        Stroke = lime,
+                        StrokeThickness = 32,
+                        StrokeLineCap = PenLineCap.Round,
+                        StrokeJoin = PenLineJoin.Round,
+                        Opacity = 0,
+                        RenderTransform = moves[k] = new MatrixTransform(),
+                    }, centre - 60, 450);
+                }
+            }
+            tl.Add(t =>
+            {
+                for (var k = 0; k < 8; k++)
+                {
+                    int i = k / 2, side = k % 2 == 0 ? 1 : -1;
+                    double flyAt = 0.4 + i * 0.07, pulseAt = 0.85 + i * 0.05, collapseAt = 1.6 + (3 - i) * 0.04;
+                    var fly = Timeline.Progress(t, flyAt, flyAt + 0.35, Snap);
+                    double opacity = fly, dx = side * 1000 * (1 - fly), scale = 1;
+                    if (t >= collapseAt)
+                    {
+                        var g = Timeline.Progress(t, collapseAt, collapseAt + 0.3, collapse);
+                        opacity = 1 - g;
+                        dx = -side * (220 + i * 140) * g;
+                        scale = Timeline.Lerp(1, 0.4, g);
+                    }
+                    else if (t >= pulseAt) opacity = Pulse((t - pulseAt) / 0.25);
+                    chevrons[k].Opacity = opacity;
+                    moves[k].Matrix = new TransformValue(dx, 0, scale, scale).ToMatrix();
+                }
+            });
+
+            // The wordmark, where the mockup has it (its X where the big X slid to).
+            if (Load(ProviderAssets.Wordmark(_skin.Key)) is { } mark)
+            {
+                double w = mark.Size.Width, h = mark.Size.Height;
+                var word = Place(stage, new Image { Name = "openingWordmark", Source = mark, Width = w, Height = h, Stretch = Stretch.Fill, Opacity = 0 }, 960 - w / 2, 434);
+                tl.Add(word, OpacityProperty, new Key<double>(2.0, 0), new Key<double>(2.35, 1, CssEase));
+            }
+            FadeOut(2.7, 3.0);
+        }
+
+        /// <summary>The chevrons' pulse: three linear 1 → 0.35 → 1 dips, <paramref name="cycles"/> in; 1 after.</summary>
+        private static double Pulse(double cycles)
+        {
+            if (cycles >= 3) return 1;
+            var f = cycles - Math.Floor(cycles);
+            return f < 0.5 ? Timeline.Lerp(1, 0.35, f / 0.5) : Timeline.Lerp(0.35, 1, (f - 0.5) / 0.5);
         }
 
         private static Avalonia.Controls.Shapes.Path Arc(Canvas stage, Geometry curve, string name, Color colour, double thickness) =>
