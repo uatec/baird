@@ -74,6 +74,8 @@ namespace Baird.NewUi.Screens
         private ProviderOpening? _opening;
         /// <summary>The opening that played, kept so going stops its sound if it's still ringing on.</summary>
         private ProviderOpening? _played;
+        /// <summary>A key skipped the opening: its repeats (it's still held) are swallowed until a fresh press.</summary>
+        private bool _skipKeyHeld;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
         private bool _shown;
         private ProviderFocus _focus = ProviderFocus.Rows;
@@ -447,7 +449,8 @@ namespace Baird.NewUi.Screens
 
         public bool OnAction(UiAction a, bool repeat)
         {
-            if (_opening is { } opening) { _opening = null; opening.Skip(); return true; } // any key ends the opening, and that's all it does
+            if (_opening is { } opening) { _opening = null; _skipKeyHeld = true; opening.Skip(); return true; } // any key ends the opening, and that's all it does
+            if (_skipKeyHeld) { if (repeat) return true; _skipKeyHeld = false; } // the skipping key's repeats, while it's held, are spent too
             if (_focus != ProviderFocus.Rows) return OnHeaderAction(a);
             if (a == UiAction.Back) return false; // the shell pops to Home
             if (_browser.RowCount == 0)
@@ -641,6 +644,13 @@ namespace Baird.NewUi.Screens
             _opening = _played = null;
             _pictureSwap?.Dispose();
             _pictureSwap = null;
+        }
+
+        /// <summary>Covered (a video started from the phone or Play on Baird, a page opened over it): the opening, if it's still going, ends with its sound.</summary>
+        public void OnHide()
+        {
+            _opening = null;
+            _played?.Stop();
         }
 
         public void OnShow()

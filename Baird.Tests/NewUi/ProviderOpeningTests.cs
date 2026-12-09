@@ -87,7 +87,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(OpeningStyle.NetflixN, opening.Style);
             Assert.Equal(new[] { ProviderAssets.OpeningSound("netflix")! }, rig.Sounds.Played);
 
-            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.False(HasOpening(page)); // it removes itself at the end
             rig.Window.Close();
         }
@@ -100,7 +100,7 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             var page = rig.Pages.Single();
             await page.Loaded;
-            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.False(HasOpening(page));
 
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Stranger Things"));
@@ -148,7 +148,7 @@ namespace Baird.Tests.NewUi
             Assert.True(HasOpening(page));
             Assert.Equal(0, rig.Sounds.Stopped);
 
-            await Wait((int)ProviderOpening.DurationOf(OpeningStyle.NetflixN).TotalMilliseconds + 400);
+            await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.False(HasOpening(page));
             Assert.Equal(1, rig.Sounds.Stopped); // picture and sound end together
 
@@ -158,12 +158,272 @@ namespace Baird.Tests.NewUi
             rig.Window.Close();
         }
 
-        [Fact]
-        public void The_netflix_opening_lasts_as_long_as_its_sound_is_audible()
+        [Theory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void Each_opening_lasts_as_long_as_its_sound_is_audible(string key)
         {
-            var audible = AudibleLength(ProviderAssets.OpeningSound("netflix")!);
-            var opening = ProviderOpening.DurationOf(OpeningStyle.NetflixN);
+            var audible = AudibleLength(ProviderAssets.OpeningSound(key)!);
+            var opening = ProviderOpening.DurationOf(key);
             Assert.InRange(Math.Abs((opening - audible).TotalMilliseconds), 0, 150);
+        }
+
+        [Theory]
+        [InlineData("netflix", 2.8)]
+        [InlineData("disney", 3.5)]
+        [InlineData("iplayer", 2.6)]
+        [InlineData("itvx", 3.0)]
+        [InlineData("channel4", 3.2)]
+        [InlineData("prime", 3.4)]
+        public void Durations_match_the_spec(string key, double seconds)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(seconds), ProviderOpening.DurationOf(key));
+            Assert.Equal(TimeSpan.FromSeconds(seconds), new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), null).Duration);
+        }
+
+        /// <summary>An opening on its own in a window, its clock in the test's hands.</summary>
+        private sealed class Solo
+        {
+            public ProviderOpening Opening { get; }
+            public Panel Host { get; } = new();
+            public Window Window { get; }
+            public FakeSounds Sounds { get; } = new();
+            public double Now { get; set; }
+            public int Ended { get; private set; }
+            public Solo(string key, ISoundPlayer? sounds = null, IEnumerable<string>? soundDirectories = null)
+            {
+                Opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), sounds ?? Sounds) { Clock = () => Now };
+                if (soundDirectories != null) Opening.SoundDirectories = soundDirectories;
+                Host.Children.Add(Opening);
+                Window = new Window { Width = 1920, Height = 1080, Content = Host };
+                Window.Show();
+            }
+            public void Play() => Opening.Play(() => Ended++);
+        }
+
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void Seek_past_the_end_is_the_last_frame(string key)
+        {
+            var solo = new Solo(key);
+            solo.Opening.Seek(solo.Opening.Duration.TotalSeconds + 10);
+            solo.Window.UpdateLayout();
+            Assert.Equal(0, solo.Opening.Opacity); // the last frame: gone to nothing
+            Assert.Contains(solo.Opening, solo.Host.Children); // seeking never ends it
+            Assert.Empty(solo.Sounds.Played); // nor sounds it
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Late_frames_jump_to_the_right_time()
+        {
+            var solo = new Solo("disney");
+            var seen = new List<double>();
+            solo.Play();
+            solo.Opening.Timeline.Add(seen.Add);
+            solo.Now = 1.0; // a frame a whole second late (a slow Pi frame)
+            solo.Opening.Frame();
+            Assert.Equal(1.0, seen[^1], 6);
+            Assert.Equal(1.0, solo.Opening.Time, 6);
+            solo.Opening.Stop();
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_sound_starts_with_the_picture_and_stops_at_the_end()
+        {
+            var solo = new Solo("disney");
+            solo.Play();
+            Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, solo.Sounds.Played);
+            Assert.Equal(0, solo.Opening.Time); // the first frame drawn as the sound starts
+            Assert.Equal(0, solo.Sounds.Stopped);
+
+            solo.Now = 3.49;
+            solo.Opening.Frame();
+            Assert.Equal(0, solo.Sounds.Stopped);
+            Assert.Equal(0, solo.Ended);
+
+            solo.Now = 3.5;
+            solo.Opening.Frame();
+            Assert.Equal(1, solo.Sounds.Stopped);
+            Assert.Equal(1, solo.Ended);
+            Assert.DoesNotContain(solo.Opening, solo.Host.Children);
+
+            solo.Now = 4;
+            solo.Opening.Frame(); // a stray frame after the end does nothing
+            solo.Opening.Stop();
+            Assert.Equal(1, solo.Ended);
+            Assert.Equal(1, solo.Sounds.Stopped);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void A_missing_sound_is_a_silent_opening()
+        {
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "baird-no-sounds-" + Guid.NewGuid().ToString("N"));
+            // no sound file for it
+            var missing = new Solo("netflix", soundDirectories: new[] { dir });
+            missing.Play();
+            Assert.Empty(missing.Sounds.Played);
+            missing.Now = 2.8;
+            missing.Opening.Frame();
+            Assert.Equal(1, missing.Ended); // same timing
+            missing.Window.Close();
+
+            // no pw-play to play it with
+            var mute = new Solo("netflix", new PwPlaySoundPlayer(searchPath: "/nonexistent-baird-dir"));
+            mute.Play();
+            mute.Now = 2.79;
+            mute.Opening.Frame();
+            Assert.Equal(0, mute.Ended);
+            mute.Now = 2.8;
+            mute.Opening.Frame();
+            Assert.Equal(1, mute.Ended);
+            mute.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task Skip_stops_the_sound_and_consumes_the_key()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+            Assert.Equal(new[] { ProviderAssets.OpeningSound("disney")! }, rig.Sounds.Played);
+
+            await Wait(300); // mid-opening
+            Assert.True(page.OnAction(UiAction.Right, false));
+            Assert.Equal(1, rig.Sounds.Stopped); // at once
+            Assert.Single(rig.Ctx.Nav.State.Pages);
+            await Wait(400); // the 150 ms fade
+            Assert.False(HasOpening(page));
+            Assert.Equal(1, rig.Sounds.Stopped);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task The_page_going_mid_opening_ends_it_once()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("prime", "Prime Video");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            var opening = page.View.GetLogicalDescendants().OfType<ProviderOpening>().Single();
+            await Wait(300); // mid-opening
+            Assert.Equal(0, rig.Sounds.Stopped);
+
+            page.Destroy();
+            Assert.Equal(1, rig.Sounds.Stopped); // at once
+            Assert.False(HasOpening(page));
+            var time = opening.Time;
+            await Wait(100);
+            opening.Frame(); // a frame after it's gone draws nothing
+            Assert.Equal(time, opening.Time);
+            page.Destroy(); // going twice stops nothing more
+            await Wait((int)ProviderOpening.DurationOf("prime").TotalMilliseconds); // nor does its wall-clock end
+            Assert.Equal(1, rig.Sounds.Stopped);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Stopped_mid_opening_it_ends_once()
+        {
+            var solo = new Solo("disney");
+            solo.Play();
+            solo.Now = 1.2;
+            solo.Opening.Frame();
+            solo.Opening.Stop();
+            Assert.Equal(1, solo.Sounds.Stopped);
+            Assert.Equal(1, solo.Ended);
+            Assert.DoesNotContain(solo.Opening, solo.Host.Children);
+
+            solo.Now = 2;
+            solo.Opening.Frame(); // a no-op now
+            Assert.Equal(1.2, solo.Opening.Time, 6);
+            solo.Opening.Stop();
+            solo.Opening.Skip();
+            Assert.Equal(1, solo.Ended);
+            Assert.Equal(1, solo.Sounds.Stopped);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_video_started_mid_opening_ends_it_and_its_sound()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+
+            rig.Ctx.Nav.Play(new VideoRef("test", "from the phone")); // the phone remote or Play on Baird, while the space enters
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, rig.Sounds.Stopped); // the ta-dum doesn't play over the video
+            Assert.False(HasOpening(page));
+
+            rig.Ctx.Nav.Back(); // back to the space: no second opening, nothing more stopped
+            await Wait(100);
+            Assert.Same(page, rig.Pages.Single());
+            Assert.False(HasOpening(page));
+            Assert.Single(rig.Sounds.Played);
+            Assert.Equal(1, rig.Sounds.Stopped);
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_page_opened_over_it_mid_opening_ends_it()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("disney", "Disney+");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+
+            rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor"));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, rig.Sounds.Stopped);
+            Assert.False(HasOpening(page));
+            rig.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public async Task A_held_key_skips_once()
+        {
+            var rig = Shell();
+            rig.Ctx.OpenProvider("netflix", "Netflix");
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(HasOpening(page));
+
+            // OK held down from Home: its repeats keep coming
+            Assert.True(page.OnAction(UiAction.Ok, true));
+            for (var i = 0; i < 5; i++) { Assert.True(page.OnAction(UiAction.Ok, true)); await Wait(60); }
+            Assert.Single(rig.Ctx.Nav.State.Pages); // nothing opened
+            Assert.False(HasOpening(page));
+            Assert.Equal(1, rig.Sounds.Stopped);
+
+            Assert.True(page.OnAction(UiAction.Ok, false)); // a fresh press is the page's
+            Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
+            rig.Window.Close();
         }
 
         /// <summary>
@@ -199,48 +459,295 @@ namespace Baird.Tests.NewUi
             return TimeSpan.FromSeconds((lastLoud + 1) * (double)window / rate);
         }
 
-        [AvaloniaFact]
-        public void The_disney_opening_shows_its_wordmark_with_the_glint_inside_it()
-        {
-            var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey("disney")!), null);
-            var w = new Window { Width = 1920, Height = 1080, Content = new Panel { Children = { opening } } };
-            w.Show();
-            opening.Play();
-            Dispatcher.UIThread.RunJobs();
-            w.UpdateLayout();
-            Assert.Equal(OpeningStyle.Sparkle, opening.Style);
-            var images = opening.GetLogicalDescendants().OfType<Image>().ToList();
-            Assert.DoesNotContain(images, i => i.Name == "openingLogo"); // no square app icon
-            var wordmark = Assert.Single(images, i => i.Name == "openingWordmark");
-            Assert.NotNull(wordmark.Source);
+        /// <summary>A named part of an opening (its Name, as the builders give it).</summary>
+        private static T Part<T>(ProviderOpening opening, string name) where T : Control =>
+            opening.GetLogicalDescendants().OfType<T>().Single(c => c.Name == name);
 
-            var glint = opening.GetLogicalDescendants().OfType<Control>().Single(c => c.Name == "openingGlint");
-            Assert.True(glint.ClipToBounds);
-            Assert.IsType<Avalonia.Media.ImageBrush>(glint.OpacityMask); // the light only shows where the logo is
-            Assert.True(glint.Bounds.Width > 0 && glint.Bounds.Height > 0);
-            Assert.True(glint.Bounds.Width <= wordmark.Bounds.Width + 0.5, $"{glint.Bounds} vs {wordmark.Bounds}");
-            Assert.True(glint.Bounds.Height <= wordmark.Bounds.Height + 0.5, $"{glint.Bounds} vs {wordmark.Bounds}");
-            // the logo's drawn size is the bitmap's shape, not a 600x340 box
-            var px = ((Avalonia.Media.Imaging.Bitmap)wordmark.Source!).Size;
-            Assert.Equal(px.Width / px.Height, wordmark.Bounds.Width / wordmark.Bounds.Height, 0.01);
-            opening.Stop();
-            w.Close();
+        private static Avalonia.Matrix TransformOf(Control c) => c.RenderTransform?.Value ?? Avalonia.Matrix.Identity;
+
+        /// <summary>The opening at <paramref name="seconds"/>, drawn (seeked) in a 1920×1080 window.</summary>
+        private static Solo At(string key, double seconds)
+        {
+            var solo = new Solo(key);
+            solo.Opening.Seek(seconds);
+            solo.Window.UpdateLayout();
+            return solo;
         }
 
-        [AvaloniaTheory]
-        [InlineData("itvx", "openingWordmark")]
-        [InlineData("prime", "openingWordmark")]
-        [InlineData("iplayer", "openingLogo")]
-        [InlineData("channel4", "openingLogo")]
-        public void A_logo_fade_shows_the_wordmark_where_there_is_one(string key, string shown)
+        [AvaloniaFact]
+        public void Netflix_at_0_2_shows_the_left_stem_only()
         {
-            var opening = new ProviderOpening(ProviderSkins.For(Providers.ByKey(key)!), null);
+            var solo = At("netflix", 0.2);
+            var o = solo.Opening;
+            Assert.Equal(Avalonia.Media.Colors.Black, ((Avalonia.Media.ISolidColorBrush)o.Background!).Color); // black, edge to edge
+            Assert.Equal(1, o.Opacity);
+            var left = Part<Avalonia.Controls.Shapes.Rectangle>(o, "netflixLeft");
+            var right = Part<Avalonia.Controls.Shapes.Rectangle>(o, "netflixRight");
+            var diagonal = Part<Avalonia.Controls.Shapes.Path>(o, "netflixDiagonal");
+            Assert.Equal(Avalonia.Media.Color.Parse("#B1060F"), ((Avalonia.Media.ISolidColorBrush)left.Fill!).Color);
+            Assert.Equal(Avalonia.Media.Color.Parse("#E50914"), ((Avalonia.Media.ISolidColorBrush)diagonal.Fill!).Color);
+            Assert.True(TransformOf(left).M22 > 0.95, $"left stem at {TransformOf(left).M22} of its height"); // up, from its foot
+            Assert.True(TransformOf(right).M22 < 1e-3); // the right stem hasn't started (0.26): a sliver, never a singular scale
+            Assert.Equal(0, right.Opacity); // and unseen
+            var revealed = ((Avalonia.Media.RectangleGeometry)diagonal.Clip!).Rect.Height / diagonal.Bounds.Height;
+            Assert.InRange(revealed, 0.05, 0.5); // the diagonal is only starting down from the top
+            Assert.All(o.GetLogicalDescendants().OfType<Control>().Where(c => c.Name == "netflixRibbon"), r => Assert.Equal(0, Seen(r)));
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Netflix_at_2_4_is_ribbons_with_no_N()
+        {
+            var solo = At("netflix", 2.4);
+            var o = solo.Opening;
+            Assert.Equal(0, Part<Canvas>(o, "netflixN").Opacity); // the dive is over: no N, no stem
+            var ribbons = o.GetLogicalDescendants().OfType<Border>().Where(c => c.Name == "netflixRibbon").ToList();
+            Assert.InRange(ribbons.Count, 36, 44);
+            Assert.All(ribbons, r => Assert.IsType<Avalonia.Media.LinearGradientBrush>(r.Background)); // light with transparent ends
+            Assert.True(ribbons.Count(r => Seen(r) > 0.5) >= 30, "most ribbons are lit");
+            // spread outward from the centre: the outermost have moved further than the inner ones
+            var first = TransformOf(ribbons[0]).M31; // i = 0 (left edge) moves left
+            var last = TransformOf(ribbons[^1]).M31; // i = 39 moves right
+            Assert.True(first < -200 && last > 200, $"{first} {last}");
+            Assert.Equal(1, o.Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Disney_at_1_0_is_the_gold_arc_alone()
+        {
+            var solo = At("disney", 1.0);
+            var o = solo.Opening;
+            var arc = Part<Avalonia.Controls.Shapes.Path>(o, "disneyArc");
+            Assert.Equal(Avalonia.Media.Color.Parse("#FFC46B"), ((Avalonia.Media.ISolidColorBrush)arc.Stroke!).Color);
+            Assert.Equal(1, arc.Opacity);
+            var dash = arc.StrokeDashArray![0];
+            var drawn = 1 - arc.StrokeDashOffset / dash;
+            Assert.InRange(drawn, 0.5, 0.95); // drawing itself (0.10–1.50)
+            Assert.Equal(0, Part<Control>(o, "disneyGlow").Opacity);
+            Assert.Equal(0, Part<Control>(o, "disneySilhouette").Opacity);
+            Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
+            Assert.Equal(0, Part<Control>(o, "disneyHaze").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Disney_at_3_0_is_the_silver_wordmark_on_teal()
+        {
+            var solo = At("disney", 3.0);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 3.2–3.5
+            Assert.Equal(1, Part<Control>(o, "disneyHaze").Opacity);
+            var word = Part<Image>(o, "openingWordmark");
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(0, Part<Avalonia.Controls.Shapes.Path>(o, "disneyArc").Opacity);
+            Assert.Equal(0, Part<Control>(o, "disneyGlow").Opacity);
+            // never scaled above its bitmap
+            var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
+            Assert.True(word.Bounds.Width <= px.Width + 0.5 && word.Bounds.Height <= px.Height + 0.5, $"{word.Bounds} vs {px}");
+            solo.Window.Close();
+        }
+
+        private static Avalonia.Media.Color ColourOf(Avalonia.Media.IBrush? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
+
+        /// <summary>How opaque a part is drawn: hidden is 0, else its opacity × its paint's (the parts that fade by their brush).</summary>
+        private static double Seen(Control c)
+        {
+            if (!c.IsVisible) return 0;
+            var brush = c switch
+            {
+                Avalonia.Controls.Shapes.Shape s => s.Stroke ?? s.Fill,
+                Border b => b.Background,
+                Panel p => p.Background,
+                _ => null,
+            };
+            return c.Opacity * (brush?.Opacity ?? 1);
+        }
+
+        [AvaloniaFact]
+        public void Iplayer_at_0_5_shows_white_bbc_blocks()
+        {
+            var solo = At("iplayer", 0.5);
+            var o = solo.Opening;
+            Assert.IsType<Avalonia.Media.RadialGradientBrush>(o.Background); // dark, with a purple bloom, edge to edge
+            Assert.Equal(1, o.Opacity);
+            var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock").ToList();
+            Assert.Equal(3, blocks.Count);
+            Assert.All(blocks, b => Assert.Equal(Avalonia.Media.Colors.White, ColourOf(b.Background)));
+            Assert.All(blocks, b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}")); // the C (0.29–0.59) nearly in
+            var letters = blocks.Select(b => (TextBlock)b.Child!).ToList();
+            Assert.Equal(new[] { "B", "B", "C" }, letters.Select(l => l.Text));
+            Assert.All(letters, l => Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(l.Foreground)));
+            Assert.All(letters, l => Assert.Equal(ProviderAssets.TitleFont("iplayer"), l.FontFamily)); // BBC Reith
+            // The last block is still sliding in from the right; the first has landed.
+            Assert.Equal(0, TransformOf(blocks[0]).M31, 3);
+            Assert.True(TransformOf(blocks[2]).M31 > 0, $"{TransformOf(blocks[2]).M31}");
+            Assert.Equal(0, Part<Control>(o, "iplayerTriangle").Opacity);
+            Assert.Equal(0, Part<TextBlock>(o, "iplayerWord").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Iplayer_at_2_2_is_the_triangle_and_iplayer()
+        {
+            var solo = At("iplayer", 2.2);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 2.35–2.6
+            Assert.All(o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "iplayerBlock"), b => Assert.Equal(0, b.Opacity));
+            var triangle = Part<Avalonia.Controls.Shapes.Path>(o, "iplayerTriangle");
+            Assert.Equal(1, triangle.Opacity);
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(triangle)); // landed
+            var fill = Assert.IsType<Avalonia.Media.LinearGradientBrush>(triangle.Fill); // pink → violet
+            Assert.Equal(new[] { Avalonia.Media.Color.Parse("#FF4C98"), Avalonia.Media.Color.Parse("#B94FF0") }, fill.GradientStops.Select(s => s.Color));
+            Assert.Equal(Avalonia.Media.PenLineJoin.Round, triangle.StrokeJoin); // rounded corners
+            var word = Part<TextBlock>(o, "iplayerWord");
+            Assert.Equal("iPLAYER", word.Text);
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(Avalonia.Media.Color.Parse("#FF4C98"), ColourOf(word.Foreground));
+            Assert.Equal(ProviderAssets.TitleFont("iplayer"), word.FontFamily);
+            Assert.True(Part<Control>(o, "iplayerGlow").Opacity > 0.5); // the pink glow behind
+            Assert.True(word.Bounds.Left > triangle.Bounds.Right - 1, "iPLAYER beside the triangle");
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Itvx_at_1_0_shows_x_and_eight_chevrons()
+        {
+            var solo = At("itvx", 1.0);
+            var o = solo.Opening;
+            Assert.IsType<Avalonia.Media.RadialGradientBrush>(o.Background); // dark teal-navy
+            var lime = Avalonia.Media.Color.Parse("#DEEB52");
+            var x = Part<Avalonia.Controls.Shapes.Path>(o, "itvxX");
+            Assert.Equal(1, x.Opacity);
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(x)); // landed (0.38–0.63)
+            Assert.Equal(lime, ColourOf(x.Stroke));
+            var chevrons = o.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Polyline>().Where(c => c.Name == "itvxChevron").ToList();
+            Assert.Equal(8, chevrons.Count);
+            Assert.All(chevrons, c => Assert.Equal(lime, ColourOf(c.Stroke)));
+            Assert.All(chevrons, c => Assert.True(c.Opacity >= 0.35, $"chevron at {c.Opacity}")); // in, pulsing
+            Assert.All(chevrons, c => Assert.InRange(TransformOf(c).M31, -1, 1)); // flown in (the last lands at 0.96)
+            Assert.Equal(4, chevrons.Count(c => c.Bounds.Center.X < 960));
+            Assert.Equal(0, Part<Control>(o, "itvxTwinkle").Opacity);
+            Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Itvx_at_2_5_is_the_wordmark()
+        {
+            var solo = At("itvx", 2.5);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 2.7–3.0
+            var word = Part<Image>(o, "openingWordmark");
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(0, Part<Control>(o, "itvxX").Opacity);
+            Assert.All(o.GetLogicalDescendants().OfType<Control>().Where(c => c.Name == "itvxChevron"), c => Assert.Equal(0, c.Opacity));
+            var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
+            Assert.True(word.Bounds.Width <= px.Width + 0.5 && word.Bounds.Height <= px.Height + 0.5, $"{word.Bounds} vs {px}"); // never above its bitmap
+            Assert.InRange(word.Bounds.Width, 590, 600); // the mockup's size (298 px at 960)
+            solo.Window.Close();
+        }
+
+        private static readonly string[] Channel4Colours = { "#1F3A93", "#7B2CBF", "#F4C20D", "#8ECAE6", "#E63946", "#2EC4B6" };
+
+        [AvaloniaFact]
+        public void Channel4_at_1_0_shows_four_coloured_blocks()
+        {
+            var solo = At("channel4", 1.0);
+            var o = solo.Opening;
+            Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
+            Assert.Equal(1, o.Opacity);
+            var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "channel4Block").ToList();
+            Assert.Equal(6, blocks.Count);
+            // one by one every 0.26 s from 0.05: four are in, the fifth (1.09) and sixth (1.35) not yet
+            Assert.All(blocks.Take(4), b => Assert.True(b.Opacity > 0.9, $"block at {b.Opacity}"));
+            Assert.All(blocks.Skip(4), b => Assert.Equal(0, b.Opacity));
+            Assert.Equal(Channel4Colours.Select(Avalonia.Media.Color.Parse), blocks.Select(b => ColourOf(b.Background)));
+            Assert.All(blocks, b => Assert.Equal(1, b.BoxShadow.Count)); // each with a flat drop shadow
+            Assert.All(blocks.Take(4), b => Assert.NotEqual(Avalonia.Matrix.Identity, TransformOf(b))); // scattered, not yet in the 4
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Channel4_at_2_5_is_a_green_4()
+        {
+            var solo = At("channel4", 2.5);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 2.9–3.2
+            var blocks = o.GetLogicalDescendants().OfType<Border>().Where(b => b.Name == "channel4Block").ToList();
+            Assert.Equal(6, blocks.Count);
+            var green = Avalonia.Media.Color.Parse("#AAFF89");
+            Assert.All(blocks, b => Assert.Equal(green, ColourOf(b.Background)));
+            Assert.All(blocks, b => Assert.Equal(1, b.Opacity));
+            // in their places in the 4: only the diagonal is turned (32°), none moved
+            for (var i = 0; i < 6; i++)
+            {
+                var m = TransformOf(blocks[i]);
+                Assert.Equal(0, m.M31, 3);
+                Assert.Equal(0, m.M32, 3);
+                Assert.Equal(i == 1 ? Math.Sin(32 * Math.PI / 180) : 0, m.M12, 3);
+            }
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Prime_at_0_9_is_blue_arcs()
+        {
+            var solo = At("prime", 0.9);
+            var o = solo.Opening;
+            Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
+            var arcs = o.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Path>().Where(a => a.Name == "primeArc").ToList();
+            Assert.Equal(6, arcs.Count);
+            Assert.All(arcs, a =>
+            {
+                var stroke = Assert.IsType<Avalonia.Media.LinearGradientBrush>(a.Stroke);
+                Assert.Equal(new[] { "#0A3FB8", "#1A7BFF", "#0B1F4D" }.Select(Avalonia.Media.Color.Parse), stroke.GradientStops.Select(s => s.Color));
+            });
+            // each turns in its own layer (clipped to the stage, as the mockup's svgs): all swept in (the last from 0.55), the first at rest;
+            // each fades by its stroke's brush, the layers staying opaque (no offscreen layer per arc)
+            var layers = arcs.Select(a => (Control)a.Parent!).ToList();
+            Assert.Equal(1, Part<Control>(o, "primeArcs").Opacity);
+            Assert.All(layers, l => { Assert.True(l.IsVisible); Assert.Equal(1, l.Opacity); });
+            Assert.All(arcs, a => Assert.True(a.Stroke!.Opacity > 0.5, $"arc at {a.Stroke!.Opacity}"));
+            Assert.Equal(1, arcs[0].Stroke!.Opacity);
+            Assert.Equal(Avalonia.Matrix.Identity, TransformOf(layers[0]));
+            Assert.Equal(0, Seen(Part<Control>(o, "primeField")));
+            Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
+            Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Prime_at_2_5_is_the_wordmark_on_black()
+        {
+            var solo = At("prime", 2.5);
+            var o = solo.Opening;
+            Assert.Equal(1, o.Opacity); // the fade out is 3.1–3.4
+            Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
+            var word = Part<Image>(o, "openingWordmark");
+            Assert.Equal(1, word.Opacity);
+            Assert.Equal(0, Seen(Part<Control>(o, "primeField"))); // a hard cut at 1.98: no blue, no smile, no arcs
+            Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
+            Assert.Equal(0, Part<Control>(o, "primeArcs").Opacity);
+            var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
+            Assert.True(word.Bounds.Width <= px.Width + 0.5 && word.Bounds.Height <= px.Height + 0.5, $"{word.Bounds} vs {px}"); // never above its bitmap
+            Assert.InRange(word.Bounds.Width, 500, 512); // the mockup's size (254 px at 960)
+            Assert.InRange(word.Bounds.Center.X, 955, 965);
+            solo.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void A_provider_without_an_opening_of_its_own_fades_in_its_logo()
+        {
+            var other = new Provider("other", "Other", "Other", 0, Avalonia.Media.Colors.Black, Avalonia.Media.Colors.Black, Avalonia.Media.Colors.White, "O", Avalonia.Media.Colors.White);
+            var opening = new ProviderOpening(ProviderSkins.For(other), null);
             var w = new Window { Width = 1920, Height = 1080, Content = new Panel { Children = { opening } } };
             w.Show();
-            opening.Play();
             Assert.Equal(OpeningStyle.LogoFade, opening.Style);
-            Assert.Equal(new[] { shown }, opening.GetLogicalDescendants().OfType<Image>().Select(i => i.Name));
-            opening.Stop();
+            opening.Seek(0.5);
+            Assert.Equal(1, opening.Opacity);
+            opening.Seek(opening.Duration.TotalSeconds);
+            Assert.Equal(0, opening.Opacity);
             w.Close();
         }
 

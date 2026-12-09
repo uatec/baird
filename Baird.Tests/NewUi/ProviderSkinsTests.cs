@@ -40,7 +40,7 @@ namespace Baird.Tests.NewUi
             Assert.True(disney.RadialGround);
             Assert.Equal(Color.Parse("#1F2A4D"), disney.Ground);
             Assert.Equal(Color.Parse("#040714"), disney.GroundEnd);
-            Assert.Equal(OpeningStyle.Sparkle, disney.Opening);
+            Assert.Equal(OpeningStyle.DisneyArc, disney.Opening);
             Assert.Equal(ProviderRowKind.BrandTiles, disney.RowOrder[0]);
             Assert.Null(disney.Eyebrow);
             var iplayer = ProviderSkins.For(Providers.ByKey("iplayer")!);
@@ -48,11 +48,15 @@ namespace Baird.Tests.NewUi
             Assert.Equal(HeroStyle.Split, iplayer.Hero);
             Assert.Equal("Channels", iplayer.RowNames[ProviderRowKind.LiveChannels]);
             Assert.Empty(iplayer.Menu);
+            Assert.Equal(OpeningStyle.IPlayer2022, iplayer.Opening);
+            Assert.Equal(OpeningStyle.Itvx, ProviderSkins.For(Providers.ByKey("itvx")!).Opening);
             var c4 = ProviderSkins.For(Providers.ByKey("channel4")!);
             Assert.Equal(new[] { ProviderRowKind.Trending, ProviderRowKind.ContinueWatching, ProviderRowKind.LiveChannels, ProviderRowKind.New, ProviderRowKind.Genre }, c4.RowOrder);
             Assert.Equal("Box sets", c4.RowNames[ProviderRowKind.Trending]);
             Assert.Equal(HeroStyle.FullWidth, c4.Hero);
-            Assert.Equal(OpeningStyle.LogoFade, ProviderSkins.For(Providers.ByKey("prime")!).Opening);
+            Assert.Equal(OpeningStyle.Channel4Blocks, c4.Opening);
+            Assert.Equal(OpeningStyle.PrimeArcs, ProviderSkins.For(Providers.ByKey("prime")!).Opening);
+            Assert.All(Providers.All, p => Assert.NotEqual(OpeningStyle.LogoFade, ProviderSkins.For(p).Opening)); // each its own
             Assert.Equal("Top 10 in the UK", ProviderSkins.For(Providers.ByKey("prime")!).RowNames[ProviderRowKind.Top10]);
             Assert.Equal("Live now", ProviderSkins.For(Providers.ByKey("itvx")!).RowNames[ProviderRowKind.LiveChannels]);
         }

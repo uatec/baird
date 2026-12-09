@@ -12,7 +12,7 @@ namespace Baird.NewUi.Theme
     public enum HeroStyle { FullBleed, Banner, Split, FullWidth }
 
     /// <summary>The branded opening played on entering a space.</summary>
-    public enum OpeningStyle { NetflixN, Sparkle, LogoFade }
+    public enum OpeningStyle { NetflixN, DisneyArc, IPlayer2022, Itvx, Channel4Blocks, PrimeArcs, LogoFade }
 
     /// <summary>What a space's menu word opens: the space itself (Home), search inside it, or a page of part of it.</summary>
     public enum MenuTarget { Home, Series, Films, Watchlist, Originals, Live, Categories, Search }
@@ -60,19 +60,19 @@ namespace Baird.NewUi.Theme
                 Names("Continue Watching", "Trending Now", "New Releases", top10: "Top 10 TV Shows in the UK Today"), "N {0}", OpeningStyle.NetflixN),
             ["disney"] = new("disney", C("#1F2A4D"), C("#040714"), true, C("#FFFFFF"), Menu(("HOME", MHome), ("SEARCH", MSearch), ("WATCHLIST", MWatchlist), ("ORIGINALS", MOriginals), ("MOVIES", MFilms), ("SERIES", MSeries)),
                 HeroStyle.Banner, new TileStyle(8, C("#FFFFFF"), true, true, C("#FFFFFF")), new[] { Brands, CW, Trending, New, Genre },
-                Names("Continue Watching", "Trending", "New to Disney+"), null, OpeningStyle.Sparkle),
+                Names("Continue Watching", "Trending", "New to Disney+"), null, OpeningStyle.DisneyArc),
             ["iplayer"] = new("iplayer", C("#0D0D0D"), C("#0D0D0D"), false, C("#FF4C98"), new MenuItem[0], // its category pills are the menu
                 HeroStyle.Split, new TileStyle(0, C("#FF4C98"), false, false, C("#FF4C98")), new[] { Pills, Live, CW, Trending, New, Genre },
-                Names("Continue Watching", "Most Popular", "New", live: "Channels"), null, OpeningStyle.LogoFade),
+                Names("Continue Watching", "Most Popular", "New", live: "Channels"), null, OpeningStyle.IPlayer2022),
             ["itvx"] = new("itvx", C("#0A0A17"), C("#0A0A17"), false, C("#DEEB52"), Menu(("Home", MHome), ("Live", MLive), ("Categories", MCategories), ("Box sets", MSeries), ("My ITVX", MWatchlist)),
                 HeroStyle.FullBleed, new TileStyle(6, C("#DEEB52"), false, false, C("#DEEB52")), new[] { Live, CW, Trending, New, Genre },
-                Names("Continue watching", "Popular box sets", "New on ITVX", live: "Live now"), null, OpeningStyle.LogoFade),
+                Names("Continue watching", "Popular box sets", "New on ITVX", live: "Live now"), null, OpeningStyle.Itvx),
             ["channel4"] = new("channel4", C("#000000"), C("#000000"), false, C("#AAFF89"), Menu(("Home", MHome), ("Box sets", MSeries), ("Categories", MCategories), ("Live", MLive)),
                 HeroStyle.FullWidth, new TileStyle(0, C("#AAFF89"), false, false, C("#AAFF89")), new[] { Trending, CW, Live, New, Genre },
-                Names("Continue watching", "Box sets", "New on Channel 4", live: "Live"), null, OpeningStyle.LogoFade),
+                Names("Continue watching", "Box sets", "New on Channel 4", live: "Live"), null, OpeningStyle.Channel4Blocks),
             ["prime"] = new("prime", C("#0F171E"), C("#0F171E"), false, C("#1A98FF"), Menu(("Home", MHome), ("Films", MFilms), ("TV shows", MSeries)),
                 HeroStyle.FullBleed, new TileStyle(8, C("#FFFFFF"), true, false, C("#1A98FF")), new[] { CW, Top10, Trending, New, Genre },
-                Names("Continue watching", "Trending now", "New on Prime", top10: "Top 10 in the UK"), null, OpeningStyle.LogoFade),
+                Names("Continue watching", "Trending now", "New on Prime", top10: "Top 10 in the UK"), null, OpeningStyle.PrimeArcs),
         };
 
         /// <summary>The provider's skin (a plain dark one, in its own colours, for a provider with none of its own).</summary>

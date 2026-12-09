@@ -7,14 +7,22 @@ Bundled under `Baird/Assets/`, exposed via `Baird.NewUi.Theme.ProviderAssets`.
 Copied unchanged from `logo-<key>.png` in this directory (300x300) for netflix, disney, iplayer, itvx, channel4, prime.
 
 ## Wordmarks (`Providers/<key>-wordmark.png`, transparent, 160 px tall)
-Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-h 240`, its opening size). None bundled for iplayer, channel4.
+Rasterised with `rsvg-convert -h 160` from Wikimedia SVGs (disney: `-w 804`, its opening size, 804x437; itvx: `-w 596`, 596x201). None bundled for iplayer, channel4.
 - netflix: https://commons.wikimedia.org/wiki/Special:FilePath/Netflix_2015_logo.svg
 - prime: https://commons.wikimedia.org/wiki/Special:FilePath/Prime_Video_logo_(2024).svg (blue "prime video" with smile)
 - itvx: https://en.wikipedia.org/wiki/Special:FilePath/ITVX_logo.svg
+  (sha256 952bfe73…8038; lime #DEEB52, used unchanged). Re-rasterised at `-w 596` (596x201) on 2026-12-09 for the
+  cinematic opening, which shows it 596 px wide, as the mockup does at 1080p (the `-h 160` raster was reproduced
+  byte-for-byte from the same SVG first, to confirm the recipe). The space header still shows it at its fixed height.
 - disney: https://commons.wikimedia.org/wiki/File:Disney%2B_logo.svg (original https://upload.wikimedia.org/wikipedia/commons/3/3e/Disney%2B_logo.svg,
   1041x565, sha256 ad0ea07c…6140; Commons lists it as public domain, by Disney Enterprises). The original is dark blue with a
-  blue gradient arc; for the dark ground every fill (`#01147c` and the arc's radial gradient) was set to `#ffffff` with sed
-  before rasterising (fetched 2026-12-08). Used by the space header and the Sparkle opening (also as the glint's mask).
+  blue gradient arc; for the dark ground every colour was set to white and the arc gradient's last `stop-opacity="0"` to 1
+  (`sed -E 's/#[0-9a-fA-F]{6}/#ffffff/g; s/stop-opacity="0"/stop-opacity="1"/'`) before rasterising (fetched 2026-12-08;
+  re-rasterised at `-w 804` on 2026-12-09 for the cinematic opening, which shows it 804 px wide, as the mockup does at 1080p).
+  Used by the space header and the Disney+ opening (also as its black silhouette's mask).
+  - `disney-wordmark-glow.png` (868x501): the opening's soft glow round the silver wordmark (the mockup's CSS
+    `drop-shadow(0 0 8px rgba(200,250,255,.6))` at 2x), made once with PIL: the wordmark's alpha, padded 32 px each side,
+    Gaussian-blurred (radius 8), scaled by 0.6, as the alpha of a (200, 250, 255) fill.
 
 ## Fonts (`Fonts/Providers/`)
 All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF with fontTools (brotli); no outline changes.
@@ -37,4 +45,12 @@ All fetched as woff/woff2 from the services' own sites and converted to TTF/OTF 
   `ffmpeg -ar 48000 -ac 2` to WAV. 2026-12-08: trimmed from 3.60 s to 2.80 s with a 0.35 s raised-cosine fade-out
   (Python `wave`, 16-bit stereo 48 kHz) so it is audible (above -50 dBFS RMS, 25 ms windows) until ~2.725 s, matching the N
   opening (2.75 s). Beats: "ta" onset ~0.39 s, "dum" ~0.54 s, then a swell peaking ~2.2–2.5 s. Copied to the output directory as Content (not an Avalonia resource) so `pw-play` can open it.
-  No opening sounds sourced for the other services.
+  2026-12-09 (cinematic openings): re-cut to 0–2.8 s with a 0.3 s fade-out, the Netflix opening's length.
+- opening-disney.wav, opening-itvx.wav, opening-channel4.wav, opening-prime.wav (2026-12-09): cut with ffmpeg from the
+  YouTube idents used as the cinematic openings' references (personal project), 20 ms fade-in, fade-out of the given
+  length, 48 kHz stereo 16-bit WAV, each as long as its opening:
+  - disney: Disney+ EWxFJlPN8Iw, from 0.75 s for 3.5 s (0.6 s fade-out).
+  - itvx: ITVX iL6Os0J5oV8, from 0.45 s for 3.0 s (0.6 s fade-out).
+  - channel4: All 4 SyVglkHmAJA, from 1.3 s for 3.2 s (0.5 s fade-out).
+  - prime: Prime Video QJNynN61wHA, from 1.2 s for 3.4 s (0.6 s fade-out).
+  BBC iPlayer has none (its 2022 ident, G2230WJxX24, is silent). See `../2026-12-09-cinematic-openings-design.md` (Sources).
