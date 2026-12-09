@@ -251,7 +251,7 @@ namespace Baird.NewUi
             _shell.Stage.Children.Insert(0, radio);
             void RefreshRadio() => radio.Update(
                 playback.Current is { Kind: "live", Channel: { } rc } && playback.IsAudioOnly && !playback.IsLoading && playback.Failure == null ? rc : null,
-                _ctx.Programme, DateTimeOffset.Now);
+                _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle);
             var promptText = new TextBlock { FontSize = 28, FontWeight = FontWeight.SemiBold, Foreground = Baird.NewUi.Theme.T.FocusInk };
             var prompt = new Border
             {

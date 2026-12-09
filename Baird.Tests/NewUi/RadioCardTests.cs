@@ -46,5 +46,43 @@ namespace Baird.Tests.NewUi
             card.Update(null, null, Noon);
             Assert.False(card.IsVisible);
         }
+
+        private static readonly Channel Kiss = new("radio:a", "", "Kiss", null, "http://u", IsRadio: true);
+
+        [AvaloniaFact]
+        public void Internet_station_shows_the_song()
+        {
+            var card = new RadioCard();
+            card.Update(Kiss, null, Noon, "Dua Lipa - Houdini");
+            var texts = Texts(card);
+            Assert.Contains("Kiss", texts);
+            Assert.Contains("Dua Lipa - Houdini", texts);
+            Assert.DoesNotContain("No programme information", texts);
+        }
+
+        [AvaloniaFact]
+        public void Internet_station_without_song_shows_its_name()
+        {
+            var card = new RadioCard();
+            card.Update(Kiss, null, Noon);
+            var texts = Texts(card);
+            Assert.Contains("Kiss", texts);
+            Assert.DoesNotContain("No programme information", texts);
+            Assert.DoesNotContain("  ·  Kiss", texts);
+        }
+    }
+}
+
+namespace Baird.Tests.NewUi
+{
+    public class StreamTitleTests
+    {
+        [Xunit.Theory]
+        [Xunit.InlineData("  Dua Lipa - Houdini \n", "Dua Lipa - Houdini")]
+        [Xunit.InlineData("   ", null)]
+        [Xunit.InlineData("", null)]
+        [Xunit.InlineData(null, null)]
+        public void Icy_titles_are_trimmed_and_empty_means_none(string? raw, string? expected) =>
+            Xunit.Assert.Equal(expected, Baird.Mpv.MpvPlayer.CleanStreamTitle(raw));
     }
 }

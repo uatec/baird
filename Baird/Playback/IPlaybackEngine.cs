@@ -22,6 +22,10 @@ namespace Baird.Playback
         /// <summary>The loaded stream carries sound but no picture (a radio channel). Known once <see cref="FileLoaded"/> fires.</summary>
         bool IsAudioOnly => false;
 
+        /// <summary>The song an internet radio station says it's playing (ICY StreamTitle); null when it says nothing.</summary>
+        event EventHandler<string?>? StreamTitleChanged { add { } remove { } }
+        string? StreamTitle => null;
+
         void Play(string url, double? startSeconds = null);
         void Pause();
         void Resume();

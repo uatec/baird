@@ -63,6 +63,8 @@ namespace Baird.NewUi.Playback
         public bool IsPaused { get; private set; }
         /// <summary>What loaded is sound only (a radio channel): there is no picture to show.</summary>
         public bool IsAudioOnly { get; private set; }
+        /// <summary>The song an internet station says it is playing; null when none or not a station.</summary>
+        public string? StreamTitle { get; private set; }
         public PlaybackState State => _engine.State;
         public TimeSpan Position => TimeSpan.FromSeconds(Math.Max(0, ShownPositionSeconds()));
 
@@ -110,6 +112,7 @@ namespace Baird.NewUi.Playback
                 });
             _engine.FileLoaded += (_, _) => _post(() => { _seekTarget = null; OnLoaded(); });
             _engine.StreamEnded += (_, _) => _post(OnEnded);
+            _engine.StreamTitleChanged += (_, t) => _post(() => { StreamTitle = t; Changed?.Invoke(); });
             _engine.PauseStateChanged += (_, paused) => _post(() => { IsPaused = paused; Changed?.Invoke(); });
             _engine.DurationChanged += (_, d) => _post(() => { if (d > 0) _lastDuration = TimeSpan.FromSeconds(d); Changed?.Invoke(); });
         }
@@ -121,7 +124,7 @@ namespace Baird.NewUi.Playback
             SaveCurrent();
             ResetWatched();
             Current = new NowPlaying("live", channel.Id, channel.Name, channel.StreamUrl, channel);
-            BehindLive = TimeSpan.Zero; _pausedAt = null; IsPaused = false; Failure = null; IsLoading = true; IsAudioOnly = false; _saved = false; _quickDrops = 0;
+            BehindLive = TimeSpan.Zero; _pausedAt = null; IsPaused = false; Failure = null; IsLoading = true; IsAudioOnly = false; StreamTitle = null; _saved = false; _quickDrops = 0;
             _tuneTimer?.Dispose(); _loadTimer?.Dispose();
             _tuneTimer = _timers.After(TuneDebounce, () => Start(channel.StreamUrl, null));
             Changed?.Invoke();
@@ -134,7 +137,7 @@ namespace Baird.NewUi.Playback
             ResetWatched();
             _tuneTimer?.Dispose();
             Current = new NowPlaying("vod", itemId, title, url, null);
-            IsAudioOnly = false;
+            IsAudioOnly = false; StreamTitle = null;
             BehindLive = TimeSpan.Zero; _pausedAt = null; IsPaused = false; Failure = null; _saved = false;
             _loadTimer?.Dispose();
             Start(url, resume > TimeSpan.Zero ? resume.TotalSeconds : null);
@@ -310,7 +313,7 @@ namespace Baird.NewUi.Playback
             ResetWatched();
             _tuneTimer?.Dispose(); _loadTimer?.Dispose();
             _engine.Stop();
-            Current = null; IsLoading = false; IsAudioOnly = false;
+            Current = null; IsLoading = false; IsAudioOnly = false; StreamTitle = null;
             Changed?.Invoke();
         }
 

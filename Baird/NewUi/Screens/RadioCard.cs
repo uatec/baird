@@ -61,14 +61,17 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>Shown while a radio channel plays; null hides it.</summary>
-        public void Update(Channel? channel, Programme? now, DateTimeOffset at)
+        public void Update(Channel? channel, Programme? now, DateTimeOffset at, string? song = null)
         {
             IsVisible = channel != null;
             if (channel == null) return;
-            _channel.Text = $"{channel.Number}  ·  {channel.Name}";
+            var numbered = !string.IsNullOrEmpty(channel.Number) && channel.Number != "0";
+            _channel.Text = numbered ? $"{channel.Number}  ·  {channel.Name}" : channel.Name;
+            var station = channel.Id.StartsWith(Baird.Services.RadioBrowserService.IdPrefix, StringComparison.Ordinal);
             var real = now is { NoInfo: false };
-            _title.Text = real ? now!.Title : channel.Name;
+            _title.Text = real ? now!.Title : song is { Length: > 0 } ? song : channel.Name;
             _times.Text = real ? $"{now!.Start.LocalDateTime:HH:mm} – {now.End.LocalDateTime:HH:mm}" : "No programme information";
+            _times.IsVisible = real || !station;
             _synopsis.Text = real ? now!.Synopsis ?? now.Subtitle ?? "" : "";
             _synopsis.IsVisible = _synopsis.Text.Length > 0;
             _bar.IsVisible = real;

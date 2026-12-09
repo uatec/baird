@@ -23,6 +23,9 @@ namespace Baird.Tests.NewUi
             public event EventHandler? StreamEnded;
             public event EventHandler<bool>? PauseStateChanged;
             public event EventHandler<double>? DurationChanged;
+            public event EventHandler<string?>? StreamTitleChanged;
+            public string? StreamTitle { get; set; }
+            public void Title(string? t) { StreamTitle = t; StreamTitleChanged?.Invoke(this, t); }
             public void Play(string url, double? startSeconds = null) { Plays.Add((url, startSeconds)); State = PlaybackState.Loading; }
             public void Pause() { Calls.Add("pause"); State = PlaybackState.Paused; PauseStateChanged?.Invoke(this, true); }
             public void Resume() { Calls.Add("resume"); State = PlaybackState.Playing; PauseStateChanged?.Invoke(this, false); }
@@ -61,6 +64,22 @@ namespace Baird.Tests.NewUi
             var e = new FakeEngine(); var t = new FakeTimers(); var saved = new List<(string, TimeSpan)>();
             var c = new PlaybackController(e, a => a(), t, () => t.Now, (id, pos, dur) => saved.Add((id, pos)));
             return (c, e, t, saved);
+        }
+
+        [Fact]
+        public void StreamTitle_follows_the_engine_and_clears_on_a_new_play()
+        {
+            var (c, e, _, _) = Build();
+            var changes = 0; c.Changed += () => changes++;
+            c.PlayLive(Ch("1"));
+            e.Title("A - B");
+            Assert.Equal("A - B", c.StreamTitle);
+            Assert.True(changes > 0);
+            c.PlayLive(Ch("2"));
+            Assert.Null(c.StreamTitle);
+            e.Title("C - D");
+            c.Stop();
+            Assert.Null(c.StreamTitle);
         }
 
         [Fact]

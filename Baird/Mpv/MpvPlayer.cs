@@ -26,6 +26,7 @@ namespace Baird.Mpv
         private const ulong ObserveDuration = 2;
         private const ulong ObserveTimePos = 3;
         private const ulong ObservePath = 4;
+        private const ulong ObserveIcyTitle = 5;
 
         private IntPtr _mpvHandle;
         private IntPtr _renderContext;
@@ -79,6 +80,8 @@ namespace Baird.Mpv
         public event EventHandler<bool>? PauseStateChanged;
         /// <summary>Fired when the file duration becomes known or changes. Arg is seconds.</summary>
         public event EventHandler<double>? DurationChanged;
+        /// <summary>Fired when the station's ICY StreamTitle changes (null once it's cleared or a new file loads).</summary>
+        public event EventHandler<string?>? StreamTitleChanged;
 
         private volatile PlaybackState _state = PlaybackState.Idle;
         public PlaybackState State
@@ -92,6 +95,18 @@ namespace Baird.Mpv
         public double DurationSeconds => Volatile.Read(ref _durationSeconds);
         private volatile bool _audioOnly;
         public bool IsAudioOnly => _audioOnly;
+        private volatile string? _streamTitle;
+        public string? StreamTitle => _streamTitle;
+
+        /// <summary>An ICY title as shown: surrounding whitespace stripped, null when nothing is left.</summary>
+        internal static string? CleanStreamTitle(string? raw) => string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+
+        private void SetStreamTitle(string? title)
+        {
+            if (_streamTitle == title) return;
+            _streamTitle = title;
+            StreamTitleChanged?.Invoke(this, title);
+        }
         public string CurrentPath => _currentPath ?? "None";
 
         public MpvPlayer(IReadOnlyDictionary<string, string>? optionOverrides = null)
@@ -202,6 +217,7 @@ namespace Baird.Mpv
             LibMpv.mpv_observe_property(_mpvHandle, ObserveDuration, "duration", LibMpv.MpvFormat.Double);
             LibMpv.mpv_observe_property(_mpvHandle, ObserveTimePos, "time-pos", LibMpv.MpvFormat.Double);
             LibMpv.mpv_observe_property(_mpvHandle, ObservePath, "path", LibMpv.MpvFormat.String);
+            LibMpv.mpv_observe_property(_mpvHandle, ObserveIcyTitle, "metadata/by-key/icy-title", LibMpv.MpvFormat.String);
 
             _eventLoopRunning = true;
             _eventThread = new System.Threading.Thread(EventLoop)
@@ -363,6 +379,10 @@ namespace Baird.Mpv
 
                 case ObservePath:
                     _currentPath = hasValue ? Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(prop.Data)) : null;
+                    break;
+
+                case ObserveIcyTitle:
+                    SetStreamTitle(hasValue ? CleanStreamTitle(Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(prop.Data))) : null);
                     break;
             }
         }
@@ -629,6 +649,7 @@ namespace Baird.Mpv
             // Set Loading before the load is queued so a fast FileLoaded can't be overwritten.
             State = PlaybackState.Loading;
             _audioOnly = false;
+            SetStreamTitle(null);
             Volatile.Write(ref _timePosSeconds, 0);
 
             // Any Play supersedes an iPlayer resolution still in flight.
@@ -714,6 +735,7 @@ namespace Baird.Mpv
             Interlocked.Increment(ref _playGeneration);
             Command("stop");
             State = PlaybackState.Idle;
+            SetStreamTitle(null);
         }
 
         /// <summary>Queues an mpv command. Returns immediately; failures are logged.</summary>

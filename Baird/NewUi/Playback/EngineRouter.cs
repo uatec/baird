@@ -24,6 +24,7 @@ namespace Baird.NewUi.Playback
         public event EventHandler? StreamEnded;
         public event EventHandler<bool>? PauseStateChanged;
         public event EventHandler<double>? DurationChanged;
+        public event EventHandler<string?>? StreamTitleChanged;
         /// <summary>The browser engine's loading step changed (StatusText).</summary>
         public event EventHandler? StatusChanged;
         /// <summary>The browser engine couldn't play: the reason, for the viewer.</summary>
@@ -43,6 +44,7 @@ namespace Baird.NewUi.Playback
             e.StreamEnded += (_, a) => { if (Active == e) StreamEnded?.Invoke(this, a); };
             e.PauseStateChanged += (_, a) => { if (Active == e) PauseStateChanged?.Invoke(this, a); };
             e.DurationChanged += (_, a) => { if (Active == e) DurationChanged?.Invoke(this, a); };
+            e.StreamTitleChanged += (_, a) => { if (Active == e) StreamTitleChanged?.Invoke(this, a); };
             if (e is IBrowserPlaybackEngine b)
             {
                 b.StatusChanged += (_, a) => { if (Active == e) StatusChanged?.Invoke(this, a); };
@@ -59,6 +61,7 @@ namespace Baird.NewUi.Playback
         public double TimePositionSeconds => Active.TimePositionSeconds;
         public double DurationSeconds => Active.DurationSeconds;
         public bool IsAudioOnly => Active.IsAudioOnly;
+        public string? StreamTitle => Active.StreamTitle;
 
         private static IDisposable Doing(string what) => Diagnostics.Breadcrumbs.Shared.Doing(what);
 
