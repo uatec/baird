@@ -51,7 +51,7 @@ namespace Baird.Tests.NewUi
             var shows = new ShowData(w.Data, w.Seerr, w.Search, TimeSpan.FromMilliseconds(200), clock: () => clock.Now);
             shows.RefreshSink = (key, run) => queue.Submit(new[] { new WorkItem(key, Rank.Page, run) });
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            return (w, shows, r.Top!.Title!, clock, queue, gate, timers);
+            return (w, shows, r.OnDemand[0].Title!, clock, queue, gate, timers);
         }
 
         [Fact]

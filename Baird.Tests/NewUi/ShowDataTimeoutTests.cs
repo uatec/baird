@@ -13,7 +13,7 @@ namespace Baird.Tests.NewUi
         private static async Task<ShowDetails> Simpsons(CatalogueTests.World w, ShowData shows)
         {
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            return await shows.DetailsAsync(r.Top!.Title!, fresh: true);
+            return await shows.DetailsAsync(r.OnDemand[0].Title!, fresh: true);
         }
 
         [Fact]
@@ -25,7 +25,7 @@ namespace Baird.Tests.NewUi
             w.Jellyfin.HangChildren = true;
 
             var sw = Stopwatch.StartNew();
-            var task = shows.DetailsAsync(r.Top!.Title!, fresh: true);
+            var task = shows.DetailsAsync(r.OnDemand[0].Title!, fresh: true);
             var done = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(2)));
             Assert.Same(task, done);
             var d = await task;
@@ -41,7 +41,7 @@ namespace Baird.Tests.NewUi
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
             w.Seerr.HangStatus = true;
 
-            var task = shows.DetailsAsync(r.Top!.Title!, fresh: true);
+            var task = shows.DetailsAsync(r.OnDemand[0].Title!, fresh: true);
             var done = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(2)));
             Assert.Same(task, done);
             var d = await task;
@@ -57,7 +57,7 @@ namespace Baird.Tests.NewUi
             w.Jellyfin.HangChildren = true; w.IPlayer.HangChildren = true; w.Seerr.HangStatus = true;
 
             var sw = Stopwatch.StartNew();
-            await Assert.ThrowsAsync<ShowLoadTimeoutException>(() => shows.DetailsAsync(r.Top!.Title!, fresh: true));
+            await Assert.ThrowsAsync<ShowLoadTimeoutException>(() => shows.DetailsAsync(r.OnDemand[0].Title!, fresh: true));
             Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3));
         }
 

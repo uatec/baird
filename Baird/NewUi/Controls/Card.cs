@@ -334,7 +334,7 @@ namespace Baird.NewUi.Controls
 
         private readonly Grid _layers;
 
-        /// <summary>Something drawn on the artwork (under the dimming), e.g. the top result's name and pill.</summary>
+        /// <summary>Something drawn on the artwork (under the dimming), e.g. a name and pill set on it.</summary>
         public void Overlay(Control c) => _layers.Children.Insert(_layers.Children.IndexOf(_dim), c);
 
         public bool Lit

@@ -205,13 +205,17 @@ namespace Baird.NewUi.Model
     /// <summary>One search result, shown as a card. <see cref="Card"/> carries what playing it needs.</summary>
     public sealed record SearchHit(HitKind Kind, HomeCard Card, CatalogueTitle? Title = null, double Score = 0);
 
-    /// <summary>Search results grouped as the design has them: top result, shows and films, channels, on TV.</summary>
+    /// <summary>
+    /// Search results in four sections, always in this order: <see cref="Live"/> (TV and radio channels),
+    /// <see cref="OnDemand"/> (titles on a library or streaming service, or only Seerr has), <see cref="OnTv"/> (guide
+    /// listings) and <see cref="YouTube"/> (titles found only on YouTube). Nothing is lifted out of its section.
+    /// </summary>
     /// <remarks><see cref="Pending"/>: the library sources still searching (results arrive source by source).</remarks>
-    public sealed record SearchResults(string Query, SearchHit? Top, IReadOnlyList<SearchHit> Titles, IReadOnlyList<SearchHit> Channels, IReadOnlyList<SearchHit> OnTv,
-        IReadOnlyList<string>? PendingSources = null)
+    public sealed record SearchResults(string Query, IReadOnlyList<SearchHit> Live, IReadOnlyList<SearchHit> OnDemand, IReadOnlyList<SearchHit> OnTv,
+        IReadOnlyList<SearchHit> YouTube, IReadOnlyList<string>? PendingSources = null)
     {
         public IReadOnlyList<string> Pending => PendingSources ?? Array.Empty<string>();
-        public static readonly SearchResults Empty = new("", null, Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<SearchHit>());
-        public bool IsEmpty => Top == null && Titles.Count == 0 && Channels.Count == 0 && OnTv.Count == 0;
+        public static readonly SearchResults Empty = new("", Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<SearchHit>());
+        public bool IsEmpty => Live.Count == 0 && OnDemand.Count == 0 && OnTv.Count == 0 && YouTube.Count == 0;
     }
 }

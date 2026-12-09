@@ -71,10 +71,10 @@ namespace Baird.Tests.NewUi
 
         private static string RefOf(JsonElement results, string title)
         {
-            var all = new[] { results.GetProperty("top") }.Where(e => e.ValueKind == JsonValueKind.Object)
-                .Concat(results.GetProperty("titles").EnumerateArray())
-                .Concat(results.GetProperty("channels").EnumerateArray())
-                .Concat(results.GetProperty("onTv").EnumerateArray());
+            var all = results.GetProperty("live").EnumerateArray()
+                .Concat(results.GetProperty("onDemand").EnumerateArray())
+                .Concat(results.GetProperty("onTv").EnumerateArray())
+                .Concat(results.GetProperty("youTube").EnumerateArray());
             return all.First(e => e.GetProperty("title").GetString() == title).GetProperty("ref").GetString()!;
         }
 
@@ -103,7 +103,7 @@ namespace Baird.Tests.NewUi
             Assert.True(all.Count > 1, "results arrive source by source");
             Assert.All(all.SkipLast(1), r => Assert.False(r.GetProperty("done").GetBoolean()));
             Assert.Single(all, r => r.GetProperty("done").GetBoolean());
-            var top = final.GetProperty("top");
+            var top = final.GetProperty("onDemand")[0];
             Assert.Equal("The Simpsons", top.GetProperty("title").GetString());
             Assert.Equal("series", top.GetProperty("kind").GetString());
             Assert.True(top.GetProperty("art").GetBoolean());
@@ -236,10 +236,10 @@ namespace Baird.Tests.NewUi
             var episodes = new CatalogueTests.Library("Episodes");
             episodes.Items.Add(CatalogueTests.Item("s1e2", "The Simpsons", source: "Episodes", subtitle: "Bart the Genius"));
             var rig = Build(null, episodes);
-            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
             rig.Player.Series = card => card.Id == "s1e2" ? series : null;
             var results = await SearchAsync(rig, 1, "simpsons");
-            var hit = results.GetProperty("titles").EnumerateArray().First(e => e.GetProperty("kind").GetString() == "episode");
+            var hit = results.GetProperty("onDemand").EnumerateArray().First(e => e.GetProperty("kind").GetString() == "episode");
             var show = await ShowAsync(rig, 2, hit.GetProperty("ref").GetString()!);
             Assert.Equal("The Simpsons", show.GetProperty("title").GetString());
             var focus = show.GetProperty("focus").GetString();
@@ -282,7 +282,7 @@ namespace Baird.Tests.NewUi
         {
             var rig = Build();
             var results = await SearchAsync(rig, 1, "104");
-            var top = results.GetProperty("top");
+            var top = results.GetProperty("live")[0];
             Assert.Equal("channel", top.GetProperty("kind").GetString());
             var done = await DoneAsync(rig, new PlayRequest(2, top.GetProperty("ref").GetString()!), 2);
             Assert.True(done.GetProperty("ok").GetBoolean());
@@ -510,7 +510,7 @@ namespace Baird.Tests.NewUi
         /// <summary>The Simpsons' page as the TV's show page has it, and its playable episodes as Up next follows them.</summary>
         private static async Task<(ShowDetails Show, List<HomeCard> Following)> SimpsonsAsync(Rig rig)
         {
-            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
             var d = await rig.World.Shows.DetailsAsync(series);
             var following = d.Seasons.SelectMany(s => s.Episodes).Where(e => e.State == EpisodeState.Available && e.Source != null)
                 .Select(e => ShowActions.EpisodeCard(d, e)).ToList();
@@ -807,7 +807,7 @@ namespace Baird.Tests.NewUi
 
             // A channel: its ref, as search gave it.
             var ch = await SearchAsync(rig, 6, "104");
-            var chRef = ch.GetProperty("top").GetProperty("ref").GetString();
+            var chRef = ch.GetProperty("live")[0].GetProperty("ref").GetString();
             var watch = await DoneAsync(rig, new PlayRequest(7, chRef!), 7);
             Assert.Equal(chRef, watch.GetProperty("started").GetString());
             src.Current = Live(CatalogueTests.Channels[1]);

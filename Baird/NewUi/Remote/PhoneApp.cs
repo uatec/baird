@@ -176,7 +176,7 @@ namespace Baird.NewUi.Remote
         {
             var now = _now();
             List<PhoneItem> Items(IEnumerable<SearchHit> hits) => hits.Select(h => ItemOf(h, now)).ToList();
-            return PhoneAppJson.Results(id, done, r.Pending, r.Top is { } top ? ItemOf(top, now) : null, Items(r.Titles), Items(r.Channels), Items(r.OnTv));
+            return PhoneAppJson.Results(id, done, r.Pending, Items(r.Live), Items(r.OnDemand), Items(r.OnTv), Items(r.YouTube));
         }
 
         /// <summary>A result as display text and a ref; the same thing keeps its ref as results update.</summary>

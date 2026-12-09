@@ -121,7 +121,7 @@ namespace Baird.Tests.NewUi
         private static HomeCard Channel(string id) => new(CardKind.Channel, id, id, null, null, null, null, "TV", PlayVia.Mpv, $"http://tvh/{id}");
 
         private static async Task<CatalogueTitle> Find(CatalogueTests.World w, string q) =>
-            (await w.Search.SearchAsync(q, CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            (await w.Search.SearchAsync(q, CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
 
         private static readonly Regex SeasonOfUrl = new(@"s(\d+)e\d+$", RegexOptions.Compiled);
 
@@ -494,7 +494,7 @@ namespace Baird.Tests.NewUi
             using var rig = new Rig();
             var title = await Find(rig.W, "simpsons");
             var severance = await Find(rig.W, "severance");
-            var alien = (await rig.W.Search.SearchAsync("alien", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!;
+            var alien = (await rig.W.Search.SearchAsync("alien", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0];
             rig.Warmer.Lit(CatalogueSearch.CardOf(title));
             rig.Timers.Advance(TimeSpan.FromMilliseconds(100));
             rig.Warmer.Lit(CatalogueSearch.CardOf(severance));
@@ -606,7 +606,7 @@ namespace Baird.Tests.NewUi
             Assert.NotEmpty(pages);
             Assert.Equal(pages, rig.Queued.Where(q => !q.Urgent).Select(q => q.Key));
 
-            for (var i = 0; i < 12; i++) s.OnAction(UiAction.Right, false);
+            SearchAndShowTests.ToResults(s);
             screen.Timers.Advance(Warmer.Delay);
             await rig.Queue.Idle.WaitAsync(Wait);
             Assert.Contains(rig.Queued, q => q.Urgent && q.Key == Warmer.KeyOf(s.ResultRows[0][0].Title!));

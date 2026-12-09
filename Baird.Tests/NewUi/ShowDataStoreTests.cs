@@ -48,7 +48,7 @@ namespace Baird.Tests.NewUi
             ShowData.FromCard(new HomeCard(CardKind.Series, "tmdb:tv:95396", "Severance", "2022", null, null, "get", "Seerr", PlayVia.None));
 
         private static async Task<CatalogueTitle> Find(CatalogueTests.World w, string q) =>
-            (await w.Search.SearchAsync(q, CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            (await w.Search.SearchAsync(q, CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
 
         /// <summary>A kept record: every episode named "n. Stored SxEn", art and synopsis, availability unknown.</summary>
         internal static StoredShow Record(CatalogueTitle t, DateTimeOffset stamp, params int[] episodesPerSeason) =>

@@ -21,7 +21,7 @@ namespace Baird.Tests.NewUi
             var refreshes = new List<(string, Func<CancellationToken, Task>)>();
             shows.RefreshSink = (k, work) => { lock (refreshes) refreshes.Add((k, work)); };
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            return (w, shows, r.Top!.Title!, clock, refreshes);
+            return (w, shows, r.OnDemand[0].Title!, clock, refreshes);
         }
 
         [Fact]

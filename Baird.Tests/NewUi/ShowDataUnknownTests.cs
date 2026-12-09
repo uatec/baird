@@ -17,7 +17,7 @@ namespace Baird.Tests.NewUi
         public async Task A_series_whose_sources_did_not_answer_is_still_checking()
         {
             var w = CatalogueTests.Build();
-            var series = (await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var series = (await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
             Assert.NotEmpty(series.Sources);
             w.Jellyfin.HangChildren = true; w.IPlayer.HangChildren = true;
 

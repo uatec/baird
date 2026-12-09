@@ -483,7 +483,7 @@
     else s.textContent = "";
   }
 
-  /** The results so far, grouped as the TV groups them: Top · Channels · Shows & films · On TV. */
+  /** The results so far, grouped as the TV groups them: Live · On demand · On TV · YouTube. */
   function renderResults() {
     const list = $("results");
     list.replaceChildren();
@@ -491,7 +491,7 @@
     renderRecent();
     const r = search.results;
     if (!r || !search.query) return;
-    const groups = [["Top", r.top ? [r.top] : []], ["Channels", r.channels || []], ["Shows & films", r.titles || []], ["On TV", r.onTv || []]];
+    const groups = [["Live", r.live || []], ["On demand", r.onDemand || []], ["On TV", r.onTv || []], ["YouTube", r.youTube || []]];
     let any = false;
     for (const [name, items] of groups) {
       if (!items.length) continue;

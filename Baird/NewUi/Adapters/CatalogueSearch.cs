@@ -248,8 +248,8 @@ namespace Baird.NewUi.Adapters
         {
             var results = await SearchAsync(programme.Title, channels, now, null, ct).ConfigureAwait(false);
             var wanted = SearchRelevance.Normalize(programme.Title);
-            var same = (results.Top is { Title: { } top } ? new[] { top } : Array.Empty<CatalogueTitle>())
-                .Concat(results.Titles.Where(h => h.Title != null).Select(h => h.Title!))
+            // Best match first; a title only YouTube has comes after one a service has.
+            var same = results.OnDemand.Concat(results.YouTube).Where(h => h.Title != null).Select(h => h.Title!)
                 .Where(t => t.Kind != TitleKind.Episode && SearchRelevance.Normalize(t.Name) == wanted)
                 .ToList();
             return (string.IsNullOrWhiteSpace(programme.Subtitle) ? null : same.FirstOrDefault(t => t.Kind == TitleKind.Series)) ?? same.FirstOrDefault();
@@ -310,7 +310,7 @@ namespace Baird.NewUi.Adapters
                 : null;
         }
 
-        /// <summary>Builds the grouped results (separate from the I/O so it can be tested on its own).</summary>
+        /// <summary>Builds the four sections (separate from the I/O so it can be tested on its own).</summary>
         public static SearchResults Assemble(string q, IEnumerable<MediaItemViewModel> library, IEnumerable<JellyseerrSearchResult> seerr,
             IReadOnlyList<(Channel Channel, Programme Programme)> listings, IReadOnlyList<Channel> channels, DateTimeOffset now,
             Func<string, Programme?>? nowOn = null, IReadOnlyList<string>? pending = null)
@@ -367,11 +367,8 @@ namespace Baird.NewUi.Adapters
                     Channel: l.Channel, Programme: l.Programme, Synopsis: l.Programme.Synopsis), Score: SearchRelevance.Score(l.Programme.Title, q));
             }).ToList();
 
-            SearchHit? top = digits
-                ? chanHits.FirstOrDefault() ?? titleHits.FirstOrDefault()
-                : new[] { titleHits.FirstOrDefault(), chanHits.FirstOrDefault(h => h.Score >= 55) }.Where(h => h != null).OrderByDescending(h => h!.Score).FirstOrDefault()
-                  ?? onTv.FirstOrDefault(h => h.Card.Badge == "live") ?? onTv.FirstOrDefault();
-            return new SearchResults(q, top, titleHits.Where(h => h != top).ToList(), chanHits.Where(h => h != top).ToList(), onTv.Where(h => h != top).ToList(), pending);
+            // Four sections in a fixed order; what only YouTube has goes last (anyone can upload under any name).
+            return new SearchResults(q, chanHits, titleHits.Where(h => !OnYouTube(h.Title!)).ToList(), onTv, titleHits.Where(h => OnYouTube(h.Title!)).ToList(), pending);
         }
 
         // ------------------------------------------------------------------ downloads

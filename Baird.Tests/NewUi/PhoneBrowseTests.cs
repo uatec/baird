@@ -118,8 +118,8 @@ namespace Baird.Tests.NewUi
             rig.World.IPlayer.Items.Add(CatalogueTests.Item("ip-alien", "Alien", source: "BBC iPlayer", details: "1979"));
             await rig.App.HandleAsync(rig.Link, new SearchRequest(1, "alien"));
             var results = rig.Link.Last("results", 1);
-            var alien = new[] { results.GetProperty("top") }.Concat(results.GetProperty("titles").EnumerateArray())
-                .First(e => e.ValueKind == JsonValueKind.Object && e.GetProperty("title").GetString() == "Alien" && e.GetProperty("kind").GetString() == "film")
+            var alien = results.GetProperty("onDemand").EnumerateArray()
+                .First(e => e.GetProperty("title").GetString() == "Alien" && e.GetProperty("kind").GetString() == "film")
                 .GetProperty("ref").GetString()!;
             await rig.App.HandleAsync(rig.Link, new HoldRequest(2, alien));
             var hold = rig.Link.Last("hold", 2);
@@ -157,8 +157,8 @@ namespace Baird.Tests.NewUi
             var rig = Build();
             await rig.App.HandleAsync(rig.Link, new SearchRequest(1, "channel 4"));
             var results = rig.Link.Last("results", 1);
-            var ch4 = new[] { results.GetProperty("top") }.Concat(results.GetProperty("channels").EnumerateArray())
-                .First(e => e.ValueKind == JsonValueKind.Object && e.GetProperty("kind").GetString() == "channel").GetProperty("ref").GetString()!;
+            var ch4 = results.GetProperty("live").EnumerateArray()
+                .First(e => e.GetProperty("kind").GetString() == "channel").GetProperty("ref").GetString()!;
             await rig.App.HandleAsync(rig.Link, new ActionRequest(2, ch4, "programme", false, null));
             var done = rig.Link.Last("done", 2);
             Assert.True(done.GetProperty("ok").GetBoolean());

@@ -175,7 +175,7 @@ namespace Baird.Tests.NewUi
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows; rig.Ctx.Channels = CatalogueTests.Channels; rig.Ctx.Timers = rig.Timers;
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            var page = new ShowPage(rig.Ctx, r.Top!.Title!);
+            var page = new ShowPage(rig.Ctx, r.OnDemand[0].Title!);
             await page.Loaded;
             Dispatcher.UIThread.RunJobs();
             return (page, rig);
@@ -210,27 +210,6 @@ namespace Baird.Tests.NewUi
 
         // ------------------------------------------------------------------ search and show-page extras
         [AvaloniaFact]
-        public async Task The_top_result_says_what_ok_does()
-        {
-            var rig = HomeScreenTests.Context();
-            var w = CatalogueTests.Build();
-            rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows; rig.Ctx.Channels = CatalogueTests.Channels; rig.Ctx.Timers = rig.Timers;
-            async Task<string?> Pill(string q)
-            {
-                var s = new SearchScreen(rig.Ctx);
-                foreach (var ch in q) s.OnAction(char.IsDigit(ch) ? UiAction.Digit0 + (ch - '0') : UiAction.Del, false);
-                if (!q.All(char.IsDigit)) s.SetQuery(q);
-                rig.Timers.Advance(SearchScreen.Debounce);
-                await s.RunAsync();
-                Dispatcher.UIThread.RunJobs();
-                return s.TopPillText;
-            }
-            Assert.Equal("⤓ Request", await Pill("severance"));
-            Assert.Equal("▶ Play", await Pill("alien"));
-            Assert.Equal("Live", await Pill("104"));
-        }
-
-        [AvaloniaFact]
         public async Task Watched_episodes_carry_a_tick()
         {
             var rig = HomeScreenTests.Context();
@@ -238,7 +217,7 @@ namespace Baird.Tests.NewUi
             w.History.Add(new Baird.Models.HistoryItem { Id = "s1e1", LastPosition = TimeSpan.FromMinutes(22), Duration = TimeSpan.FromMinutes(22), IsFinished = true, LastWatched = DateTime.Now });
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            var page = new ShowPage(rig.Ctx, r.Top!.Title!);
+            var page = new ShowPage(rig.Ctx, r.OnDemand[0].Title!);
             await page.Loaded;
             Dispatcher.UIThread.RunJobs();
             page.OnAction(UiAction.Down, false); page.OnAction(UiAction.Down, false);

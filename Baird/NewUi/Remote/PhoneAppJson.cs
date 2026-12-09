@@ -37,8 +37,9 @@ namespace Baird.NewUi.Remote
     /// <summary>The phone app's messages from Baird (numbers always finite, so always valid JSON).</summary>
     public static class PhoneAppJson
     {
-        public static string Results(int id, bool done, IReadOnlyList<string> pending, PhoneItem? top, IReadOnlyList<PhoneItem> titles,
-            IReadOnlyList<PhoneItem> channels, IReadOnlyList<PhoneItem> onTv) => Write(w =>
+        /// <summary>Search results, in the TV's order: live, onDemand, onTv, youTube (no top result).</summary>
+        public static string Results(int id, bool done, IReadOnlyList<string> pending, IReadOnlyList<PhoneItem> live, IReadOnlyList<PhoneItem> onDemand,
+            IReadOnlyList<PhoneItem> onTv, IReadOnlyList<PhoneItem> youTube) => Write(w =>
         {
             w.WriteString("t", "results");
             w.WriteNumber("id", id);
@@ -46,11 +47,10 @@ namespace Baird.NewUi.Remote
             w.WriteStartArray("pending");
             foreach (var p in pending) w.WriteStringValue(p);
             w.WriteEndArray();
-            w.WritePropertyName("top");
-            if (top != null) Item(w, top); else w.WriteNullValue();
-            Items(w, "titles", titles);
-            Items(w, "channels", channels);
+            Items(w, "live", live);
+            Items(w, "onDemand", onDemand);
             Items(w, "onTv", onTv);
+            Items(w, "youTube", youTube);
         });
 
         public static string Show(int id, bool done, PhoneShow s) => Write(w =>

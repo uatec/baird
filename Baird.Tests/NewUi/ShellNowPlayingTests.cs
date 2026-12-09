@@ -328,7 +328,7 @@ namespace Baird.Tests.NewUi
             var app = new PhoneApp(world.Search, world.Shows, null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs(), rig.Source);
             var link = new PhoneLink();
             await app.HandleAsync(link, new SearchRequest(1, "simpsons"));
-            var simpsons = link.Last("results", 1).GetProperty("top").GetProperty("ref").GetString()!;
+            var simpsons = link.Last("results", 1).GetProperty("onDemand")[0].GetProperty("ref").GetString()!;
             await app.HandleAsync(link, new ShowRequest(2, simpsons));
             var e1 = link.Last("show", 2).GetProperty("seasons")[0].GetProperty("episodes")[0].GetProperty("ref").GetString()!;
             await app.HandleAsync(link, new PlayRequest(3, e1));
@@ -397,8 +397,7 @@ namespace Baird.Tests.NewUi
         private static string Ref(System.Text.Json.JsonElement results, string kind)
         {
             var all = new List<System.Text.Json.JsonElement>();
-            if (results.GetProperty("top").ValueKind == System.Text.Json.JsonValueKind.Object) all.Add(results.GetProperty("top"));
-            foreach (var group in new[] { "titles", "channels", "onTv" }) all.AddRange(results.GetProperty(group).EnumerateArray());
+            foreach (var group in new[] { "live", "onDemand", "onTv", "youTube" }) all.AddRange(results.GetProperty(group).EnumerateArray());
             return all.First(i => i.GetProperty("kind").GetString() == kind).GetProperty("ref").GetString()!;
         }
 
