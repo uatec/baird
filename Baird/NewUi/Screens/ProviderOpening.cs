@@ -245,11 +245,13 @@ namespace Baird.NewUi.Screens
             n.Children.Add(right);
             n.Children.Add(diagonal); // over both stems
 
-            tl.Add(left, new Key<TransformValue>(0.05, new TransformValue(ScaleY: 0)), new Key<TransformValue>(0.21, new TransformValue(), Snap));
+            // Each stem grows from a sliver (never scale 0: a singular matrix), unseen until it starts.
+            tl.Add(left, new Key<TransformValue>(0.05, new TransformValue(ScaleY: 1e-4)), new Key<TransformValue>(0.21, new TransformValue(), Snap));
+            tl.Add(left, OpacityProperty, new Key<double>(0.05, 0), new Key<double>(0.05, 1));
             tl.Add(t => reveal.Rect = new Rect(0, 0, 380, 600 * Timeline.Progress(t, 0.15, 0.35, CssEaseOut)));
-            tl.Add(right, new Key<TransformValue>(0.26, new TransformValue(ScaleY: 0)), new Key<TransformValue>(0.39, new TransformValue(), Snap));
+            tl.Add(right, new Key<TransformValue>(0.26, new TransformValue(ScaleY: 1e-4)), new Key<TransformValue>(0.39, new TransformValue(), Snap));
             tl.Add(diagonal, OpacityProperty, new Key<double>(1.72, 1), new Key<double>(1.90, 0, CssEase));
-            tl.Add(right, OpacityProperty, new Key<double>(1.72, 1), new Key<double>(1.87, 0, CssEase));
+            tl.Add(right, OpacityProperty, new Key<double>(0.26, 0), new Key<double>(0.26, 1), new Key<double>(1.72, 1), new Key<double>(1.87, 0, CssEase));
 
             // The push-in (0.39–1.70, linear), then the dive (1.70–2.15, one ease-in over its three keyframes): to screen
             // centre at ×14 by 85 %, then stretched tall (×4, ×16) as it fades.
@@ -283,7 +285,9 @@ namespace Baird.NewUi.Screens
             });
 
             // The burst: ribbons of light (transparent ends) spreading out from the centre, each widening then fading.
+            // Each fades by its brush, not its own opacity: one fill each, so no offscreen layer per ribbon per frame.
             var ribbons = new Border[RibbonColours.Length];
+            var shades = new LinearGradientBrush[ribbons.Length];
             var moves = new MatrixTransform[ribbons.Length];
             for (var i = 0; i < ribbons.Length; i++)
             {
@@ -294,10 +298,11 @@ namespace Baird.NewUi.Screens
                     Name = "netflixRibbon",
                     Width = 2 * (6 + (i * 7) % 18),
                     Height = 1160,
-                    Opacity = 0,
+                    IsVisible = false,
                     RenderTransform = moves[i] = new MatrixTransform(),
-                    Background = new LinearGradientBrush
+                    Background = shades[i] = new LinearGradientBrush
                     {
+                        Opacity = 0,
                         StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
                         EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
                         GradientStops = { new GradientStop(clear, 0), new GradientStop(c, 0.15), new GradientStop(c, 0.85), new GradientStop(clear, 1) },
@@ -311,7 +316,9 @@ namespace Baird.NewUi.Screens
                     var from = 2.05 + (i % 7) * 0.015;
                     var g = Timeline.Progress(t, from, from + 0.7, CssEaseOut);
                     var dx = 2 * (i - 20) * (18 + (i % 5) * 6);
-                    ribbons[i].Opacity = Piece(g, RibbonOffsets, RibbonOpacity);
+                    var opacity = Piece(g, RibbonOffsets, RibbonOpacity);
+                    shades[i].Opacity = opacity;
+                    ribbons[i].IsVisible = opacity > 0;
                     moves[i].Matrix = new TransformValue(dx * Piece(g, RibbonOffsets, RibbonTravel), 0, Piece(g, RibbonOffsets, RibbonWidth), 1).ToMatrix();
                 }
             });
@@ -612,7 +619,7 @@ namespace Baird.NewUi.Screens
             tl.Add(t =>
             {
                 var g = Timeline.Progress(t, 0, 0.35, CssEase);
-                twinkleMove.Matrix = TransformValue.Scale(Piece(g, ThirdOffsets, TwinkleScale)).ToMatrix();
+                twinkleMove.Matrix = TransformValue.Scale(Math.Max(Piece(g, ThirdOffsets, TwinkleScale), 1e-4)).ToMatrix(); // never a singular matrix
                 twinkle.Opacity = Piece(g, ThirdOffsets, TwinkleOpacity);
             });
 
@@ -771,23 +778,34 @@ namespace Baird.NewUi.Screens
         {
             Background = new SolidColorBrush(Colors.Black);
             // The blue field, edge to edge under the stage.
-            var field = new Panel { Name = "primeField", Opacity = 0, Background = RadialGround(0.4, 0.5, ("#2D8CFF", 0), ("#0A4FD6", 0.45), ("#031A52", 1)) };
+            // It fades by its brush, not its own opacity (one fill: no full-screen offscreen layer per frame).
+            var fieldGround = RadialGround(0.4, 0.5, ("#2D8CFF", 0), ("#0A4FD6", 0.45), ("#031A52", 1));
+            fieldGround.Opacity = 0;
+            var field = new Panel { Name = "primeField", IsVisible = false, Background = fieldGround };
             Children.Add(field);
             var stage = Stage();
 
             // The arcs: each a circle stroke in its own stage-sized layer, clipped to it (as the mockup's svgs are), turning
-            // and scaling about the circles' centre.
+            // and scaling about the circles' centre. Each fades by its stroke's brush, not the layer's opacity: one stroke per
+            // layer looks the same, and six full-screen offscreen layers a frame would cost the Pi dearly.
             var arcs = Place(stage, new Canvas { Name = "primeArcs", Width = 1920, Height = 1080 }, 0, 0);
             var fly = CubicBezier(0.6, 0, 0.9, 0.6);
             for (var i = 0; i < 6; i++)
             {
                 var r = PrimeRadius + i * 140;
+                var shade = new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(PrimeCentre.X - r, PrimeCentre.Y - r, RelativeUnit.Absolute),
+                    EndPoint = new RelativePoint(PrimeCentre.X + r, PrimeCentre.Y + r, RelativeUnit.Absolute),
+                    GradientStops = { new GradientStop(Color.Parse("#0A3FB8"), 0), new GradientStop(Color.Parse("#1A7BFF"), 0.6), new GradientStop(Color.Parse("#0B1F4D"), 1) },
+                    Opacity = 0,
+                };
                 var layer = Place(arcs, new Canvas
                 {
                     Width = 1920,
                     Height = 1080,
                     ClipToBounds = true,
-                    Opacity = 0,
+                    IsVisible = false,
                     RenderTransformOrigin = new RelativePoint(PrimeCentre, RelativeUnit.Absolute),
                     RenderTransform = new MatrixTransform(),
                 }, 0, 0);
@@ -796,12 +814,7 @@ namespace Baird.NewUi.Screens
                     Name = "primeArc",
                     Data = new EllipseGeometry { Center = PrimeCentre, RadiusX = r, RadiusY = r },
                     StrokeThickness = 88,
-                    Stroke = new LinearGradientBrush // across the circle's box, corner to corner (SVG objectBoundingBox 0,0 → 1,1)
-                    {
-                        StartPoint = new RelativePoint(PrimeCentre.X - r, PrimeCentre.Y - r, RelativeUnit.Absolute),
-                        EndPoint = new RelativePoint(PrimeCentre.X + r, PrimeCentre.Y + r, RelativeUnit.Absolute),
-                        GradientStops = { new GradientStop(Color.Parse("#0A3FB8"), 0), new GradientStop(Color.Parse("#1A7BFF"), 0.6), new GradientStop(Color.Parse("#0B1F4D"), 1) },
-                    },
+                    Stroke = shade, // across the circle's box, corner to corner (SVG objectBoundingBox 0,0 → 1,1)
                 }, 0, 0);
                 var move = (MatrixTransform)layer.RenderTransform!;
                 var sweepAt = 0.05 + i * 0.1;
@@ -815,11 +828,18 @@ namespace Baird.NewUi.Screens
                         var scale = Timeline.Lerp(1, 3.2, f);
                         move.Matrix = new TransformValue(0, 0, scale, scale, 4 * f).ToMatrix();
                     }
-                    layer.Opacity = t < 1.25 ? s : 1 - Timeline.Progress(t, 1.25, 1.35, CssEase);
+                    var opacity = t < 1.25 ? s : 1 - Timeline.Progress(t, 1.25, 1.35, CssEase);
+                    shade.Opacity = opacity;
+                    layer.IsVisible = opacity > 0;
                 });
             }
             tl.Add(arcs, OpacityProperty, new Key<double>(1.35, 1), new Key<double>(1.35, 0)); // gone past the camera: nothing left to draw
-            tl.Add(field, OpacityProperty, new Key<double>(1.15, 0), new Key<double>(1.4, 1, CssEase), new Key<double>(1.98, 1), new Key<double>(1.98, 0));
+            tl.Add(t =>
+            {
+                var opacity = t >= 1.98 ? 0 : Timeline.Progress(t, 1.15, 1.4, CssEase);
+                fieldGround.Opacity = opacity;
+                field.IsVisible = opacity > 0;
+            });
 
             // The smile: a curve, light blue to the right, and its arrowhead; it opens out from its left end.
             var smile = Place(stage, new Canvas

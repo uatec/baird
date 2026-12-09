@@ -396,10 +396,11 @@ namespace Baird.Tests.NewUi
             Assert.Equal(Avalonia.Media.Color.Parse("#B1060F"), ((Avalonia.Media.ISolidColorBrush)left.Fill!).Color);
             Assert.Equal(Avalonia.Media.Color.Parse("#E50914"), ((Avalonia.Media.ISolidColorBrush)diagonal.Fill!).Color);
             Assert.True(TransformOf(left).M22 > 0.95, $"left stem at {TransformOf(left).M22} of its height"); // up, from its foot
-            Assert.Equal(0, TransformOf(right).M22); // the right stem hasn't started (0.26)
+            Assert.True(TransformOf(right).M22 < 1e-3); // the right stem hasn't started (0.26): a sliver, never a singular scale
+            Assert.Equal(0, right.Opacity); // and unseen
             var revealed = ((Avalonia.Media.RectangleGeometry)diagonal.Clip!).Rect.Height / diagonal.Bounds.Height;
             Assert.InRange(revealed, 0.05, 0.5); // the diagonal is only starting down from the top
-            Assert.All(o.GetLogicalDescendants().OfType<Control>().Where(c => c.Name == "netflixRibbon"), r => Assert.Equal(0, r.Opacity));
+            Assert.All(o.GetLogicalDescendants().OfType<Control>().Where(c => c.Name == "netflixRibbon"), r => Assert.Equal(0, Seen(r)));
             solo.Window.Close();
         }
 
@@ -412,7 +413,7 @@ namespace Baird.Tests.NewUi
             var ribbons = o.GetLogicalDescendants().OfType<Border>().Where(c => c.Name == "netflixRibbon").ToList();
             Assert.InRange(ribbons.Count, 36, 44);
             Assert.All(ribbons, r => Assert.IsType<Avalonia.Media.LinearGradientBrush>(r.Background)); // light with transparent ends
-            Assert.True(ribbons.Count(r => r.Opacity > 0.5) >= 30, "most ribbons are lit");
+            Assert.True(ribbons.Count(r => Seen(r) > 0.5) >= 30, "most ribbons are lit");
             // spread outward from the centre: the outermost have moved further than the inner ones
             var first = TransformOf(ribbons[0]).M31; // i = 0 (left edge) moves left
             var last = TransformOf(ribbons[^1]).M31; // i = 39 moves right
@@ -544,6 +545,20 @@ namespace Baird.Tests.NewUi
 
         private static readonly string[] Channel4Colours = { "#1F3A93", "#7B2CBF", "#F4C20D", "#8ECAE6", "#E63946", "#2EC4B6" };
 
+        /// <summary>How opaque a part is drawn: hidden is 0, else its opacity × its paint's (the parts that fade by their brush).</summary>
+        private static double Seen(Control c)
+        {
+            if (!c.IsVisible) return 0;
+            var brush = c switch
+            {
+                Avalonia.Controls.Shapes.Shape s => s.Stroke ?? s.Fill,
+                Border b => b.Background,
+                Panel p => p.Background,
+                _ => null,
+            };
+            return c.Opacity * (brush?.Opacity ?? 1);
+        }
+
         [AvaloniaFact]
         public void Channel4_at_1_0_shows_four_coloured_blocks()
         {
@@ -597,13 +612,15 @@ namespace Baird.Tests.NewUi
                 var stroke = Assert.IsType<Avalonia.Media.LinearGradientBrush>(a.Stroke);
                 Assert.Equal(new[] { "#0A3FB8", "#1A7BFF", "#0B1F4D" }.Select(Avalonia.Media.Color.Parse), stroke.GradientStops.Select(s => s.Color));
             });
-            // each turns in its own layer (clipped to the stage, as the mockup's svgs): all swept in (the last from 0.55), the first at rest
+            // each turns in its own layer (clipped to the stage, as the mockup's svgs): all swept in (the last from 0.55), the first at rest;
+            // each fades by its stroke's brush, the layers staying opaque (no offscreen layer per arc)
             var layers = arcs.Select(a => (Control)a.Parent!).ToList();
             Assert.Equal(1, Part<Control>(o, "primeArcs").Opacity);
-            Assert.All(layers, l => Assert.True(l.Opacity > 0.5, $"arc at {l.Opacity}"));
-            Assert.Equal(1, layers[0].Opacity);
+            Assert.All(layers, l => { Assert.True(l.IsVisible); Assert.Equal(1, l.Opacity); });
+            Assert.All(arcs, a => Assert.True(a.Stroke!.Opacity > 0.5, $"arc at {a.Stroke!.Opacity}"));
+            Assert.Equal(1, arcs[0].Stroke!.Opacity);
             Assert.Equal(Avalonia.Matrix.Identity, TransformOf(layers[0]));
-            Assert.Equal(0, Part<Control>(o, "primeField").Opacity);
+            Assert.Equal(0, Seen(Part<Control>(o, "primeField")));
             Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
             Assert.Equal(0, Part<Image>(o, "openingWordmark").Opacity);
             solo.Window.Close();
@@ -618,7 +635,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(Avalonia.Media.Colors.Black, ColourOf(o.Background));
             var word = Part<Image>(o, "openingWordmark");
             Assert.Equal(1, word.Opacity);
-            Assert.Equal(0, Part<Control>(o, "primeField").Opacity); // a hard cut at 1.98: no blue, no smile, no arcs
+            Assert.Equal(0, Seen(Part<Control>(o, "primeField"))); // a hard cut at 1.98: no blue, no smile, no arcs
             Assert.Equal(0, Part<Control>(o, "primeSmile").Opacity);
             Assert.Equal(0, Part<Control>(o, "primeArcs").Opacity);
             var px = ((Avalonia.Media.Imaging.Bitmap)word.Source!).Size;
