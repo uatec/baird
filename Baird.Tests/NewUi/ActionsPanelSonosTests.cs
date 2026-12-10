@@ -180,5 +180,53 @@ namespace Baird.Tests.NewUi
             tvSource.Capture();
             Assert.Null(tvSource.Snapshot!.ListenOn);
         }
+
+        /// <summary>A radio station on the TV, handed to a Sonos that hasn't started playing yet.</summary>
+        private static async Task<HomeScreenTests.Rig> Connecting()
+        {
+            var rig = HomeScreenTests.Context();
+            rig.Ctx.Playback.Speaker = new PlaybackControllerSonosTests.FakeSpeaker { Reports = (Baird.Services.Sonos.SonosState.Transitioning, null) };
+            rig.Ctx.PlayLive(Radio2);
+            rig.Timers.Advance(PastDebounce);
+            rig.Engine.IsAudioOnly = true;
+            rig.Engine.Loaded();
+            await rig.Ctx.Playback.ListenOnSonosAsync();
+            Assert.True(rig.Ctx.Playback.SonosConnecting);
+            return rig;
+        }
+
+        [AvaloniaFact]
+        public async Task While_connecting_the_menu_offers_play_on_tv()
+        {
+            var rig = await Connecting();
+            var panel = Actions(rig);
+            Assert.Equal("Play on TV", panel.Items[0]);
+            Assert.DoesNotContain("Play on Sonos", panel.Items);
+        }
+
+        [AvaloniaFact]
+        public async Task Phone_now_playing_says_connecting_not_playing_on_sonos()
+        {
+            var rig = await Connecting();
+            var source = new ShellNowPlaying(rig.Ctx, () => true, () => null);
+            source.Capture();
+            Assert.True(source.Snapshot!.SonosConnecting);
+            Assert.Equal("Play on TV", source.Snapshot.ListenOn); // cancels the hand-over
+            Assert.Null(rig.Ctx.NowPlaying!.PlayingOn);          // not on the Sonos yet
+
+            var world = CatalogueTests.Build();
+            var player = new ShellPhonePlayer(rig.Ctx, () => false, run => run().GetAwaiter().GetResult());
+            var app = new PhoneApp(world.Search, world.Shows, null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs(), source);
+            Assert.Contains(SonosWords.Connecting, app.NowPlayingOf()!.Subtitle);
+            Assert.True(app.NowPlayingOf()!.Connecting);                // the phone's play/pause shows loading, not a live pause
+
+            source.Controls.SwitchOutput();
+            Assert.False(rig.Ctx.Playback.SonosConnecting);
+            source.Capture();
+            Assert.False(source.Snapshot!.SonosConnecting);
+            Assert.Equal("Play on Sonos", source.Snapshot.ListenOn);
+            Assert.DoesNotContain(SonosWords.Connecting, app.NowPlayingOf()!.Subtitle);
+            Assert.False(app.NowPlayingOf()!.Connecting);
+        }
     }
 }

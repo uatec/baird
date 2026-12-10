@@ -220,7 +220,7 @@ namespace Baird.NewUi
         public void HoldOkOnVideo()
         {
             if (Playback.CanListenOnSonos) _ = Playback.ListenOnSonosAsync();
-            else if (Playback.Output == AudioOutput.Sonos) Playback.ListenOnTv();
+            else if (Playback.CanListenOnTv) Playback.ListenOnTv();
             else Nav.OpenOverlay(new OverlayRef("actions"));
         }
 

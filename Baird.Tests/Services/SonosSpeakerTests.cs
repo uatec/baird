@@ -112,6 +112,36 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Mute_is_read_and_set()
+        {
+            var http = new FakeSonosHttp { Reply = a => a.Contains("GetMute") ? "<CurrentMute>1</CurrentMute>" : "<x/>" };
+            var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
+
+            Assert.True(await speaker.GetMuteAsync());
+            Assert.True(await speaker.SetMuteAsync(false));
+            Assert.Contains("#SetMute", http.Calls[^1].Action);
+            Assert.Contains("<DesiredMute>0</DesiredMute>", http.Calls[^1].Body);
+            Assert.Contains("RenderingControl", http.Calls[^1].Url);
+
+            var off = new SonosSpeaker("h", "r", new HttpClient(new FakeSonosHttp { Unreachable = true }));
+            Assert.Null(await off.GetMuteAsync());
+            Assert.False(await off.SetMuteAsync(true));
+        }
+
+        [Fact]
+        public void Pause_memory_survives_on_file_and_is_forgotten()
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"baird-sonos-{Guid.NewGuid():N}", "sonos-state.json");
+            var file = new SonosPauseFile(path);
+            Assert.Null(file.Load());
+            file.Save(new SonosPause("x-rincon-mp3radio://h:1/s", Unmute: false));
+            Assert.Equal(new SonosPause("x-rincon-mp3radio://h:1/s", false), new SonosPauseFile(path).Load());
+            file.Forget();
+            Assert.Null(file.Load());
+            System.IO.Directory.Delete(System.IO.Path.GetDirectoryName(path)!);
+        }
+
+        [Fact]
         public async Task State_reads_transport_and_uri()
         {
             var http = new FakeSonosHttp

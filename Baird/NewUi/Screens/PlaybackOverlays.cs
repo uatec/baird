@@ -323,8 +323,8 @@ namespace Baird.NewUi.Screens
             _items.Clear();
             // The Sonos first, when it's on offer: it is why you'd hold OK on the radio. On the Sonos mpv is stopped, so it has no subtitles or tracks.
             if (p.CanListenOnSonos) _items.Add((SonosWords.PlayOnSonos, () => _ = p.ListenOnSonosAsync()));
-            if (p.Output == AudioOutput.Sonos) _items.Add((SonosWords.PlayOnTv, p.ListenOnTv));
-            else
+            if (p.CanListenOnTv) _items.Add((SonosWords.PlayOnTv, p.ListenOnTv));
+            if (p.Output != AudioOutput.Sonos)
             {
                 _items.Add((p.SubtitlesOn ? "Subtitles off" : "Subtitles on", p.ToggleSubtitles));
                 _items.Add(("Next audio track", () => _ctx.Toast(_ctx.CycleAudio() ?? "There's only one audio track")));

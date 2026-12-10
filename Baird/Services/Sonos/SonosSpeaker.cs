@@ -31,6 +31,9 @@ namespace Baird.Services.Sonos
         Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default);
         Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default);
         Task<bool> ToggleMuteAsync(CancellationToken ct = default);
+        /// <summary>Whether the speaker is muted; null when it didn't answer.</summary>
+        Task<bool?> GetMuteAsync(CancellationToken ct = default);
+        Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default);
     }
 
     /// <summary>One Sonos speaker, controlled over UPnP/SOAP on port 1400. Never throws.</summary>
@@ -160,6 +163,15 @@ namespace Baird.Services.Sonos
             var next = Tag(got, "CurrentMute") == "1" ? 0 : 1;
             return await CallAsync(RenderingControl, "SetMute", $"<Channel>Master</Channel><DesiredMute>{next}</DesiredMute>", ct) != null;
         }
+
+        public async Task<bool?> GetMuteAsync(CancellationToken ct = default)
+        {
+            var got = await CallAsync(RenderingControl, "GetMute", "<Channel>Master</Channel>", ct);
+            return Tag(got ?? "", "CurrentMute") switch { "1" => true, "0" => false, _ => null };
+        }
+
+        public async Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default) =>
+            await CallAsync(RenderingControl, "SetMute", $"<Channel>Master</Channel><DesiredMute>{(muted ? 1 : 0)}</DesiredMute>", ct) != null;
 
         private static string Esc(string s) => SecurityElement.Escape(s) ?? "";
 

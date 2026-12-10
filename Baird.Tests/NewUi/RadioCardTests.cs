@@ -99,8 +99,117 @@ namespace Baird.Tests.NewUi
             Assert.DoesNotContain("Hold OK", texts);
             Assert.DoesNotContain("Play on Sonos", texts);
         }
+
+        private static Control Named(Control c, string name) => c.GetVisualDescendants().OfType<Control>().First(x => x.Name == name);
+
+        private static bool Shown(Control card, Control part) => part.GetSelfAndVisualAncestors().TakeWhile(v => v != card).All(v => v.IsVisible);
+
+        [AvaloniaFact]
+        public void Connecting_says_so_and_pulses_instead_of_the_equaliser()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon, playingOn: null, connecting: true); // still on the TV, handing over
+            var texts = Texts(card);
+            Assert.Contains("Connecting to Sonos…", texts);
+            Assert.DoesNotContain("● Playing on Sonos", texts);
+            var pill = Named(card, "playingOn");
+            Assert.Contains("pulse", pill.Classes);
+            Assert.False(Shown(card, Named(card, "equaliser")));
+
+            card.Update(Radio, null, Noon, playingOn: "Sonos");                // the Sonos is playing
+            Assert.Contains("● Playing on Sonos", Texts(card));
+            Assert.DoesNotContain("Connecting to Sonos…", Texts(card));
+            Assert.DoesNotContain("pulse", pill.Classes);
+            Assert.True(Shown(card, Named(card, "equaliser")));
+        }
+
+        [AvaloniaFact]
+        public void The_equaliser_moves_while_playing_and_stops_when_paused()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon);                       // on the TV
+            var eq = Named(card, "equaliser");
+            Assert.True(Shown(card, eq));
+            Assert.Contains("playing", eq.Classes);
+
+            card.Update(Radio, null, Noon, playingOn: "Sonos", playing: false); // paused
+            Assert.True(Shown(card, eq));
+            Assert.DoesNotContain("playing", eq.Classes);
+
+            card.Update(null, null, Noon);                        // hidden: nothing animates behind
+            Assert.DoesNotContain("playing", eq.Classes);
+        }
+
+        [AvaloniaFact]
+        public void The_equaliser_and_the_drift_really_move()
+        {
+            var card = new RadioCard(lite: false);
+            new Window { Width = 1920, Height = 1080, Content = card }.Show();
+            card.Update(Radio, null, Noon);
+            var bar = (Avalonia.Media.ScaleTransform)((Control)((Panel)Named(card, "equaliser")).Children[0]).RenderTransform!;
+            var heights = new System.Collections.Generic.HashSet<double>();
+            for (var i = 0; i < 40; i++)
+            {
+                System.Threading.Thread.Sleep(15);
+                Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                heights.Add(Math.Round(bar.ScaleY, 3));
+            }
+            Assert.True(heights.Count > 3, $"bar heights seen: {string.Join(", ", heights)}");
+            var before = card.DriftOffset;
+            card.StepDrift();                              // the drift moves in short eased steps every few seconds
+            Assert.NotEqual(before, card.DriftOffset);
+            Assert.InRange(Math.Abs(card.DriftOffset.X) + Math.Abs(card.DriftOffset.Y), 1, 60); // a few tens of pixels
+
+            card.Update(Radio, null, Noon, playingOn: "Sonos", playing: false); // paused: still, low
+            Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.3, bar.ScaleY, 3);
+        }
+
+        [AvaloniaFact]
+        public void Nothing_animates_while_the_card_is_covered_or_released()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon, seen: false);                  // Home over the radio, or the stream let go
+            Assert.DoesNotContain("playing", Named(card, "equaliser").Classes);
+            Assert.DoesNotContain("drift", Named(card, "logo").Classes);
+            Assert.False(card.Drifting);
+            card.Update(Radio, null, Noon, connecting: true, seen: false);
+            Assert.DoesNotContain("pulse", Named(card, "playingOn").Classes);
+
+            card.Update(Radio, null, Noon);                               // back at the video
+            Assert.Contains("playing", Named(card, "equaliser").Classes);
+            Assert.True(card.Drifting);
+            card.Update(null, null, Noon);
+            Assert.False(card.Drifting);
+        }
+
+        [AvaloniaFact]
+        public void The_logo_drifts_except_in_lite_motion_or_compact()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon);
+            var logo = Named(card, "logo");
+            Assert.Contains("drift", logo.Classes);
+            card.SetCompact(true);
+            Assert.DoesNotContain("drift", logo.Classes);
+            card.SetCompact(false);
+            Assert.Contains("drift", logo.Classes);
+            card.Update(null, null, Noon);
+            Assert.DoesNotContain("drift", logo.Classes);
+
+            var lite = new RadioCard(lite: true);                 // a weak GPU: the equaliser only
+            lite.Update(Radio, null, Noon, connecting: true);
+            Assert.DoesNotContain("drift", Named(lite, "logo").Classes);
+            Assert.Contains("pulse", Named(lite, "playingOn").Classes); // opacity is cheap: still shows it's alive
+            Assert.Contains("Connecting to Sonos…", Texts(lite));
+            lite.Update(Radio, null, Noon);
+            Assert.Contains("playing", Named(lite, "equaliser").Classes);
+        }
     }
 }
+
 
 namespace Baird.Tests.NewUi
 {
