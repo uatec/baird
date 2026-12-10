@@ -150,7 +150,11 @@
     if (page && !page.done) loadPage(page.show ? page.show.ref : page.tapped);
     if (np && !np.starting && !np.lists) requestLists();
     // Request… from a hold was reading the series' page: read it again (the sheet is still waiting).
-    if (holdShowId && requests.has(holdShowId)) { const h = requests.get(holdShowId); requests.delete(holdShowId); requestFromHold(h.a, h.item); }
+    if (holdShowId && requests.has(holdShowId)) {
+      const h = requests.get(holdShowId);
+      requests.delete(holdShowId);
+      holdShowId = request({ t: "show", ref: h.item.ref }, { kind: "holdshow", a: h.a, item: h.item }); // its "…" sheet is still up
+    }
     // A space stays where it was and asks again (its rows come from Baird's cache): never back to Home.
     if (tab === "home" && topSpace()) loadSpace(topSpace());
     if (tab === "home") loadHome();
@@ -222,11 +226,12 @@
 
   /** Opens the bottom sheet with these contents; a tap outside it closes it. */
   function openSheet(...children) {
+    dropHoldShow(); // another sheet replaces a Request… still reading its series' page: that request is off
     dressSheet();
     $("sheet-panel").replaceChildren(...children);
     $("sheet").hidden = false;
   }
-  function closeSheet() { $("sheet").hidden = true; $("sheet-panel").replaceChildren(); undress($("sheet-panel")); }
+  function closeSheet() { dropHoldShow(); $("sheet").hidden = true; $("sheet-panel").replaceChildren(); undress($("sheet-panel")); }
 
   /** Inside a space (its pages, or a title page opened there) the sheet wears the service's look too. */
   function dressSheet() {
@@ -352,11 +357,17 @@
    */
   let holdShowId = 0;
   function requestFromHold(a, item) {
+    openSheet(holdHead(item.title, item.sub), el("p", "loading", "…"));
     holdShowId = request({ t: "show", ref: item.ref }, { kind: "holdshow", a: a, item: item });
-    if (holdShowId) openSheet(holdHead(item.title, item.sub), el("p", "loading", "…"));
+    if (!holdShowId) closeSheet();
+  }
+  /** Its sheet went (closed, or another took its place): the page's answer is ignored and nothing is requested, not even after a reconnect. */
+  function dropHoldShow() {
+    if (!holdShowId) return;
+    requests.delete(holdShowId);
+    holdShowId = 0;
   }
   function holdShowDone(info, s) {
-    if ($("sheet").hidden) return; // cancelled meanwhile
     if (s && s.missingSeasons && s.missingSeasons.length > 1) { chooseSeasons(info.a, s); return; }
     closeSheet();
     request({ t: "action", ref: info.item.ref, action: "request" }, { kind: "action", label: info.a.label });

@@ -7,6 +7,7 @@
   const params = new URLSearchParams(location.search);
   const FIXTURES = params.get("fixtures") || "fixtures/";
   const STEP_MS = Number(params.get("step") || 120); // between a stream's messages
+  const SHOW_STEP_MS = Number(params.get("showStep") || 0) || undefined; // a title page arriving slowly (its messages this far apart)
   const HOLD_STEP_MS = Number(params.get("holdStep") || 1200); // a hold's "looking" stays up this long before its options
   const ASSETS = "../../Baird/Assets/";
   const FONTS = {
@@ -99,7 +100,7 @@
           { t: "done", ok: false, message: "Baird doesn't know that service." });
         // A space's title page: its own file, else its request-only one (show-prime-request-only.json), else Netflix's.
         case "show": return from(["show-" + (refSpace[m.ref] || "netflix") + ".json", "show-" + (refSpace[m.ref] || "netflix") + "-request-only.json", "show-netflix.json"],
-          { t: "done", ok: false, message: "No page here." });
+          { t: "done", ok: false, message: "No page here." }, SHOW_STEP_MS);
         case "hold": return from(["hold-" + (refSpace[m.ref] || "netflix") + ".json", "hold-netflix.json"], { t: "hold", title: "", actions: [] }, HOLD_STEP_MS);
         case "search": return from(["search-" + (m.provider || "all") + ".json"],
           { t: "results", done: true, pending: [], live: [], onDemand: [], onTv: [], youTube: [] });

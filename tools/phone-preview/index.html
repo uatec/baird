@@ -48,6 +48,20 @@
   const byText = (sel, text) => [...document.querySelectorAll(sel)].find(b => b.textContent.replace("✕ ", "") === text);
   async function typeInto(input, text) { input.focus(); input.value = text; input.dispatchEvent(new Event("input", { bubbles: true })); await sleep(900); }
 
+  async function holdRequest() {
+    await openApp("netflix");
+    const tile = byText("#space .sp-tile", "Wednesday");
+    tile.scrollIntoView({ block: "center" });
+    await press(tile); await sleep(2000);
+    byText("#sheet-panel button", "Request…").click(); await sleep(200);
+    note("asked: sheet=" + (document.getElementById("sheet").hidden ? "closed" : document.getElementById("sheet-panel").textContent));
+  }
+  const dismiss = () => document.getElementById("sheet").click(); // a tap outside the sheet
+  function holdReport() {
+    note("sent: " + window.fakeBaird.log.filter(m => m.t === "show" || m.t === "action" || m.t === "hold" || m.closed).map(m => m.closed ? "(drop)" : m.t + (m.action ? ":" + m.action : "")).join(","));
+    note("sheet: " + (document.getElementById("sheet").hidden ? "closed" : [...document.querySelectorAll("#sheet-panel h2, #sheet-panel button")].map(b => b.textContent).join(" | ")));
+  }
+
   async function openApp(key) { (await waitFor('.app[data-key="' + key + '"]')).click(); await waitFor("#space .sp-row, #space .sp-brands"); await sleep(900); }
   const screens = {
     home: async () => {},
@@ -77,6 +91,13 @@
       note("sent: " + window.fakeBaird.log.filter(m => m.t === "show" || m.t === "action").map(m => m.t + (m.action ? ":" + m.action : "")).join(","));
       note("sheet hidden=" + document.getElementById("sheet").hidden + " page=" + !document.getElementById("show-pane").hidden);
     },
+    /**
+     * Request… from a series' hold while its page is slow (&showStep=2000): dismissed, then another tile held (hold-cancel); dismissed,
+     * then the socket drops (hold-cancel-drop); left waiting while the socket drops (hold-drop: asked again, then requested).
+     */
+    "hold-cancel": async () => { await holdRequest(); dismiss(); await sleep(100); await press(byText("#space .sp-tile", "Squid Game")); await sleep(6000); holdReport(); },
+    "hold-cancel-drop": async () => { await holdRequest(); dismiss(); window.fakeBaird.drop(); await sleep(8000); holdReport(); },
+    "hold-drop": async () => { await holdRequest(); window.fakeBaird.drop(); await sleep(9000); holdReport(); },
     "netflix-search": async () => {
       await openApp("netflix");
       document.querySelector(".sp-search").click(); await sleep(400);
