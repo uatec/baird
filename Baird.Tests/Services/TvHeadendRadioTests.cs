@@ -8,12 +8,13 @@ namespace Baird.Tests.Services
     public class TvHeadendRadioTests
     {
         private const string RadioTag = "3b02aaaa";
+        private const string RadioService = "svc-radio";
 
         private static TvHeadendEntry Entry(params string[] tags) =>
             new() { Uuid = "u1", Name = "BBC Radio 2", Number = 702, Icon = "", IconPublicUrl = "", Tags = tags };
 
         private static Baird.Models.MediaItemData ToItem(TvHeadendEntry e, string baseUrl = "http://tvh:9981") =>
-            TvHeadendService.ToItem(e, new HashSet<string> { RadioTag }, baseUrl, "http://tvh:9981/stream/channel/u1?profile=pass", "http://img");
+            TvHeadendService.ToItem(e, new HashSet<string> { RadioTag }, new HashSet<string> { RadioService }, baseUrl, "http://tvh:9981/stream/channel/u1?profile=pass", "http://img");
 
         [Fact]
         public void Entry_tagged_radio_is_radio_with_a_sonos_url()
@@ -22,6 +23,30 @@ namespace Baird.Tests.Services
             Assert.True(item.IsRadio);
             Assert.Equal("http://tvh:9981/stream/channel/u1?profile=baird-radio-aac", item.SonosUrl);
             Assert.Equal("702", item.ChannelNumber);
+        }
+
+        [Fact]
+        public void A_radio_service_makes_a_radio_channel_whatever_its_tags()
+        {
+            // On the Pi, numbered radio channels (Classic FM, BBC R4…) carry only a bouquet tag, not "Radio channels";
+            // their DVB service type (2 = radio) is what says they're radio.
+            var e = Entry("bouquet-tag"); e.Services = new[] { RadioService };
+            var item = ToItem(e);
+            Assert.True(item.IsRadio);
+            Assert.Equal("http://tvh:9981/stream/channel/u1?profile=baird-radio-aac", item.SonosUrl);
+        }
+
+        [Fact]
+        public void Radio_service_ids_are_services_of_radio_type()
+        {
+            var ids = TvHeadendService.RadioServiceIds(new[]
+            {
+                new TvHeadendServiceEntry { Uuid = "classic", ServiceType = 2 },
+                new TvHeadendServiceEntry { Uuid = "aac-radio", ServiceType = 10 },
+                new TvHeadendServiceEntry { Uuid = "bbc-one", ServiceType = 25 },
+                new TvHeadendServiceEntry { Uuid = "sd-tv", ServiceType = 1 },
+            });
+            Assert.Equal(new HashSet<string> { "classic", "aac-radio" }, ids);
         }
 
         [Fact]
