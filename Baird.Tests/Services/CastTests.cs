@@ -297,7 +297,7 @@ namespace Baird.Tests.Services
             Assert.Equal(200, res.Status);
             Assert.Equal("image/png", res.ContentType);
             Assert.Equal(new byte[] { 1, 2 }, res.Body);
-            Assert.Equal("max-age=604800", res.CacheControl);
+            Assert.Equal("private, max-age=604800", res.CacheControl); // the URL carries the pairing token: never a shared cache
         }
 
         [Fact]

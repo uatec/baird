@@ -9,6 +9,8 @@
        (&scroll=<px> scrolls it; &flourish=1 shows the opening)
        home · netflix · disney · <any service key> · flourish · netflix-title · disney-brand · disney-dots · netflix-films · reconnect · back · history · hop · disney-bar
        prime-title (request only) · netflix-hold (&holdStep=60000 keeps "looking" up) · netflix-search · disney-search · iplayer-cat · itvx-live · prime-films
+       reconnect-scroll · stale-lower (&step=1500) · empty-space (&emptyScope=watchlist) · left-fail (&failScope=films)
+       hero-play (&play=open|start|fail, &key=<service>) · hero-list (&key=<service>)
        controls (taps every pill, menu word, dot, hero button and ⌕ in all six spaces; each must send a request or move somewhere)
      The steps a screen takes and what it saw are written to #preview-log (chromium --dump-dom shows it). -->
 <link rel="stylesheet" href="../../Baird/Resources/phone-app.css">
@@ -163,6 +165,78 @@
         document.getElementById("tab-home").click(); await sleep(400);
       }
       note("controls: " + count + ", dead: " + dead);
+    },
+    /** Scrolled down and a row scrolled sideways, the socket drops: after the reconnect she is where she was (sampled throughout). */
+    "reconnect-scroll": async () => {
+      await openApp("netflix"); await sleep(1500);
+      const sc = () => document.querySelector("#space .sp-scroll");
+      let rowKey = "";
+      const row = () => [...document.querySelectorAll("#space [data-row]")].find(r => rowKey ? r.dataset.row === rowKey : r.scrollWidth > r.clientWidth + 150);
+      rowKey = row().dataset.row;
+      sc().scrollTop = 600; row().scrollLeft = 150; await sleep(200);
+      note("before: top=" + sc().scrollTop + " row=" + row().dataset.row + ":" + row().scrollLeft + " rows=" + document.querySelectorAll("#space [data-row]").length);
+      window.fakeBaird.drop();
+      let minTop = 1e9, minLeft = 1e9;
+      for (let t = 0; t < 4000; t += 50) { await sleep(50); minTop = Math.min(minTop, sc().scrollTop); minLeft = Math.min(minLeft, row() ? row().scrollLeft : -1); }
+      const spaces = window.fakeBaird.log.filter(m => m.t === "space");
+      note("space requests: " + spaces.length + "; lowest during refresh: top=" + minTop + " row=" + minLeft);
+      note("after: top=" + sc().scrollTop + " row=" + row().scrollLeft + " rows=" + document.querySelectorAll("#space [data-row]").length + " loading=" + !!byText("#space .sp-note", "Loading…"));
+    },
+    /** Netflix still loading (slow: &step=1500) under Films when the socket drops: back on Netflix, it asks again and finishes. */
+    "stale-lower": async () => {
+      (await waitFor('.app[data-key="netflix"]')).click(); await waitFor("#space .sp-pills button"); await sleep(300);
+      byText(".sp-pills button", "Films").click(); await sleep(300);
+      window.fakeBaird.drop(); await sleep(2500);
+      const before = window.fakeBaird.log.filter(m => m.t === "space").map(m => m.id + ":" + (m.scope || "home"));
+      document.querySelector(".sp-back").click(); await sleep(12000);
+      const all = window.fakeBaird.log.filter(m => m.t === "space").map(m => m.id + ":" + (m.scope || "home"));
+      note("space requests before back: " + before.join(",") + " | after: " + all.join(","));
+      note("netflix page: rows=" + document.querySelectorAll("#space [data-row], #space .sp-row").length + " loading=" + !!byText("#space .sp-note", "Loading…"));
+    },
+    /** A page with nothing in it (&emptyScope=watchlist). */
+    "empty-space": async () => {
+      await openApp("netflix");
+      byText(".sp-pills button", "My List").click(); await sleep(800);
+      note("note: " + [...document.querySelectorAll("#space .sp-note")].map(n => n.textContent).join(" | "));
+    },
+    /** A page that fails (&failScope=films) after she has hopped to another word: no toast for it. Then one she stays on: its toast. */
+    "left-fail": async () => {
+      await openApp("netflix");
+      byText(".sp-pills button", "Films").click(); await sleep(200);
+      byText(".sp-pills button", "TV Shows").click(); await sleep(2500);
+      const t = document.getElementById("toast");
+      note("left: toast=" + (t.hidden ? "none" : t.textContent) + " " + state());
+      byText(".sp-pills button", "Films").click(); await sleep(2500);
+      note("stayed: toast=" + (t.hidden ? "none" : t.textContent) + " " + state());
+    },
+    /** The hero's Play (&play=open|start|fail): what shows while it's asked and after (Now playing never first for open). */
+    "hero-play": async () => {
+      const key = params.get("key") || "netflix";
+      await openApp(key);
+      const np = () => document.body.classList.contains("np-open");
+      const play = document.querySelector("#space .sp-play");
+      note("hero: " + play.textContent);
+      play.click();
+      let npSeen = false;
+      for (let t = 0; t < 300; t += 50) { await sleep(50); npSeen = npSeen || np(); }
+      note("waiting: np=" + np() + " wait=" + !!document.querySelector("#space .sp-play.sp-wait"));
+      for (let t = 0; t < 1500; t += 50) { await sleep(50); npSeen = npSeen || np(); }
+      const t = document.getElementById("toast");
+      note("after: np=" + np() + " npEverShown=" + npSeen + " page=" + visible("show-pane") + " pageTitle=" + ((document.querySelector("#show-pane h1, #show-pane h2") || {}).textContent || "") +
+        " dressed=" + (document.getElementById("show-pane").dataset.skin || "") + " toast=" + (t.hidden ? "none" : t.textContent));
+      note("plays sent: " + window.fakeBaird.log.filter(m => m.t === "play").length);
+    },
+    /** The hero's watchlist button: relabels after each tap, "…" meanwhile; sends what it showed. */
+    "hero-list": async () => {
+      const key = params.get("key") || "netflix";
+      await openApp(key);
+      const btn = () => document.querySelector("#space .sp-list");
+      const seen = [btn().textContent];
+      btn().click(); await sleep(150); seen.push(btn().textContent);
+      await sleep(1200); seen.push(btn().textContent);
+      btn().click(); await sleep(1400); seen.push(btn().textContent);
+      note("labels: " + seen.join(" → "));
+      note("sent: " + window.fakeBaird.log.filter(m => m.t === "action").map(m => m.action + " listed=" + m.listed).join(", "));
     },
     reconnect: async () => {
       await openApp("netflix");

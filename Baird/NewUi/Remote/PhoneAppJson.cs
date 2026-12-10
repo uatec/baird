@@ -9,9 +9,10 @@ namespace Baird.NewUi.Remote
     /// <summary>
     /// A result as the phone lists it: display text and a ref, nothing else. <paramref name="Kind"/>: channel, film, series, episode
     /// or listing. <paramref name="Art"/>: there is artwork to ask for by its ref. <paramref name="Now"/>: on air now (a channel, or a
-    /// listing that's on), so a tap watches it.
+    /// listing that's on), so a tap watches it. <paramref name="Listed"/>: on the watchlist (a space's hero only, whose button says
+    /// so); null leaves it out.
     /// </summary>
-    public sealed record PhoneItem(string Ref, string Kind, string Title, string? Sub, string? Badge, double? Progress, bool Art, bool Now);
+    public sealed record PhoneItem(string Ref, string Kind, string Title, string? Sub, string? Badge, double? Progress, bool Art, bool Now, bool? Listed = null);
 
     /// <summary>A button: <paramref name="Id"/> is what to send back (play, resume, playstart, watchlist, request, delete, discard, watch).</summary>
     public sealed record PhoneAction(string Id, string Label, bool Primary, bool Enabled, bool Confirm);
@@ -107,7 +108,8 @@ namespace Baird.NewUi.Remote
         /// with confirmed. <paramref name="started"/>: the ref of what began playing (Now playing's ref once the TV is on it), or null.
         /// </summary>
         /// <param name="open">A page for the phone to open (a programme found from a channel), with its title.</param>
-        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null, string? open = null, string? openTitle = null) => Write(w =>
+        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null, string? open = null, string? openTitle = null,
+            bool? listed = null) => Write(w =>
         {
             w.WriteString("t", "done");
             w.WriteNumber("id", id);
@@ -115,6 +117,7 @@ namespace Baird.NewUi.Remote
             w.WriteString("message", message);
             w.WriteString("confirm", confirm);
             w.WriteString("started", started);
+            if (listed is { } l) w.WriteBoolean("listed", l); // a watchlist action: where the title is now
             if (open != null)
             {
                 w.WriteStartObject("open");
@@ -339,6 +342,7 @@ namespace Baird.NewUi.Remote
             Progress(w, i.Progress);
             w.WriteBoolean("art", i.Art);
             w.WriteBoolean("now", i.Now);
+            if (i.Listed is { } listed) w.WriteBoolean("listed", listed);
             w.WriteEndObject();
         }
 

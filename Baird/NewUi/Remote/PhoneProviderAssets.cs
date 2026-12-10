@@ -58,16 +58,22 @@ namespace Baird.NewUi.Remote
 
         private static string Mime(string file) => file.EndsWith(".otf", StringComparison.Ordinal) ? "font/otf" : "font/ttf";
 
-        private static (string Mime, byte[] Bytes)? Load(string uri, string mime)
+        /// <summary>The asset's bytes, or null when it can't be had: missing, or any other failure to read it (logged), so it's a 404, never a 500.</summary>
+        internal static (string Mime, byte[] Bytes)? Load(string uri, string mime, Func<Uri, Stream>? open = null)
         {
             try
             {
-                using var s = AssetLoader.Open(new Uri(uri));
+                using var s = (open ?? (u => AssetLoader.Open(u)))(new Uri(uri));
                 using var ms = new MemoryStream();
                 s.CopyTo(ms);
                 return (mime, ms.ToArray());
             }
             catch (FileNotFoundException) { return null; }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[PhoneProviderAssets] {uri} couldn't be read: {ex.Message}");
+                return null;
+            }
         }
     }
 }

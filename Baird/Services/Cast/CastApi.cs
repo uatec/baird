@@ -134,7 +134,7 @@ namespace Baird.Services.Cast
                         var parts = sub["remote/provider/".Length..].Split('/');
                         var asset = _providerAsset != null && parts.Length == 2 ? _providerAsset(Uri.UnescapeDataString(parts[0]), Uri.UnescapeDataString(parts[1])) : null;
                         return asset is { } a
-                            ? new CastResponse(200, a.Mime, a.Bytes, CacheControl: "max-age=604800", NoSniff: true)
+                            ? new CastResponse(200, a.Mime, a.Bytes, CacheControl: "private, max-age=604800", NoSniff: true)
                             : CastResponse.Html(404, Page("Not found", "<p>Nothing here.</p>"));
                 }
             }

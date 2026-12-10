@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Avalonia.Headless.XUnit;
 using Baird.NewUi.Remote;
@@ -53,6 +54,15 @@ namespace Baird.Tests.NewUi
                 Assert.Empty(PhoneProviderAssets.Fonts(key));
                 Assert.NotNull(PhoneProviderAssets.Read(key, "body.ttf"));
             }
+        }
+
+        [Fact]
+        public void An_asset_that_fails_to_open_is_not_found_rather_than_an_error()
+        {
+            Assert.Null(PhoneProviderAssets.Load("avares://Baird/Assets/x.png", "image/png", _ => throw new InvalidOperationException("no locator")));
+            Assert.Null(PhoneProviderAssets.Load("avares://Baird/Assets/x.png", "image/png", _ => throw new System.IO.IOException("read failed")));
+            Assert.Null(PhoneProviderAssets.Load("avares://Baird/Assets/x.png", "image/png", _ => throw new System.IO.FileNotFoundException()));
+            Assert.Equal(new byte[] { 7 }, PhoneProviderAssets.Load("avares://Baird/Assets/x.png", "image/png", _ => new System.IO.MemoryStream(new byte[] { 7 }))!.Value.Bytes);
         }
     }
 }

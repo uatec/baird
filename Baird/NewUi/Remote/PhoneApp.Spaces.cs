@@ -107,7 +107,10 @@ namespace Baird.NewUi.Remote
             {
                 var now = _now();
                 var upNext = rows.Rows[f.Row].Kind == ProviderRowKind.ContinueWatching;
-                hero = f.Titles.Select(c => SpaceItem(p, c, upNext, now)).ToList();
+                // Each says whether it's on the watchlist, for its hero's button (the TV's hero says "✓ Added" too).
+                hero = f.Titles.Select(c => SpaceItem(p, c, upNext, now) is var i && i.Kind is "film" or "series" or "episode"
+                    ? i with { Listed = _refs.TryGet<TitleRef>(i.Ref, out var t) && _shows.InWatchlist(t.Title) }
+                    : i).ToList();
             }
             return PhoneAppJson.Space(id, done, p.Key, skin, hero, rows.Wire);
         }

@@ -482,6 +482,8 @@ button.set:active { background: #1d1d22; }
   background: var(--sp-play-bg, #fff); color: var(--sp-play-ink, #000) !important; border-radius: var(--sp-play-r, 5px) !important;
 }
 .sp-list { background: var(--sp-list-bg, rgba(109, 109, 110, .7)); border: var(--sp-list-line, 0) !important; }
+/* A hero Play waiting to hear whether the title plays or opens its page. */
+.sp-play.sp-wait { opacity: .6; }
 
 /* Hero: a wide banner whose dots page through the titles. */
 .sp-banner { position: relative; margin: 6px 0 20px; }

@@ -55,11 +55,18 @@ namespace Baird.NewUi.Remote
         /// <summary>A guide listing from the results ("On TV").</summary>
         internal sealed record ListingRef(Channel Channel, Programme Programme);
 
-        /// <summary><paramref name="Started"/>: the ref of what began playing, which Now playing's ref will match once the TV is on it.</summary>
-        private sealed record Outcome(bool Ok, string Message, string? Confirm = null, string? Started = null, string? Open = null, string? OpenTitle = null);
+        /// <summary>
+        /// <paramref name="Started"/>: the ref of what began playing, which Now playing's ref will match once the TV is on it.
+        /// <paramref name="Listed"/>: after a watchlist action, whether the title is on it now.
+        /// </summary>
+        private sealed record Outcome(bool Ok, string Message, string? Confirm = null, string? Started = null, string? Open = null, string? OpenTitle = null,
+            bool? Listed = null);
 
-        /// <summary>Per phone: its search in progress, which a newer one stops.</summary>
-        private sealed class LinkState { public CancellationTokenSource? Search; }
+        /// <summary>
+        /// Per phone: its search in progress, which a newer one stops, and a space's search apart from it (the Search tab's and a
+        /// space's are on screen at once, so neither stops the other).
+        /// </summary>
+        private sealed class LinkState { public CancellationTokenSource? Search, SpaceSearch; }
 
         private readonly CatalogueSearch _search;
         private readonly ShowData _shows;
@@ -130,7 +137,7 @@ namespace Baird.NewUi.Remote
             _ => 0,
         };
 
-        private static void Send(IPhoneLink link, int id, Outcome o) => link.Send(PhoneAppJson.Done(id, o.Ok, o.Message, o.Confirm, o.Started, o.Open, o.OpenTitle));
+        private static void Send(IPhoneLink link, int id, Outcome o) => link.Send(PhoneAppJson.Done(id, o.Ok, o.Message, o.Confirm, o.Started, o.Open, o.OpenTitle, o.Listed));
 
         // ------------------------------------------------------------------ search
         /// <summary>Streams results as each source answers, then the final ones (done). A newer search from the phone stops this one.</summary>
@@ -144,8 +151,9 @@ namespace Baird.NewUi.Remote
             lock (state)
             {
                 // Under the lock, so the older search can't have disposed its source yet; CancelAsync runs its callbacks elsewhere.
-                _ = state.Search?.CancelAsync();
-                state.Search = cts;
+                ref var slot = ref space != null ? ref state.SpaceSearch : ref state.Search;
+                _ = slot?.CancelAsync();
+                slot = cts;
             }
             var ct = cts.Token;
             var gate = new object();
@@ -172,6 +180,7 @@ namespace Baird.NewUi.Remote
                 lock (state)
                 {
                     if (state.Search == cts) state.Search = null;
+                    if (state.SpaceSearch == cts) state.SpaceSearch = null;
                     cts.Dispose(); // superseded or finished: nobody cancels it any more (that happens under this lock)
                 }
             }
@@ -392,7 +401,9 @@ namespace Baird.NewUi.Remote
             if (t.Title.Kind == TitleKind.Episode) return await PlayEpisodeAsync(t.Card).ConfigureAwait(false);
             var d = await DetailsAsync(t.Title).ConfigureAwait(false);
             var play = ShowActionsOf(d).FirstOrDefault(a => a.Kind == TitleActionKind.Play);
-            return play == null ? new(false, $"There's nothing of {t.Title.Name} to play.") : await StartAsync(CardOf(d, play), d).ConfigureAwait(false);
+            if (play != null) return await StartAsync(CardOf(d, play), d).ConfigureAwait(false);
+            // Inside a space (its hero's Play), as the TV's: what can't play here opens its page in the space, where Request… is.
+            return SpaceOf(t.Title) != null ? new(true, "", Open: @ref, OpenTitle: t.Title.Name) : new(false, $"There's nothing of {t.Title.Name} to play.");
         }
 
         private async Task<Outcome> PlayEpisodeAsync(HomeCard card, ShowDetails? show = null) =>
@@ -639,6 +650,10 @@ namespace Baird.NewUi.Remote
                     }
                 case TitleActionKind.Watchlist:
                     {
+                        // The press means "make it what the button didn't say" (the TV's hero): already so, it's only relabelled.
+                        var was = _shows.InWatchlist(t);
+                        if (r.Listed is { } shown && shown != was)
+                            return new(true, was ? $"“{t.Name}” is on your watchlist" : $"“{t.Name}” isn't on your watchlist", Listed: was);
                         var on = await _shows.ToggleWatchlistAsync(t).ConfigureAwait(false);
                         return Watchlisted(t.Name, on);
                     }
@@ -676,7 +691,7 @@ namespace Baird.NewUi.Remote
         }
 
         private static Outcome Watchlisted(string name, bool on) =>
-            new(true, on ? $"Added “{name}” to your watchlist" : $"Removed “{name}” from your watchlist");
+            new(true, on ? $"Added “{name}” to your watchlist" : $"Removed “{name}” from your watchlist", Listed: on);
 
         /// <summary>
         /// Delete or discard: never what the TV is playing, and only once the phone has asked (confirmed). Afterwards the TV's lists

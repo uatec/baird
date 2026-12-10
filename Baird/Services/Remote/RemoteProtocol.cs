@@ -76,8 +76,9 @@ namespace Baird.Services.Remote
     /// <summary>
     /// One of a title's actions ("watchlist", "request", "delete", ...). Destructive ones only happen when
     /// <paramref name="Confirmed"/>; <paramref name="Seasons"/> are the seasons a request asks for (null: all missing).
+    /// <paramref name="Listed"/>: what the watchlist button showed (a space's hero), so a press makes it what the button didn't say.
     /// </summary>
-    public sealed record ActionRequest(int Id, string Ref, string Action, bool Confirmed, IReadOnlyList<int>? Seasons) : RemoteCommand;
+    public sealed record ActionRequest(int Id, string Ref, string Action, bool Confirmed, IReadOnlyList<int>? Seasons, bool? Listed = null) : RemoteCommand;
 
     /// <summary>Home's rows as the TV's Home has them (not Apps).</summary>
     public sealed record HomeRequest(int Id) : RemoteCommand;
@@ -293,7 +294,7 @@ namespace Baird.Services.Remote
             return value.Length > 0 && value.Length <= max;
         }
 
-        /// <summary>An action; "confirmed" and "seasons" may be left out (not confirmed; all missing seasons) but not be junk.</summary>
+        /// <summary>An action; "confirmed", "seasons" and "listed" may be left out (not confirmed; all missing seasons) but not be junk.</summary>
         private static ActionRequest? ParseAction(JsonElement root)
         {
             if (!TryId(root, out var id) || !TryRef(root, out var @ref) || !TryString(root, "action", 32, out var action)) return null;
@@ -314,7 +315,13 @@ namespace Baird.Services.Remote
                     seasons.Add(season);
                 }
             }
-            return new ActionRequest(id, @ref, action, confirmed, seasons);
+            bool? listed = null;
+            if (root.TryGetProperty("listed", out var l) && l.ValueKind != JsonValueKind.Null)
+            {
+                if (l.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
+                listed = l.GetBoolean();
+            }
+            return new ActionRequest(id, @ref, action, confirmed, seasons, listed);
         }
 
         /// <summary>The state message sent to every phone; numbers are always finite so it is always valid JSON.</summary>

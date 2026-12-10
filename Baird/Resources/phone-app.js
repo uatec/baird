@@ -155,7 +155,16 @@
       requests.delete(holdShowId);
       holdShowId = request({ t: "show", ref: h.item.ref }, { kind: "holdshow", a: h.a, item: h.item }); // its "…" sheet is still up
     }
-    // A space stays where it was and asks again (its rows come from Baird's cache): never back to Home.
+    // A space stays where it was and asks again (its rows come from Baird's cache): never back to Home. The pages under it that
+    // hadn't finished ask again when she's back on them (their requests went with the old socket).
+    for (const e of spaces) {
+      if (e === topSpace()) continue;
+      if (!e.done) e.id = 0;
+      if (e.search && e.search.q && !e.search.done) e.search.id = 0;
+    }
+    // A hero press the old socket took with it: its button works again.
+    heroPlaying = "";
+    for (const e of spaces) for (const h of e.hero || []) h.listBusy = false;
     if (tab === "home" && topSpace()) loadSpace(topSpace());
     if (tab === "home") loadHome();
     if (tab === "guide") loadGuide(true);
@@ -191,6 +200,8 @@
     if (info.kind === "holdshow") { if (m.id === holdShowId) { holdShowId = 0; holdShowDone(info, null); } return; }
     if (info.kind === "spsearch") { onSpaceSearchDone(m); return; }
     if (info.kind === "space") { onSpaceDone(m); return; }
+    if (info.kind === "heroplay") { onHeroPlayDone(m, info); return; }
+    if (info.kind === "herolist") { onHeroListDone(m, info); return; }
     if (info.kind === "schedule") { if (m.message) toast(m.message); return; }
     // A programme found from a channel: its page opens.
     if (m.ok && m.open) { openPage({ ref: m.open.ref, title: m.open.title }); return; }
@@ -1094,7 +1105,7 @@
     if (page) { closePage(); dropEntry(); }
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     const top = topSpace();
-    if (top && spaceScroller()) top.scrollTop = spaceScroller().scrollTop;
+    if (top && spaceScroller() && spaceRoot._entry === top) { top.scrollTop = spaceScroller().scrollTop; top.rowScroll = rowScrolls(); }
     const entry = { key: key, scope: scope || null, title: opts.title || null, pills: opts.pills || null, id: 0, skin: skins[key] || null,
       rows: null, hero: null, done: false, error: "", scrollTop: 0, heroIndex: 0,
       search: opts.search ? { text: "", q: "", id: 0, results: null, done: true, error: "", timer: 0, focus: true } : null };
@@ -1113,8 +1124,13 @@
     renderSpace();
   }
 
+  /**
+   * Asks for a space's page. Asked again (a reconnect, or back on a page that hadn't finished), a page that has rows keeps them, and
+   * so her place on it, until the new ones are as many or all in (see onSpace).
+   */
   function loadSpace(entry) {
     if (entry.search) { entry.rows = []; entry.done = true; if (entry.search.q && !entry.search.done) runSpaceSearch(entry, true); return; }
+    entry.refreshing = !!(entry.rows && entry.rows.length);
     entry.done = false;
     const msg = { t: "space", key: entry.key };
     if (entry.scope) msg.scope = entry.scope;
@@ -1122,25 +1138,33 @@
     if (!entry.id && !entry.rows) entry.error = "Not connected to Baird — reconnecting…";
   }
 
-  /** Each message carries every row so far (replace, don't add), the skin first and the hero once a row has titles. */
+  /**
+   * Each message carries every row so far (replace, don't add), the skin first and the hero once a row has titles. A page asked
+   * again keeps the rows it had until the new ones are as many, or the last message: a short page would lose her place.
+   */
   function onSpace(m) {
     if (m.done) requests.delete(m.id);
     const entry = spaces.find(e => e.id === m.id);
     if (!entry) return;
     if (m.skin) entry.skin = skins[m.skin.key] = m.skin;
-    entry.rows = m.rows || [];
+    const rows = m.rows || [];
+    if (entry.refreshing && !m.done && rows.length < entry.rows.length) { if (m.skin) redrawSpace(entry); return; }
+    entry.refreshing = false;
+    entry.rows = rows;
     if (m.hero) entry.hero = m.hero;
     entry.done = !!m.done;
     entry.error = "";
-    if (entry === topSpace()) renderSpace();
+    redrawSpace(entry);
   }
+  function redrawSpace(entry) { if (entry === topSpace()) renderSpace(); }
 
-  /** A space Baird couldn't give (out of date, unknown): say why and stay where she was. */
+  /** A space Baird couldn't give (out of date, unknown): say why and stay where she was (a page she has left says nothing). */
   function onSpaceDone(m) {
-    if (m.message) toast(m.message);
     const entry = spaces.find(e => e.id === m.id);
     if (!entry) return;
+    if (m.message) toast(m.message);
     entry.done = true;
+    entry.refreshing = false;
     if (!m.ok && !entry.rows && entry === topSpace() && !page && !np) { goBack(); return; }
     if (!m.ok) entry.error = m.message || "";
     if (entry === topSpace()) renderSpace();
@@ -1151,7 +1175,7 @@
     spaces.pop();
     const top = topSpace();
     if (!top) { closeSpaces(0); return; }
-    if (!top.done && !requests.has(top.id)) loadSpace(top);
+    if (top.search ? top.search.q && !top.search.done && !requests.has(top.search.id) : !top.done && !requests.has(top.id)) loadSpace(top);
     renderSpace();
   }
 
@@ -1316,8 +1340,7 @@
     if (e.search && spaceRoot._entry === e && spaceRoot.querySelector(".sp-results")) { renderSpaceResults(e); return; }
     clearInterval(bannerTimer);
     const same = spaceRoot._entry === e, old = spaceScroller();
-    const kept = {};
-    if (same && old) spaceRoot.querySelectorAll("[data-row]").forEach(r => { kept[r.dataset.row] = r.scrollLeft; });
+    const kept = same && old ? rowScrolls() : e.rowScroll || {};
     const scrollTop = same && old ? old.scrollTop : e.scrollTop;
     spaceRoot._entry = e;
     const skin = e.skin;
@@ -1372,7 +1395,7 @@
         if (node) scroller.appendChild(node);
       }
       if (!e.rows) scroller.appendChild(el("p", "sp-note", e.error || "Loading…"));
-      else if (!rows.length) scroller.appendChild(el("p", "sp-note", e.done ? e.error || "Nothing here yet." : "Loading…"));
+      else if (!rows.length) scroller.appendChild(el("p", "sp-note", e.done ? e.error || "Nothing to show from " + spaceName(e) + " right now" : "Loading…"));
     }
     const parts = [scroller];
     if (place === "bar" && menu.length) {
@@ -1394,6 +1417,13 @@
       renderSpaceResults(e);
       if (e.search.focus) { e.search.focus = false; const f = scroller.querySelector(".sp-find input"); if (f) f.focus(); }
     }
+  }
+
+  /** How far each row on screen has been scrolled sideways, by its key. */
+  function rowScrolls() {
+    const kept = {};
+    spaceRoot.querySelectorAll("[data-row]").forEach(r => { kept[r.dataset.row] = r.scrollLeft; });
+    return kept;
   }
 
   /** ‹, the service's mark (its wordmark, BBC iPlayer's blocks, else its logo or name) and ⌕. */
@@ -1580,9 +1610,51 @@
   }
 
   // ---- A space's hero -----------------------------------------------------------------------------------------------
-  function heroPlay(item) { playOnTv(item.ref, item.title); }
-  function heroAction(item, id, label) {
-    request({ t: "action", ref: item.ref, action: id }, { kind: "action", label: label });
+  /**
+   * The hero's Play, as the TV's: a channel watches at once; a title plays if something can play it, else Baird answers with its
+   * page, which opens in the space (no Now playing first: that waits for what started).
+   */
+  let heroPlaying = "";
+  function heroPlay(item) {
+    if (item.kind === "channel") { playOnTv(item.ref, item.title); return; }
+    if (heroPlaying === item.ref) return;
+    if (!request({ t: "play", ref: item.ref }, { kind: "heroplay", item: item })) return;
+    heroPlaying = item.ref;
+    renderSpace();
+  }
+  function onHeroPlayDone(m, info) {
+    if (heroPlaying === info.item.ref) heroPlaying = "";
+    const stillHere = tab === "home" && topSpace() && !np && !page;
+    if (m.ok && m.open) { if (stillHere) openPage({ ref: m.open.ref, title: m.open.title }); else renderSpace(); return; }
+    if (m.ok) {
+      startPlay(m.id, info.item.title);
+      if (np && np.starting) { if (m.started) np.starting.ref = m.started; else np.starting = null; }
+      renderNowPlaying();
+      return;
+    }
+    toast(m.message);
+    renderSpace();
+  }
+
+  /** The hero's watchlist button's words, as the TV's (ProviderHero.WatchlistLabel); Netflix's phone app says My List. */
+  function listLabel(key, on) {
+    if (key === "iplayer") return on ? "✓ Added" : "+ Add";
+    if (key === "prime") return on ? "✓ In watchlist" : "＋ Watchlist";
+    return on ? "✓ My List" : "＋ My List";
+  }
+  /** Adds the title, or takes it off: what the button didn't say (Baird only relabels it if it already is). "…" meanwhile. */
+  function heroList(item) {
+    if (item.listBusy) return;
+    if (!request({ t: "action", ref: item.ref, action: "watchlist", listed: !!item.listed }, { kind: "herolist", item: item })) return;
+    item.listBusy = true;
+    renderSpace();
+  }
+  function onHeroListDone(m, info) {
+    info.item.listBusy = false;
+    if (m.ok && typeof m.listed === "boolean") info.item.listed = m.listed;
+    if (m.message) toast(m.message);
+    if (m.ok && tab === "home") setTimeout(loadHome, 400); // Home's watchlist row reads the TV's again
+    renderSpace();
   }
   function heroButton(text, cls, onClick) {
     const b = el("button", cls, text);
@@ -1593,18 +1665,28 @@
 
   /** The services' hero buttons, in their words (the TV's): Play first; a channel has only Play. */
   const HERO_BUTTONS = {
-    iplayer: [["▶ Play", "play"], ["+ Add", "watchlist"]],
+    iplayer: [["▶ Play", "play"], [null, "watchlist"]],
     itvx: [["▶ Watch now", "play"]],
     channel4: [["▶ Play", "play"]],
-    prime: [["▶ Play", "play"], ["＋ Watchlist", "watchlist"]],
+    prime: [["▶ Play", "play"], [null, "watchlist"]],
   };
   function heroButtons(skin, item) {
     const btns = el("div", "sp-hero-btns");
     for (const [label, what] of HERO_BUTTONS[skin.key] || [["▶ Play", "play"]]) {
-      if (what === "play") btns.appendChild(heroButton(label, "sp-play", () => heroPlay(item)));
-      else if (item.kind !== "channel") btns.appendChild(heroButton(label, "sp-list", () => heroAction(item, "watchlist", label.replace(/^\W+/, ""))));
+      if (what === "play") btns.appendChild(heroPlayButton(label, item));
+      else if (item.kind !== "channel") btns.appendChild(heroListButton(skin, item));
     }
     return btns;
+  }
+  function heroPlayButton(label, item) {
+    const b = heroButton(label, "sp-play" + (heroPlaying === item.ref ? " sp-wait" : ""), () => heroPlay(item));
+    if (heroPlaying === item.ref) b.setAttribute("aria-busy", "true");
+    return b;
+  }
+  function heroListButton(skin, item) {
+    const b = heroButton(item.listBusy ? "…" : listLabel(skin.key, !!item.listed), "sp-list", () => heroList(item));
+    b.setAttribute("aria-pressed", item.listed ? "true" : "false");
+    return b;
   }
 
   /** The line over the hero's title, as the TV's: ITVX's BOX SET, iPlayer's NEW SERIES / FILM, Channel 4's STREAM THE WHOLE SERIES, Prime's. */
@@ -1655,8 +1737,8 @@
       card.appendChild(el("div", "sp-hero-grad"));
       if (item.sub) card.appendChild(el("div", "sp-hero-meta", item.sub));
       const btns = el("div", "sp-hero-btns");
-      btns.appendChild(heroButton("▶ Play", "sp-play", () => heroPlay(item)));
-      if (item.kind !== "channel") btns.appendChild(heroButton("＋ My List", "sp-list", () => heroAction(item, "watchlist", "My List")));
+      btns.appendChild(heroPlayButton("▶ Play", item));
+      if (item.kind !== "channel") btns.appendChild(heroListButton(skin, item));
       card.appendChild(btns);
       card.addEventListener("click", () => openItem(item));
       return card;

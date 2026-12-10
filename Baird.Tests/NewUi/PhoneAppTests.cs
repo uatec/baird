@@ -152,6 +152,27 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task A_search_inside_a_space_leaves_the_search_tabs_search_running()
+        {
+            var stuck = new Stuck();
+            var w = CatalogueTests.Build(stuck);
+            var patient = new CatalogueSearch(w.Data, w.Epg, w.Seerr, timeout: TimeSpan.FromSeconds(10));
+            var link = new Link();
+            var app = new PhoneApp(patient, new ShowData(w.Data, w.Seerr, patient), null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, new Player(), new PhoneRefs());
+
+            var tab = app.HandleAsync(link, new SearchRequest(1, "gav"));
+            await app.HandleAsync(link, new SearchRequest(2, "alien", "netflix")).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(link.Last("results", 2).GetProperty("done").GetBoolean());
+            await Task.Delay(200);
+            Assert.False(stuck.Stopped.Task.IsCompleted); // the Search tab's search wasn't stopped by the space's
+            // A newer search of its own kind still stops it.
+            var newer = app.HandleAsync(link, new SearchRequest(3, "alien"));
+            await stuck.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await tab.WaitAsync(TimeSpan.FromSeconds(1));
+            await newer.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        [Fact]
         public async Task Search_finishes_when_a_provider_times_out()
         {
             var w = CatalogueTests.Build();
