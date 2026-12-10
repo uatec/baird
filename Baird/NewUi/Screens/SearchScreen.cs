@@ -337,24 +337,7 @@ namespace Baird.NewUi.Screens
         private static void OnUi(Action a) { if (Dispatcher.UIThread.CheckAccess()) a(); else Dispatcher.UIThread.Post(a); }
 
         private SearchResults _results = SearchResults.Empty;
-        internal void Show(SearchResults r) { _results = _within != null ? Inside(r, _within.Service) : r; Build(); }
-
-        /// <summary>
-        /// Results inside a provider: only titles it has (a title it shares with Jellyfin stays; channels, listings and what only
-        /// Seerr has go), each preferring its copy, so it opens (and plays) inside the provider. Each stays in its section.
-        /// </summary>
-        internal static SearchResults Inside(SearchResults r, string service)
-        {
-            List<SearchHit> Its(IEnumerable<SearchHit> hits) => hits
-                .Where(h => h is { Title: { } t } && t.Sources.Any(s => s.Service == service))
-                .Select(h =>
-                {
-                    var t = (h.Title! with { PreferService = service }).Preferring();
-                    return h with { Card = Adapters.CatalogueSearch.CardOf(t), Title = t };
-                })
-                .ToList();
-            return r with { Live = Array.Empty<SearchHit>(), OnDemand = Its(r.OnDemand), OnTv = Array.Empty<SearchHit>(), YouTube = Its(r.YouTube) };
-        }
+        internal void Show(SearchResults r) { _results = _within != null ? Adapters.CatalogueSearch.Inside(r, _within.Service) : r; Build(); }
 
         /// <summary>Who a hit is, across updates (a title keeps its identity as more sources for it arrive).</summary>
         private static string KeyOf(SearchHit h) => h.Title is { } t

@@ -20,9 +20,12 @@ namespace Baird.NewUi.Remote
 
     public sealed record PhoneSeason(int Number, string Label, string State, bool Missing, IReadOnlyList<PhoneEpisode> Episodes, bool Pending = false);
 
-    /// <summary>A show page. <paramref name="Ref"/> is the page's own title, for its actions (an episode result opens its series' page).</summary>
+    /// <summary>
+    /// A show page. <paramref name="Ref"/> is the page's own title, for its actions (an episode result opens its series' page).
+    /// <paramref name="Provider"/>: the key of the service's space it was opened inside (its skin and rules), else null.
+    /// </summary>
     public sealed record PhoneShow(string Ref, string Title, int? Year, string? Service, string? Synopsis, bool Art, IReadOnlyList<PhoneAction> Actions,
-        IReadOnlyList<PhoneSeason> Seasons, string? Focus, IReadOnlyList<int> MissingSeasons);
+        IReadOnlyList<PhoneSeason> Seasons, string? Focus, IReadOnlyList<int> MissingSeasons, string? Provider = null);
 
     /// <summary>Now playing's "More from": the season being watched, or a YouTube channel's newest videos, under its name.</summary>
     public sealed record PhoneMoreFrom(string Title, IReadOnlyList<PhoneItem> Items);
@@ -96,6 +99,7 @@ namespace Baird.NewUi.Remote
             w.WriteStartArray("missingSeasons");
             foreach (var n in s.MissingSeasons) w.WriteNumberValue(n);
             w.WriteEndArray();
+            w.WriteString("provider", s.Provider);
         });
 
         /// <summary>

@@ -58,8 +58,11 @@ namespace Baird.Services.Remote
     /// <summary>Now playing's lists (Up next, More from, what's next and on elsewhere, Continue watching, Watchlist).</summary>
     public sealed record NowPlayingRequest(int Id) : RemoteCommand;
 
-    /// <summary>The phone app's search: results stream back as <c>results</c> messages with the same id.</summary>
-    public sealed record SearchRequest(int Id, string Query) : RemoteCommand;
+    /// <summary>
+    /// The phone app's search: results stream back as <c>results</c> messages with the same id. <paramref name="Provider"/>: a service's
+    /// key when searching inside its space (only its titles, preferring its copy).
+    /// </summary>
+    public sealed record SearchRequest(int Id, string Query, string? Provider = null) : RemoteCommand;
 
     /// <summary>A show page (or an episode's series page) for a ref from earlier results.</summary>
     public sealed record ShowRequest(int Id, string Ref) : RemoteCommand;
@@ -202,7 +205,10 @@ namespace Baird.Services.Remote
                     case "search":
                         if (!TryId(root, out var sid) || !root.TryGetProperty("q", out var q) || q.ValueKind != JsonValueKind.String) return null;
                         var query = q.GetString()!;
-                        return query.Length > MaxTextLength ? null : new SearchRequest(sid, query);
+                        if (query.Length > MaxTextLength) return null;
+                        // Inside a service's space: that service's key (an unknown one is the app's to refuse).
+                        if (!root.TryGetProperty("provider", out var sprov) || sprov.ValueKind == JsonValueKind.Null) return new SearchRequest(sid, query);
+                        return TryString(root, "provider", 16, out var skey) ? new SearchRequest(sid, query, skey) : null;
                     case "show":
                         return TryId(root, out var shid) && TryRef(root, out var shref) ? new ShowRequest(shid, shref) : null;
                     case "play":

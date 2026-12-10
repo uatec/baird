@@ -134,6 +134,24 @@ namespace Baird.NewUi.Adapters
             return (titles, channels);
         }
 
+        /// <summary>
+        /// Results inside a provider: only titles it has (a title it shares with Jellyfin stays; channels, listings and what only
+        /// Seerr has go), each preferring its copy, so it opens (and plays) inside the provider. Each stays in its section. The TV's
+        /// search inside a space and the phone's use it.
+        /// </summary>
+        public static SearchResults Inside(SearchResults r, string service)
+        {
+            List<SearchHit> Its(IEnumerable<SearchHit> hits) => hits
+                .Where(h => h is { Title: { } t } && t.Sources.Any(s => s.Service == service))
+                .Select(h =>
+                {
+                    var t = (h.Title! with { PreferService = service }).Preferring();
+                    return h with { Card = CardOf(t), Title = t };
+                })
+                .ToList();
+            return r with { Live = Array.Empty<SearchHit>(), OnDemand = Its(r.OnDemand), OnTv = Array.Empty<SearchHit>(), YouTube = Its(r.YouTube) };
+        }
+
         // ------------------------------------------------------------------ cards
         /// <summary>A title's card. While the library is still answering (<paramref name="checking"/>), a title with nothing
         /// to play yet says so rather than "not in your library".</summary>

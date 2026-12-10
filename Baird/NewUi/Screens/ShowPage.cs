@@ -646,38 +646,17 @@ namespace Baird.NewUi.Screens
         private HomeCard EpisodeCard(Episode e)
         {
             var card = Adapters.ShowActions.EpisodeCard(_details!, e);
-            if (_provider == null) return card;
-            // Inside a provider, nothing is requested or downloaded: no badge says so.
-            if (card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal))) card = card with { Badge = null };
-            // An episode the provider hasn't got plays from elsewhere: its card says where, so it never plays from there unannounced.
-            return SourceNote(e.Source?.Service, _provider) is { } note
-                ? card with { Sublabel = card.Sublabel is { Length: > 0 } sub ? $"{note}  ·  {sub}" : note }
-                : card;
+            return _provider == null ? card : Adapters.ProviderActions.EpisodeCard(card, e, _provider);
         }
 
         /// <summary>Where something plays inside a provider when it isn't the provider's own: <see cref="Adapters.ShowActions.SourceNote"/>.</summary>
         public static string? SourceNote(string? service, Provider? provider) => Adapters.ShowActions.SourceNote(service, provider);
 
-        /// <summary>
-        /// A season as this page shows it: inside a provider nothing is requested or downloading, so such a season reads as not
-        /// streaming ("Not streaming", never "Downloading 40%" or "Requested"). Otherwise the season as it is.
-        /// </summary>
-        private Season Shown(Season s) => _provider != null ? NotOnItsWay(s) : s;
+        /// <summary>A season as this page shows it: inside a provider, as <see cref="Adapters.ProviderActions.Shown"/> has it.</summary>
+        private Season Shown(Season s) => _provider != null ? Adapters.ProviderActions.Shown(s) : s;
 
-        private static Season NotOnItsWay(Season s) => s.State == SeasonState.Requested ? s with { State = SeasonState.Missing, Download = null } : s;
-
-        /// <summary>
-        /// The line under the title inside a provider: where it streams, never library or download status ("Requested",
-        /// "In your library", "3 downloading", "to request"). Nothing streaming: "Not on Netflix right now".
-        /// </summary>
-        public static string ProviderSummary(ShowDetails d, Provider p)
-        {
-            var t = d.Title;
-            if (d.CheckingLibrary && (t.Sources.Count == 0 || t.Kind == TitleKind.Series)) return ShowDetails.Checking;
-            var none = $"Not on {p.Name} right now";
-            if (t.Kind != TitleKind.Series || d.Seasons.Count == 0) return t.Sources.Count > 0 ? t.Where : none;
-            return ShowDetails.SeriesSummary(d.Seasons.Select(NotOnItsWay).ToList(), "not streaming", none);
-        }
+        /// <summary>The line under the title inside a provider (<see cref="Adapters.ProviderActions.Summary"/>).</summary>
+        public static string ProviderSummary(ShowDetails d, Provider p) => Adapters.ProviderActions.Summary(d, p);
 
         /// <summary>Seerr can take a request for this title from this page.</summary>
         private bool CanRequest => _ctx.Shows?.CanRequest == true && _title.Seerr != null;

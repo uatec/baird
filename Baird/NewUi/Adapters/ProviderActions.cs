@@ -57,6 +57,37 @@ namespace Baird.NewUi.Adapters
             return list;
         }
 
+        /// <summary>
+        /// A season inside a provider: nothing is requested or downloading there, so such a season reads as not streaming ("Not
+        /// streaming", never "Downloading 40%" or "Requested"). Otherwise the season as it is.
+        /// </summary>
+        public static Season Shown(Season s) => s.State == SeasonState.Requested ? s with { State = SeasonState.Missing, Download = null } : s;
+
+        /// <summary>
+        /// An episode's card inside a provider: no badge says it's requested or downloading; one the provider hasn't got plays from
+        /// elsewhere, and its card says where, so it never plays from there unannounced.
+        /// </summary>
+        public static HomeCard EpisodeCard(HomeCard card, Episode e, Provider p)
+        {
+            if (card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", System.StringComparison.Ordinal))) card = card with { Badge = null };
+            return ShowActions.SourceNote(e.Source?.Service, p) is { } note
+                ? card with { Sublabel = card.Sublabel is { Length: > 0 } sub ? $"{note}  ·  {sub}" : note }
+                : card;
+        }
+
+        /// <summary>
+        /// The line under the title inside a provider: where it streams, never library or download status ("Requested",
+        /// "In your library", "3 downloading", "to request"). Nothing streaming: "Not on Netflix right now".
+        /// </summary>
+        public static string Summary(ShowDetails d, Provider p)
+        {
+            var t = d.Title;
+            if (d.CheckingLibrary && (t.Sources.Count == 0 || t.Kind == TitleKind.Series)) return ShowDetails.Checking;
+            var none = $"Not on {p.Name} right now";
+            if (t.Kind != TitleKind.Series || d.Seasons.Count == 0) return t.Sources.Count > 0 ? t.Where : none;
+            return ShowDetails.SeriesSummary(d.Seasons.Select(Shown).ToList(), "not streaming", none);
+        }
+
         /// <summary>A play option's words inside a provider: on its own copy, "Play on Netflix"; else where it plays ("Play from your library").</summary>
         public static string PlayOn(string label, string? service, Provider p) =>
             service == null || service == p.Service ? $"{label} on {p.Name}" : PlayLabel(label, service, p);

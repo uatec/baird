@@ -128,12 +128,21 @@ namespace Baird.NewUi.Remote
             link.Send(PhoneAppJson.Recent(r.Id, await _search.RecentAsync().ConfigureAwait(false)));
 
         // ------------------------------------------------------------------ hold
+        /// <summary>How long a hold inside a space waits for where the title plays before saying it's looking (then it sends both).</summary>
+        internal TimeSpan LookingDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
         /// <summary>
         /// What holding a thing on the phone offers: the TV's hold-OK menu for the same card (opening pages happens on the phone), and for
-        /// a film on more than one service, where to play it from (the TV's "Play … from…").
+        /// a film on more than one service, where to play it from (the TV's "Play … from…"). A film or series tile inside a space
+        /// offers the space's options instead (<see cref="SpaceHoldAsync"/>).
         /// </summary>
         private async Task HoldAsync(IPhoneLink link, HoldRequest r)
         {
+            if (_refs.TryGet<TitleRef>(r.Ref, out var inSpace) && SpaceOf(inSpace.Title) is { } space && inSpace.Title.Kind is TitleKind.Film or TitleKind.Series)
+            {
+                await SpaceHoldAsync(link, r.Id, inSpace, space).ConfigureAwait(false);
+                return;
+            }
             var now = _now();
             PhoneHold? hold = null;
             if (_refs.TryGet<Channel>(r.Ref, out var channel))
@@ -151,12 +160,15 @@ namespace Baird.NewUi.Remote
                 if (!l.Programme.NoInfo) acts.Add(new PhoneAction("programme", $"Open “{l.Programme.Title}”", false, true, false));
                 hold = new PhoneHold(l.Programme.Title, $"{l.Channel.Name} · {CatalogueSearch.When(l.Programme, now)}", acts);
             }
+            // Inside a space nothing is deleted or discarded (as the TV's options there).
             else if (_refs.TryGet<EpisodeRef>(r.Ref, out var e))
-                hold = new PhoneHold(e.Card.Label, e.Card.Sublabel, Wire(CardActions.For(e.Card, InWatchlist(e.Card), _deleter, false, canOpenPages: true, canFindSeries: true)));
+                hold = new PhoneHold(e.Card.Label, e.Card.Sublabel, Wire(CardActions.For(e.Card, InWatchlist(e.Card), SpaceOf(e.Show.Title) != null ? null : _deleter, false,
+                    canOpenPages: true, canFindSeries: true)));
             else if (_refs.TryGet<TitleRef>(r.Ref, out var t))
             {
                 var c = t.Card;
-                var acts = Wire(CardActions.For(c, InWatchlist(c), _deleter, t.UpNext, canOpenPages: true, canFindSeries: c.Kind == CardKind.Episode)).ToList();
+                var acts = Wire(CardActions.For(c, InWatchlist(c), SpaceOf(t.Title) != null ? null : _deleter, t.UpNext, canOpenPages: true,
+                    canFindSeries: c.Kind == CardKind.Episode)).ToList();
                 // A film on more than one service: where to play it from, before the rest.
                 if (t.Title.Kind == TitleKind.Film && t.Title.Sources.Count > 1)
                     acts.InsertRange(acts.FindLastIndex(a => a.Id is "play" or "resume" or "playstart") + 1,
@@ -165,7 +177,54 @@ namespace Baird.NewUi.Remote
             }
             if (hold == null) { Send(link, r.Id, new Outcome(false, OutOfDate)); return; }
             link.Send(PhoneAppJson.Hold(r.Id, hold));
-            await Task.CompletedTask.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A film or series tile's options inside a space (the TV's Hold OK there: <see cref="ProviderActions.TileOptions"/>). Where it plays
+        /// is looked up as its page inside the space would be; when that takes a moment, a sheet saying so goes first and the options
+        /// follow under the same id (the phone replaces the sheet). On a failure, the options it has without.
+        /// </summary>
+        private async Task SpaceHoldAsync(IPhoneLink link, int id, TitleRef t, Provider p)
+        {
+            var details = DetailsAsync(t.Title);
+            if (await Task.WhenAny(details, Task.Delay(LookingDelay)).ConfigureAwait(false) != details)
+                link.Send(PhoneAppJson.Hold(id, SpaceHold(t, p, null)));
+            ShowDetails? d = null;
+            try { d = await details.ConfigureAwait(false); }
+            catch (Exception ex) { Console.WriteLine($"[PhoneApp] Looking up {t.Card.Label} failed: {ex.Message}"); }
+            var hold = SpaceHold(t, p, d);
+            if (d == null) hold = hold with { Actions = hold.Actions.Where(a => a.Id != "looking").ToList() };
+            link.Send(PhoneAppJson.Hold(id, hold));
+        }
+
+        /// <summary>
+        /// The space's options as the phone's sheet: Play (a series' next episode) is <c>play</c>, each place a film plays
+        /// <c>from:&lt;i&gt;</c> (its index in the sources, the space's copy first), More info <c>info</c> (its page, opened on the phone),
+        /// then <c>watchlist</c>, <c>request</c>, <c>forget</c>; while being looked up, a disabled <c>looking</c>.
+        /// </summary>
+        private PhoneHold SpaceHold(TitleRef r, Provider p, ShowDetails? d)
+        {
+            var t = d?.Title ?? r.Title;
+            var inWatchlist = t.Best != null ? _shows.InWatchlist(t) : (bool?)null;
+            var canRequest = _shows.CanRequest && t.Seerr != null;
+            var first = true;
+            var acts = ProviderActions.TileOptions(r.Card, p, d, inWatchlist, canRequest, r.UpNext).Select(o =>
+            {
+                var play = o.Kind is TileOptionKind.PlayNext or TileOptionKind.PlaySource;
+                var a = new PhoneAction(o.Kind switch
+                {
+                    TileOptionKind.Looking => "looking",
+                    TileOptionKind.PlayNext => "play",
+                    TileOptionKind.PlaySource => $"from:{t.Sources.ToList().IndexOf(o.Source!)}",
+                    TileOptionKind.MoreInfo => "info",
+                    TileOptionKind.Watchlist => "watchlist",
+                    TileOptionKind.Request => "request",
+                    _ => "forget",
+                }, o.Label, play && first, o.Kind != TileOptionKind.Looking, false);
+                if (play) first = false;
+                return a;
+            }).ToList();
+            return new PhoneHold(r.Card.Label, r.Card.Sublabel, acts);
         }
 
         private bool? InWatchlist(HomeCard card) => card.Source != "Seerr" && card.Kind != CardKind.Channel ? _shows.InWatchlist(ShowData.FromCard(card)) : null;
@@ -203,8 +262,10 @@ namespace Baird.NewUi.Remote
             if (r.Action.StartsWith("from:", StringComparison.Ordinal) && _refs.TryGet<TitleRef>(r.Ref, out var t)
                 && int.TryParse(r.Action.AsSpan(5), NumberStyles.None, CultureInfo.InvariantCulture, out var i))
             {
-                if (i < 0 || i >= t.Title.Sources.Count) return NotOffered(t.Title.Name);
-                return await StartAsync(ShowActions.FilmCard(t.Title, t.Title.Sources[i])).ConfigureAwait(false);
+                // Inside a space the sheet listed where its page plays it from (its copy first): the same sources.
+                var title = SpaceOf(t.Title) != null ? (await DetailsAsync(t.Title).ConfigureAwait(false)).Title : t.Title;
+                if (i < 0 || i >= title.Sources.Count) return NotOffered(title.Name);
+                return await StartAsync(ShowActions.FilmCard(title, title.Sources[i])).ConfigureAwait(false);
             }
             if (r.Action == "forget" && _refs.TryGet<TitleRef>(r.Ref, out var u) && u.UpNext)
             {
