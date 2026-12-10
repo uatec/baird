@@ -27,11 +27,11 @@ namespace Baird.Tests.NewUi
         [InlineData("Resume", "BBC iPlayer", "netflix", "Resume on BBC iPlayer")]
         [InlineData("Play", "Jellyfin", null, "Play")]
         public void PlayLabel_says_where_it_plays_when_not_the_provider(string label, string best, string? key, string expected) =>
-            Assert.Equal(expected, ShowPage.PlayLabel(label, best, key == null ? null : Providers.ByKey(key)));
+            Assert.Equal(expected, ProviderActions.PlayLabel(label, best, key == null ? null : Providers.ByKey(key)));
 
         [Fact]
         public void PlayLabel_without_a_source_is_the_label() =>
-            Assert.Equal("Play", ShowPage.PlayLabel("Play", null, Providers.ByKey("netflix")));
+            Assert.Equal("Play", ProviderActions.PlayLabel("Play", null, Providers.ByKey("netflix")));
 
         [Fact]
         public void Preferring_puts_the_provider_first_and_keeps_the_rest_in_order()

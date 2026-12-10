@@ -682,15 +682,6 @@ namespace Baird.NewUi.Screens
         /// <summary>Seerr can take a request for this title from this page.</summary>
         private bool CanRequest => _ctx.Shows?.CanRequest == true && _title.Seerr != null;
 
-        /// <summary>
-        /// A play button's label inside a provider: as it is when it plays the provider's copy (or there is no provider), else where it
-        /// plays ("Play from your library", "Resume on BBC iPlayer").
-        /// </summary>
-        public static string PlayLabel(string label, string? bestService, Provider? provider) =>
-            provider == null || bestService == null || bestService == provider.Service ? label
-            : bestService == "Jellyfin" ? $"{label} from your library"
-            : $"{label} on {bestService}";
-
         /// <summary>The show's buttons (<see cref="Adapters.ShowActions"/> decides them) with what each does on the TV.</summary>
         private List<ButtonDef> Buttons()
         {
@@ -700,38 +691,8 @@ namespace Baird.NewUi.Screens
             var canRequest = CanRequest && t.Seerr != null;
             var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
             var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now(), FilmAbout?.TrailerKey);
-            if (_provider != null) actions = Inside(actions, t, _provider, canRequest && !Checking && Adapters.ShowActions.Requestable(d));
+            if (_provider != null) actions = Adapters.ProviderActions.Inside(actions, t, _provider, canRequest && !Checking && Adapters.ShowActions.Requestable(d));
             return actions.Select(a => Button(a, d, inWatchlist == true) with { Kind = a.Kind }).ToList();
-        }
-
-        /// <summary>
-        /// The buttons inside a provider (owner, 2026-12-10). A play button says where it plays when that isn't the provider, and stays
-        /// first; when Seerr can take a request (<paramref name="canRequest"/>: it knows the title, and nothing of it is in the library or
-        /// asked for), "Request…" comes right after it as the alternative. When nothing can play it, Request is the only button (after a
-        /// request already made, which says so); with nothing to request either, the first button says it isn't on the provider (before
-        /// a Trailer, as "Not available" is outside). Nothing waiting in the library is offered, nor deleting or discarding anything.
-        /// </summary>
-        private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p, bool canRequest)
-        {
-            var list = actions
-                .Where(a => a.Kind is not (Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard or Adapters.TitleActionKind.Delete
-                    or Adapters.TitleActionKind.NotAvailable or Adapters.TitleActionKind.RequestSeasons))
-                .Select(a => a.Kind == Adapters.TitleActionKind.Play
-                    ? a with { Label = PlayLabel(a.Label, a.Episode?.Source?.Service ?? a.Card?.Source ?? t.Best?.Service, p) }
-                    : a)
-                .ToList();
-            if (list.Any(a => a.Kind == Adapters.TitleActionKind.Checking)) return list;
-            var request = new Adapters.TitleAction(Adapters.TitleActionKind.RequestSeasons, "Request…", false);
-            var play = list.FindIndex(a => a.Kind == Adapters.TitleActionKind.Play);
-            if (play >= 0)
-            {
-                if (canRequest) list.Insert(play + 1, request);
-                return list;
-            }
-            var asked = list.FirstOrDefault(a => a.Kind == Adapters.TitleActionKind.Requested);
-            if (canRequest) return asked != null ? new() { asked, request } : new() { request with { Primary = true } };
-            if (asked == null) list.Insert(0, new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0));
-            return list;
         }
 
         private ButtonDef Button(Adapters.TitleAction a, ShowDetails d, bool inWatchlist)

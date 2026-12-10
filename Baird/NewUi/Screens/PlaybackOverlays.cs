@@ -599,7 +599,7 @@ namespace Baird.NewUi.Screens
         /// <summary>The overlay for a tile's options inside a provider space (its params a <see cref="ProviderItem"/>).</summary>
         public const string ProviderOverlay = "itemactions-provider";
         /// <summary>What the options say while where the title plays is looked up.</summary>
-        public const string Looking = "Looking for where it plays…";
+        public const string Looking = Adapters.ProviderActions.Looking;
 
         private readonly NewUiContext _ctx;
         private readonly HomeCard _card;
@@ -677,62 +677,57 @@ namespace Baird.NewUi.Screens
         };
 
         /// <summary>
-        /// A film or series tile's options inside a provider space (owner, 2026-12-10), once <paramref name="d"/> (its page's answer, the
-        /// provider's copy first) is known; till then (null) a line saying it's being looked up. In order: play it from each place it
-        /// plays (the provider's copy first, "Play on Netflix"; the others say where), More info (its page inside the space), Add to /
-        /// Remove from watchlist (when there's a copy to add), Request… (when Seerr can take a request: it knows the title, nothing of it
-        /// is in the library or asked for), and, from Continue watching, Forget this.
+        /// A film or series tile's options inside a provider space (owner, 2026-12-10; <see cref="Adapters.ProviderActions.TileOptions"/>
+        /// decides them) with what each does on the TV, once <paramref name="d"/> is known; till then (null) a line saying it's being looked up.
         /// </summary>
         public static List<(string Label, Action Run)> InsideOptions(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, bool fromUpNext)
         {
-            var items = new List<(string, Action)>();
             var t = d?.Title ?? Adapters.ShowData.FromCard(card);
-            if (d == null) items.Add((Looking, () => ctx.Toast($"Still looking for where {card.Label} plays…")));
-            else if (t.Kind == TitleKind.Series)
-            {
-                if (d.Next is { } n)
-                    items.Add((PlayOn(n.Label, n.Episode.Source?.Service, p), () => { ctx.Follow(d, t.Name); ctx.Activate(Adapters.ShowActions.EpisodeCard(d, n.Episode)); }));
-            }
-            else
-                foreach (var s in t.Sources)
-                    items.Add((PlayOn(s.Resume > TimeSpan.Zero ? "Resume" : "Play", s.Service, p), () => ctx.Activate(Adapters.ShowActions.FilmCard(t, s))));
-            var page = (d?.Title ?? t) with { PreferService = p.Service };
-            items.Add(("More info", () => ctx.OpenShow(page)));
-            if (ctx.Shows is { } shows && t.Best != null)
-            {
-                var on = shows.InWatchlist(t);
-                items.Add((on ? "Remove from watchlist" : "Add to watchlist", async () =>
-                {
-                    var now = await shows.ToggleWatchlistAsync(t);
-                    ctx.Toast(now ? $"{t.Name} is in your watchlist." : $"{t.Name} is off your watchlist.");
-                }
-                ));
-            }
-            if (d != null && ctx.Shows is { CanRequest: true } seerr && t.Seerr != null && !Adapters.ShowActions.Checking(d) && Adapters.ShowActions.Requestable(d))
-                items.Add(("Request…", () => ShowPage.OpenRequestSheet(ctx, d, null, null, async seasons =>
-                {
-                    try
-                    {
-                        var (ok, message) = await seerr.RequestAsync(d, seasons);
-                        ctx.Toast(message);
-                        if (ok) ctx.RaiseLibraryChanged();
-                    }
-                    catch (Exception ex) { Console.WriteLine($"[ItemActions] Request failed: {ex.Message}"); }
-                })));
-            if (fromUpNext && card.Badge != "playing")
-                items.Add(("Forget this", async () =>
-                {
-                    await ctx.Home.HideFromUpNextAsync(card.Id);
-                    ctx.RaiseUpNextChanged();
-                    ctx.Toast($"{card.Label} is off Continue watching. It comes back if you watch it again.");
-                }
-                ));
-            return items;
+            var shows = ctx.Shows;
+            var inWatchlist = shows != null && t.Best != null ? shows.InWatchlist(t) : (bool?)null;
+            var canRequest = shows is { CanRequest: true } && t.Seerr != null;
+            return Adapters.ProviderActions.TileOptions(card, p, d, inWatchlist, canRequest, fromUpNext).Select(o => (o.Label, Run: Run(ctx, card, p, d, t, o))).ToList();
         }
 
-        /// <summary>A play option's words inside a provider: on its own copy, "Play on Netflix"; else where it plays ("Play from your library").</summary>
-        private static string PlayOn(string label, string? service, Provider p) =>
-            service == null || service == p.Service ? $"{label} on {p.Name}" : ShowPage.PlayLabel(label, service, p);
+        private static Action Run(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, CatalogueTitle t, Adapters.TileOption o)
+        {
+            switch (o.Kind)
+            {
+                case Adapters.TileOptionKind.Looking:
+                    return () => ctx.Toast($"Still looking for where {card.Label} plays…");
+                case Adapters.TileOptionKind.PlayNext:
+                    return () => { ctx.Follow(d!, t.Name); ctx.Activate(Adapters.ShowActions.EpisodeCard(d!, o.Episode!)); };
+                case Adapters.TileOptionKind.PlaySource:
+                    return () => ctx.Activate(Adapters.ShowActions.FilmCard(t, o.Source!));
+                case Adapters.TileOptionKind.MoreInfo:
+                    var page = (d?.Title ?? t) with { PreferService = p.Service };
+                    return () => ctx.OpenShow(page);
+                case Adapters.TileOptionKind.Watchlist:
+                    return async () =>
+                    {
+                        var now = await ctx.Shows!.ToggleWatchlistAsync(t);
+                        ctx.Toast(now ? $"{t.Name} is in your watchlist." : $"{t.Name} is off your watchlist.");
+                    };
+                case Adapters.TileOptionKind.Request:
+                    return () => ShowPage.OpenRequestSheet(ctx, d!, null, null, async seasons =>
+                    {
+                        try
+                        {
+                            var (ok, message) = await ctx.Shows!.RequestAsync(d!, seasons);
+                            ctx.Toast(message);
+                            if (ok) ctx.RaiseLibraryChanged();
+                        }
+                        catch (Exception ex) { Console.WriteLine($"[ItemActions] Request failed: {ex.Message}"); }
+                    });
+                default:
+                    return async () =>
+                    {
+                        await ctx.Home.HideFromUpNextAsync(card.Id);
+                        ctx.RaiseUpNextChanged();
+                        ctx.Toast($"{card.Label} is off Continue watching. It comes back if you watch it again.");
+                    };
+            }
+        }
 
         /// <summary>Looks the title up as its page would be inside the space, then shows its options (on a failure, those it has without).</summary>
         private async Task LoadInsideAsync(Provider p, bool fromUpNext)
