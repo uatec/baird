@@ -259,7 +259,7 @@ namespace Baird.NewUi.Screens
                     _button = Math.Clamp(_button + (a == UiAction.Left ? -1 : 1), 0, Buttons.Count - 1); Draw(); return true;
                 case UiAction.Down when _scrub: _scrub = false; Draw(); return true;
                 case UiAction.Up when !_scrub: _scrub = true; Draw(); return true;
-                case UiAction.HoldOk: _ctx.Nav.OpenOverlay(new OverlayRef("actions")); return true;
+                case UiAction.HoldOk: _ctx.HoldOkOnVideo(); return true;
                 case UiAction.Ok when _scrub: _ctx.Playback.TogglePause(); Draw(); return true;
                 case UiAction.Ok:
                     if (_button == 0) _ctx.Playback.TogglePause();
@@ -279,7 +279,7 @@ namespace Baird.NewUi.Screens
     }
 
     /// <summary>
-    /// Hold OK while watching: actions for what's playing, in a glass panel from the right. Listen on the Sonos (or back on the TV)
+    /// Hold OK while watching: actions for what's playing, in a glass panel from the right. Play on the Sonos (or back on the TV)
     /// first when on offer; then Subtitles (used most); Audio; Start over (on demand); This channel's schedule (live).
     /// </summary>
     public sealed class ActionsPanel : IScreen
@@ -321,8 +321,8 @@ namespace Baird.NewUi.Screens
             var p = _ctx.Playback;
             _items.Clear();
             // The Sonos first, when it's on offer: it is why you'd hold OK on the radio. On the Sonos mpv is stopped, so it has no subtitles or tracks.
-            if (p.CanListenOnSonos) _items.Add(($"Listen on {p.Speaker!.Room}", () => _ = p.ListenOnSonosAsync()));
-            if (p.Output == AudioOutput.Sonos) _items.Add(("Listen on the TV", p.ListenOnTv));
+            if (p.CanListenOnSonos) _items.Add((SonosWords.PlayOnSonos, () => _ = p.ListenOnSonosAsync()));
+            if (p.Output == AudioOutput.Sonos) _items.Add((SonosWords.PlayOnTv, p.ListenOnTv));
             else
             {
                 _items.Add((p.SubtitlesOn ? "Subtitles off" : "Subtitles on", p.ToggleSubtitles));

@@ -352,7 +352,7 @@ namespace Baird.NewUi.Controls
         /// <summary>A neighbour of the lit card dims, so the lit one is unmistakable.</summary>
         public bool Dimmed { set => _dim.Opacity = value && !_lit ? 0.45 : 0; }
 
-        /// <summary>Where the sound is playing, bottom left: a small dark badge with a green dot and the room ("Living Room"). Over a channel tile it sits above the channel's name.</summary>
+        /// <summary>Where the sound is playing, bottom left: a small dark badge with a green dot and "Sonos". Over a channel tile it sits above the channel's name.</summary>
         private static Border PlayingOnBadge(string room, bool overName) => new()
         {
             Background = new SolidColorBrush(Color.Parse("#CC000000")),

@@ -74,12 +74,18 @@ namespace Baird.Services.Sonos
             }
         }
 
-        /// <summary>"http://host:port/path" becomes the radio URI Sonos understands; loopback is swapped for the LAN address.</summary>
+        /// <summary>
+        /// "http://host:port/path" becomes the radio URI Sonos understands; loopback is swapped for the LAN address. An https stream
+        /// keeps its scheme inside the URI ("x-rincon-mp3radio://https://host/path"): written as "host:443" the Sonos fetches plain
+        /// HTTP from the TLS port and Play fails (UPnP 701), measured on the owner's Sonos One SL. Default ports are left out.
+        /// </summary>
         public static string ToSonosUri(string httpUrl, string localHost)
         {
             var u = new Uri(httpUrl);
             var host = u.IsLoopback ? localHost : u.Host;
-            return $"x-rincon-mp3radio://{host}:{u.Port}{u.PathAndQuery}";
+            var authority = u.IsDefaultPort ? host : $"{host}:{u.Port}";
+            var scheme = u.Scheme == Uri.UriSchemeHttps ? "https://" : "";
+            return $"x-rincon-mp3radio://{scheme}{authority}{u.PathAndQuery}";
         }
 
         public async Task<bool> PlayAsync(string url, string title, CancellationToken ct = default)

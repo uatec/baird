@@ -46,7 +46,7 @@ namespace Baird.Services.Remote
     /// <summary>Now playing's Jump to live (live TV watched behind live).</summary>
     public sealed record JumpToLiveCommand : NowPlayingButton;
 
-    /// <summary>Now playing's "Listen on Living Room" / "Listen on the TV": the sound to the Sonos, or back to the TV.</summary>
+    /// <summary>Now playing's "Play on Sonos" / "Play on TV": the sound to the Sonos, or back to the TV.</summary>
     public sealed record OutputCommand : NowPlayingButton;
 
     /// <summary>
@@ -112,7 +112,7 @@ namespace Baird.Services.Remote
     /// play from the phone has started. <paramref name="EndsAt"/>: "HH:mm". <paramref name="SubtitlesOn"/> and <paramref name="Audio"/>
     /// (the track's label): null when not offered. <paramref name="Channel"/>: the live channel's name. <paramref name="Autoplay"/>:
     /// on demand, whether Up next plays by itself (Settings' autoplay). <paramref name="ListenOn"/>: the Listen on button's words
-    /// ("Listen on Living Room", "Listen on the TV"); null when not offered.
+    /// ("Play on Sonos", "Play on TV"); null when not offered.
     /// </summary>
     public sealed record NowPlayingInfo(string Kind, string? Ref, string? Subtitle, string? EndsAt, bool? SubtitlesOn, string? Audio, bool CanStartOver,
         bool CanJumpToLive, string? Channel, bool Autoplay = false, string? ListenOn = null);

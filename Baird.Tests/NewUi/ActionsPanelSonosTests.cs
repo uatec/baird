@@ -14,14 +14,14 @@ using Xunit;
 
 namespace Baird.Tests.NewUi
 {
-    /// <summary>Listen on Living Room: the player's menu, Home's Now playing tile and the phone's Now playing.</summary>
+    /// <summary>Play on Sonos: the player's menu, Home's Now playing tile and the phone's Now playing.</summary>
     public class ActionsPanelSonosTests
     {
         private static readonly Channel Radio2 = new("r2", "702", "BBC Radio 2", null, "http://tvh/702", IsRadio: true, SonosUrl: "http://tvh/sonos/702");
         private static readonly Channel Bbc1 = new("ch1", "101", "BBC One", null, "http://tvh/101");
         private static readonly TimeSpan PastDebounce = PlaybackController.TuneDebounce + TimeSpan.FromMilliseconds(1);
 
-        /// <summary>A channel playing on the TV, with the Living Room speaker set up.</summary>
+        /// <summary>A channel playing on the TV, with the Sonos set up (its room is "Living Room", which must never reach the screen).</summary>
         private static HomeScreenTests.Rig Playing(Channel ch)
         {
             var rig = HomeScreenTests.Context();
@@ -48,27 +48,77 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void Actions_offer_listen_on_living_room_for_radio()
+        public void Actions_offer_play_on_sonos_for_radio()
         {
             var rig = Playing(Radio2);
             var panel = Actions(rig);
-            Assert.Equal("Listen on Living Room", panel.Items[0]);
+            Assert.Equal("Play on Sonos", panel.Items[0]);
             panel.OnAction(UiAction.Ok, false);
             Assert.Equal(AudioOutput.Sonos, rig.Ctx.Playback.Output);
             Assert.Null(rig.Ctx.Nav.State.Overlay);
         }
 
         [AvaloniaFact]
-        public async Task Actions_offer_listen_on_the_tv_while_on_sonos()
+        public async Task Actions_offer_play_on_tv_while_on_sonos()
         {
             var rig = await OnSonos();
             var panel = Actions(rig);
-            Assert.Equal("Listen on the TV", panel.Items[0]);
+            Assert.Equal("Play on TV", panel.Items[0]);
             Assert.DoesNotContain(panel.Items, i => i.StartsWith("Subtitles", StringComparison.Ordinal));
             Assert.DoesNotContain("Next audio track", panel.Items);
-            Assert.DoesNotContain("Listen on Living Room", panel.Items);
+            Assert.DoesNotContain("Play on Sonos", panel.Items);
             panel.OnAction(UiAction.Ok, false);
             Assert.Equal(AudioOutput.Tv, rig.Ctx.Playback.Output);
+        }
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_radio_plays_on_sonos()
+        {
+            var rig = Playing(Radio2);
+            var keys = new VideoActions(rig.Ctx, rig.Timers);
+            Assert.True(keys.OnAction(UiAction.HoldOk, false));
+            await Task.Yield();
+            Assert.Equal(AudioOutput.Sonos, rig.Ctx.Playback.Output);
+            Assert.Null(rig.Ctx.Nav.State.Overlay);   // no side menu
+        }
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_sonos_plays_on_tv()
+        {
+            var rig = await OnSonos();
+            var keys = new VideoActions(rig.Ctx, rig.Timers);
+            Assert.True(keys.OnAction(UiAction.HoldOk, false));
+            Assert.Equal(AudioOutput.Tv, rig.Ctx.Playback.Output);
+            Assert.Null(rig.Ctx.Nav.State.Overlay);
+        }
+
+        [AvaloniaFact]
+        public void Hold_ok_on_a_tv_channel_opens_the_actions_panel()
+        {
+            var rig = Playing(Bbc1);
+            var keys = new VideoActions(rig.Ctx, rig.Timers);
+            Assert.True(keys.OnAction(UiAction.HoldOk, false));
+            Assert.Equal("actions", rig.Ctx.Nav.State.Overlay?.Name);
+            Assert.Equal(AudioOutput.Tv, rig.Ctx.Playback.Output);
+        }
+
+        [AvaloniaFact]
+        public async Task The_room_name_never_reaches_the_screen()
+        {
+            var rig = Playing(Radio2);
+            Assert.Equal("Living Room", rig.Ctx.Playback.Speaker!.Room);   // the fake's room, for logs only
+            var words = new System.Collections.Generic.List<string?> { SonosWords.PlayOnSonos, SonosWords.PlayOnTv, SonosWords.PlayingOnSonos, SonosWords.NotAnswering, SonosWords.Stopped };
+            words.AddRange(Actions(rig).Items);
+            var source = new ShellNowPlaying(rig.Ctx, () => true, () => null);
+            source.Capture();
+            words.Add(source.Snapshot!.ListenOn);
+            await rig.Ctx.Playback.ListenOnSonosAsync();
+            words.Add(rig.Ctx.NowPlaying!.PlayingOn);
+            source.Capture();
+            words.Add(source.Snapshot!.ListenOn);
+            Assert.Equal("Sonos", rig.Ctx.NowPlaying.PlayingOn);
+            Assert.All(words, w => Assert.DoesNotContain("Living Room", w ?? ""));
+            Assert.Contains("Play on Sonos", words);
         }
 
         [AvaloniaFact]
@@ -76,7 +126,7 @@ namespace Baird.Tests.NewUi
         {
             var rig = Playing(Bbc1);
             var panel = Actions(rig);
-            Assert.DoesNotContain(panel.Items, i => i.StartsWith("Listen on", StringComparison.Ordinal));
+            Assert.DoesNotContain(panel.Items, i => i.StartsWith("Play on", StringComparison.Ordinal));
             Assert.Equal("Subtitles off", panel.Items[0]);
         }
 
@@ -88,37 +138,37 @@ namespace Baird.Tests.NewUi
             Assert.Equal(AudioOutput.Sonos, rig.Ctx.Playback.Output);
             var tile = rig.Ctx.NowPlaying;
             Assert.NotNull(tile);
-            Assert.Equal("Living Room", tile!.PlayingOn);
+            Assert.Equal("Sonos", tile!.PlayingOn);
 
             rig.Ctx.Playback.ListenOnTv();
             Assert.Null(rig.Ctx.NowPlaying!.PlayingOn);
         }
 
         [AvaloniaFact]
-        public void Now_playing_tile_shows_living_room_badge()
+        public void Now_playing_tile_shows_sonos_badge()
         {
             var data = new HomeCard(CardKind.Channel, "r2", "702  BBC Radio 2", null, null, null, "playing", "TV", PlayVia.Mpv, "http://tvh/702", Channel: Radio2,
-                PlayingOn: "Living Room");
+                PlayingOn: "Sonos");
             var card = new Card(data, CardShape.Wide);
-            Assert.Contains("Living Room", card.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+            Assert.Contains("Sonos", card.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
 
             var plain = new Card(data with { PlayingOn = null }, CardShape.Wide);
-            Assert.DoesNotContain("Living Room", plain.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+            Assert.DoesNotContain("Sonos", plain.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
         }
 
         [AvaloniaFact]
-        public async Task Phone_now_playing_offers_listen_on_living_room()
+        public async Task Phone_now_playing_offers_play_on_sonos()
         {
             var rig = Playing(Radio2);
             var source = new ShellNowPlaying(rig.Ctx, () => true, () => null);
             source.Capture();
-            Assert.Equal("Listen on Living Room", source.Snapshot!.ListenOn);
+            Assert.Equal("Play on Sonos", source.Snapshot!.ListenOn);
 
             source.Controls.SwitchOutput();
             await Task.Yield();
             Assert.Equal(AudioOutput.Sonos, rig.Ctx.Playback.Output);
             source.Capture();
-            Assert.Equal("Listen on the TV", source.Snapshot!.ListenOn);
+            Assert.Equal("Play on TV", source.Snapshot!.ListenOn);
             Assert.Null(source.Snapshot.SubtitlesOn);   // as the TV's menu: no subtitles or audio track on the Sonos
             Assert.False(source.Snapshot.CanCycleAudio);
 

@@ -80,24 +80,24 @@ namespace Baird.Tests.NewUi
         public void Radio_card_says_where_it_is_playing()
         {
             var card = new RadioCard();
-            card.Update(Radio, null, Noon, playingOn: "Living Room");
-            Assert.Contains("● Playing on Living Room", Texts(card));
+            card.Update(Radio, null, Noon, playingOn: "Sonos");
+            Assert.Contains("● Playing on Sonos", Texts(card));
             card.Update(Radio, null, Noon);
-            Assert.DoesNotContain("● Playing on Living Room", Texts(card));
+            Assert.DoesNotContain("● Playing on Sonos", Texts(card));
         }
 
         [AvaloniaFact]
         public void Radio_card_hints_hold_ok()
         {
             var card = new RadioCard();
-            card.Update(Radio, null, Noon, hint: "Listen on Living Room");
+            card.Update(Radio, null, Noon, hint: "Play on Sonos");
             var texts = Texts(card);
             Assert.Contains("Hold OK", texts);
-            Assert.Contains("Listen on Living Room", texts);
+            Assert.Contains("Play on Sonos", texts);
             card.Update(Radio, null, Noon, hint: null);
             texts = Texts(card);
             Assert.DoesNotContain("Hold OK", texts);
-            Assert.DoesNotContain("Listen on Living Room", texts);
+            Assert.DoesNotContain("Play on Sonos", texts);
         }
     }
 }

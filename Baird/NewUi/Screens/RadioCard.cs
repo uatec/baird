@@ -24,10 +24,10 @@ namespace Baird.NewUi.Screens
         private readonly Border _fill = new() { Height = 6, CornerRadius = new CornerRadius(3), Background = T.Text, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly Border _bar = new() { Height = 6, CornerRadius = new CornerRadius(3), Background = T.Pill, Width = 980, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly Border _back = new() { Background = Brushes.Black };
-        // Where the sound is, when not the TV: "● Playing on Living Room" (a green dot), under the channel line.
+        // Where the sound is, when not the TV: "● Playing on Sonos" (a green dot), under the channel line.
         private readonly TextBlock _playingOnText = new() { FontSize = T.Small, FontWeight = FontWeight.SemiBold, Foreground = T.Text };
         private readonly Border _playingOn = new() { Background = T.Pill, CornerRadius = new CornerRadius(999), Padding = new Thickness(16, 6), HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
-        // Bottom left, quiet: "[Hold OK] Listen on Living Room" (the actions panel's first item).
+        // Bottom left, quiet: "[Hold OK] Play on Sonos" (the actions panel's first item).
         private readonly TextBlock _hintText = new() { FontSize = T.Small, Foreground = T.Text2, VerticalAlignment = VerticalAlignment.Center };
         private readonly StackPanel _hint;
         private readonly StackPanel _row, _text;
@@ -91,7 +91,7 @@ namespace Baird.NewUi.Screens
 
         /// <summary>Shown while a radio channel plays; null hides it.</summary>
         /// <param name="playingOn">The speaker's room while the sound is on it (a pill under the channel line); null on the TV.</param>
-        /// <param name="hint">What holding OK offers ("Listen on Living Room"), bottom left; null for none.</param>
+        /// <param name="hint">What holding OK offers ("Play on Sonos"), bottom left; null for none.</param>
         public void Update(Channel? channel, Programme? now, DateTimeOffset at, string? song = null, string? playingOn = null, string? hint = null)
         {
             IsVisible = channel != null;

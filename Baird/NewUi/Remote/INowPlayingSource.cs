@@ -26,7 +26,7 @@ namespace Baird.NewUi.Remote
     /// <param name="AudioLabel">The audio track's label as last chosen, or null when not known yet.</param>
     /// <param name="Remaining">On demand: how long is left to play; null when the length isn't known (or live).</param>
     /// <param name="BehindLive">Live: how far behind live the picture is (counting a pause); zero otherwise.</param>
-    /// <param name="ListenOn">The hold-OK menu's switch, "Listen on Living Room" or "Listen on the TV"; null when it isn't offered.</param>
+    /// <param name="ListenOn">The hold-OK menu's switch, "Play on Sonos" or "Play on TV"; null when it isn't offered.</param>
     public sealed record NowPlayingSnapshot(
         string Kind,
         HomeCard Current,

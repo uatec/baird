@@ -198,7 +198,7 @@ namespace Baird.NewUi
 
         /// <summary>
         /// What's playing, as a card (badge "playing"), for the front of Home's first row; null when nothing plays. While the sound is
-        /// on the Sonos it names the speaker's room (<see cref="HomeCard.PlayingOn"/>).
+        /// on the Sonos it says "Sonos" (<see cref="HomeCard.PlayingOn"/>).
         /// </summary>
         public HomeCard? NowPlaying
         {
@@ -207,10 +207,21 @@ namespace Baird.NewUi
                 var cur = Playback.Current;
                 if (cur == null || _nowPlaying == null) return null;
                 if (cur.Kind == "live" ? _nowPlaying.Channel?.Id != cur.Channel?.Id : _nowPlaying.Id != cur.ItemId) return null;
-                var on = Playback.Output == AudioOutput.Sonos ? Playback.Speaker?.Room : null;
+                var on = Playback.Output == AudioOutput.Sonos ? SonosWords.Name : null;
                 if (_nowPlaying.Kind != CardKind.Channel) return on == null ? _nowPlaying : _nowPlaying with { PlayingOn = on };
                 return _nowPlaying with { Programme = Programme ?? _nowPlaying.Programme, Sublabel = Programme?.Title ?? _nowPlaying.Sublabel, PlayingOn = on };
             }
+        }
+
+        /// <summary>
+        /// Hold OK at the video: on a radio station that can go to the Sonos it plays there, on the Sonos it comes back to the TV;
+        /// anywhere else it opens the actions panel.
+        /// </summary>
+        public void HoldOkOnVideo()
+        {
+            if (Playback.CanListenOnSonos) _ = Playback.ListenOnSonosAsync();
+            else if (Playback.Output == AudioOutput.Sonos) Playback.ListenOnTv();
+            else Nav.OpenOverlay(new OverlayRef("actions"));
         }
 
         /// <summary>Starts typing a channel number with this digit (the number panel; it tunes once the number is complete). False when no channels are known yet.</summary>

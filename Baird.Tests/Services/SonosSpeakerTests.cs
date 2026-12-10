@@ -73,13 +73,25 @@ namespace Baird.Tests.Services
             => Assert.Equal(expected, SonosSpeaker.ToSonosUri(url, "192.168.50.203"));
 
         [Theory]
+        // https stations: the Sonos fetches https only when the scheme is kept inside the radio URI; ":443" makes it
+        // fetch plain HTTP from the TLS port and Play fails (UPnP 701) — measured on the owner's Sonos One SL.
+        [InlineData("https://media-ssl.musicradio.com/Heart90sMP3", "x-rincon-mp3radio://https://media-ssl.musicradio.com/Heart90sMP3")]
+        [InlineData("https://host:8443/live?x=1", "x-rincon-mp3radio://https://host:8443/live?x=1")]
+        [InlineData("http://ice.example:8000/kiss.aac", "x-rincon-mp3radio://ice.example:8000/kiss.aac")]
+        public void ToSonosUri_keeps_https_and_drops_default_ports(string url, string expected)
+            => Assert.Equal(expected, SonosSpeaker.ToSonosUri(url, "192.168.50.203"));
+
+        [Theory]
         [InlineData(98, 5, 100)]
         [InlineData(3, -5, 0)]
         [InlineData(14, 5, 19)]
         public async Task Volume_change_is_clamped(int current, int delta, int expected)
         {
-            var http = new FakeSonosHttp { Reply = a => a.Contains("GetVolume")
-                ? $"<CurrentVolume>{current}</CurrentVolume>" : "<s:Envelope/>" };
+            var http = new FakeSonosHttp
+            {
+                Reply = a => a.Contains("GetVolume")
+                ? $"<CurrentVolume>{current}</CurrentVolume>" : "<s:Envelope/>"
+            };
             var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
 
             Assert.True(await speaker.ChangeVolumeAsync(delta));
@@ -102,9 +114,12 @@ namespace Baird.Tests.Services
         [Fact]
         public async Task State_reads_transport_and_uri()
         {
-            var http = new FakeSonosHttp { Reply = a => a.Contains("GetTransportInfo")
+            var http = new FakeSonosHttp
+            {
+                Reply = a => a.Contains("GetTransportInfo")
                 ? "<CurrentTransportState>PLAYING</CurrentTransportState>"
-                : "<CurrentURI>x-rincon-mp3radio://a:1/b?c=d&amp;e=f</CurrentURI>" };
+                : "<CurrentURI>x-rincon-mp3radio://a:1/b?c=d&amp;e=f</CurrentURI>"
+            };
             var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
 
             var (state, uri) = await speaker.GetStateAsync();

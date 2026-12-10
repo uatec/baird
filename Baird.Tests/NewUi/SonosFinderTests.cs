@@ -98,7 +98,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Playback.Changed += () => changes++;
             rig.Ctx.Playback.Speaker = new PlaybackControllerSonosTests.FakeSpeaker();
             Assert.Equal(1, changes);
-            Assert.Equal("Listen on Living Room", source.Snapshot!.ListenOn); // taken again on the change, no push needed
+            Assert.Equal("Play on Sonos", source.Snapshot!.ListenOn); // taken again on the change, no push needed
         }
     }
 }

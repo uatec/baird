@@ -16,14 +16,34 @@ namespace Baird.Tests.NewUi
 
         private static MediaItemViewModel Station(string id, string name, string country = "UK") => new(new MediaItemData
         {
-            Id = id, Name = name, Details = country, ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = "", Source = "Radio",
-            StreamUrl = "http://radio/" + id, IsRadio = true,
+            Id = id,
+            Name = name,
+            Details = country,
+            ImageUrl = "",
+            Synopsis = "",
+            Subtitle = "",
+            IsLive = true,
+            Type = MediaType.Channel,
+            ChannelNumber = "",
+            Source = "Radio",
+            StreamUrl = "http://radio/" + id,
+            IsRadio = true,
         });
 
         private static MediaItemViewModel Tvh(string id, string name, string number) => new(new MediaItemData
         {
-            Id = id, Name = name, Details = "", ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = number, Source = "TV",
-            StreamUrl = "http://tvh/" + id, IsRadio = true,
+            Id = id,
+            Name = name,
+            Details = "",
+            ImageUrl = "",
+            Synopsis = "",
+            Subtitle = "",
+            IsLive = true,
+            Type = MediaType.Channel,
+            ChannelNumber = number,
+            Source = "TV",
+            StreamUrl = "http://tvh/" + id,
+            IsRadio = true,
         });
 
         private static List<SearchHit> Channels(SearchResults r) =>

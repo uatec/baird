@@ -210,9 +210,9 @@ namespace Baird.Tests.Services
             Assert.False(n.GetProperty("autoplay").GetBoolean());
             Assert.Equal(JsonValueKind.Null, n.GetProperty("listenOn").ValueKind); // not offered
 
-            var radio = new NowPlayingInfo("live", "r", null, null, null, null, false, false, "BBC Radio 2", ListenOn: "Listen on Living Room");
+            var radio = new NowPlayingInfo("live", "r", null, null, null, null, false, false, "BBC Radio 2", ListenOn: "Play on Sonos");
             using var r = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("BBC Radio 2", null, false, null, NowPlaying: radio)));
-            Assert.Equal("Listen on Living Room", r.RootElement.GetProperty("nowPlaying").GetProperty("listenOn").GetString());
+            Assert.Equal("Play on Sonos", r.RootElement.GetProperty("nowPlaying").GetProperty("listenOn").GetString());
 
             var offered = new NowPlayingInfo("vod", null, null, null, null, "English", true, false, null, Autoplay: true);
             using var vod = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("Loki", null, false, null, NowPlaying: offered)));

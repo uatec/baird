@@ -105,6 +105,7 @@ namespace Baird.Services
 
                     var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     var radioTagIds = await GetRadioTagIdsAsync().ConfigureAwait(false);
+                    var radioServiceIds = await GetRadioServiceIdsAsync().ConfigureAwait(false);
 
                     // Using Source Generator context
                     var grid = JsonSerializer.Deserialize(json, TvHeadendJsonContext.Default.TvHeadendGrid);
@@ -113,7 +114,7 @@ namespace Baird.Services
                     {
                         Console.WriteLine($"[TvHeadendService] Fetched {grid.Entries.Count()} channels");
                         _cachedListing = grid.Entries
-                            .Select(c => ToItem(c, radioTagIds, _serverUrl, GetStreamUrlInternal(c.Uuid), GetChannelImageUrl(c)))
+                            .Select(c => ToItem(c, radioTagIds, radioServiceIds, _serverUrl, GetStreamUrlInternal(c.Uuid), GetChannelImageUrl(c)))
                             .OrderBy(c => c.Name)
                             .ToList(); // Materialize to avoid re-execution
 
@@ -160,9 +161,33 @@ namespace Baird.Services
             }
         }
 
-        internal static MediaItemData ToItem(TvHeadendEntry e, ISet<string> radioTagIds, string baseUrl, string streamUrl, string imageUrl)
+        /// <summary>
+        /// Ids of the radio services (DVB service type 2 or 10). This is what says a channel is radio: on the Pi, numbered radio
+        /// channels (Classic FM, BBC R4…) carry only a bouquet tag, and "Radio channels" tags just one unnumbered duplicate.
+        /// If the lookup fails, the tag is all there is to go on (logged), and the listing still returns.
+        /// </summary>
+        private async Task<ISet<string>> GetRadioServiceIdsAsync()
         {
-            var isRadio = (e.Tags ?? []).Any(radioTagIds.Contains); // a channel with no tags list is still a channel
+            try
+            {
+                var json = await _httpClient.GetStringAsync("api/mpegts/service/grid?start=0&limit=99999").ConfigureAwait(false);
+                var grid = JsonSerializer.Deserialize(json, TvHeadendJsonContext.Default.TvHeadendServiceGrid);
+                return RadioServiceIds(grid?.Entries ?? Array.Empty<TvHeadendServiceEntry>());
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[TvHeadendService] Service lookup failed, radio is known by its tag only: {ex.Message}");
+                return new HashSet<string>();
+            }
+        }
+
+        internal static ISet<string> RadioServiceIds(IEnumerable<TvHeadendServiceEntry> services) =>
+            services.Where(s => s.ServiceType is 2 or 10).Select(s => s.Uuid).ToHashSet();
+
+        internal static MediaItemData ToItem(TvHeadendEntry e, ISet<string> radioTagIds, ISet<string> radioServiceIds, string baseUrl, string streamUrl, string imageUrl)
+        {
+            // A channel with no tags or services list is still a channel.
+            var isRadio = (e.Services ?? []).Any(radioServiceIds.Contains) || (e.Tags ?? []).Any(radioTagIds.Contains);
             return new MediaItemData
             {
                 Id = e.Uuid,
@@ -549,6 +574,25 @@ namespace Baird.Services
         /// <summary>Uuids of the channel tags this channel carries ("Radio channels", "HDTV", ...).</summary>
         [JsonPropertyName("tags")]
         public string[] Tags { get; set; } = Array.Empty<string>();
+
+        [JsonPropertyName("services")]
+        public string[] Services { get; set; } = Array.Empty<string>();
+    }
+
+    public class TvHeadendServiceGrid
+    {
+        [JsonPropertyName("entries")]
+        public TvHeadendServiceEntry[] Entries { get; set; } = Array.Empty<TvHeadendServiceEntry>();
+    }
+
+    /// <summary>A DVB service, for its type: 2 is a radio service, 10 an advanced-codec radio service (EN 300 468).</summary>
+    public class TvHeadendServiceEntry
+    {
+        [JsonPropertyName("uuid")]
+        public string Uuid { get; set; } = "";
+
+        [JsonPropertyName("dvb_servicetype")]
+        public int ServiceType { get; set; }
     }
 
     public class TvHeadendTagList
@@ -615,6 +659,7 @@ namespace Baird.Services
     [JsonSerializable(typeof(TvHeadendGrid))]
     [JsonSerializable(typeof(TvHeadendEpgGrid))]
     [JsonSerializable(typeof(TvHeadendTagList))]
+    [JsonSerializable(typeof(TvHeadendServiceGrid))]
     internal partial class TvHeadendJsonContext : JsonSerializerContext
     {
     }
