@@ -149,6 +149,8 @@
     if (search.query && !search.done) runSearch(true);
     if (page && !page.done) loadPage(page.show ? page.show.ref : page.tapped);
     if (np && !np.starting && !np.lists) requestLists();
+    // Request… from a hold was reading the series' page: read it again (the sheet is still waiting).
+    if (holdShowId && requests.has(holdShowId)) { const h = requests.get(holdShowId); requests.delete(holdShowId); requestFromHold(h.a, h.item); }
     // A space stays where it was and asks again (its rows come from Baird's cache): never back to Home.
     if (tab === "home" && topSpace()) loadSpace(topSpace());
     if (tab === "home") loadHome();
@@ -182,6 +184,8 @@
     if (info.kind === "guide") { guide.error = m.message || ""; renderGuide(); return; }
     if (info.kind === "settings" && !m.confirm) { settingsError = m.message || ""; renderSettings(); return; }
     if (info.kind === "hold") { if (m.message) toast(m.message); return; }
+    if (info.kind === "holdshow") { if (m.id === holdShowId) { holdShowId = 0; holdShowDone(info, null); } return; }
+    if (info.kind === "spsearch") { onSpaceSearchDone(m); return; }
     if (info.kind === "space") { onSpaceDone(m); return; }
     if (info.kind === "schedule") { if (m.message) toast(m.message); return; }
     // A programme found from a channel: its page opens.
@@ -218,10 +222,19 @@
 
   /** Opens the bottom sheet with these contents; a tap outside it closes it. */
   function openSheet(...children) {
+    dressSheet();
     $("sheet-panel").replaceChildren(...children);
     $("sheet").hidden = false;
   }
-  function closeSheet() { $("sheet").hidden = true; $("sheet-panel").replaceChildren(); }
+  function closeSheet() { $("sheet").hidden = true; $("sheet-panel").replaceChildren(); undress($("sheet-panel")); }
+
+  /** Inside a space (its pages, or a title page opened there) the sheet wears the service's look too. */
+  function dressSheet() {
+    const panel = $("sheet-panel");
+    const key = page ? showPane.dataset.skin : tab === "home" && !np && topSpace() ? topSpace().key : "";
+    if (key && skins[key]) { applySkin(skins[key], panel); panel.classList.add("sp-sheet"); }
+    else undress(panel);
+  }
   $("sheet").addEventListener("click", e => { if (e.target === $("sheet")) closeSheet(); });
 
   function button(text, cls, onClick) {
@@ -327,9 +340,26 @@
     // Pages open on the phone, never on the TV (More info inside a space is its title page).
     if (a.id === "open" || a.id === "series" || a.id === "info") { openPage(item); return; }
     if (a.id === "schedule") { openSchedule(item.ref); return; }
+    if (a.id === "request" && item.kind === "series") { requestFromHold(a, item); return; }
     const playing = ["play", "resume", "playstart", "watch"].includes(a.id) || a.id.startsWith("from:");
     const id = request({ t: "action", ref: item.ref, action: a.id }, { kind: "action", label: a.label, playing: playing });
     if (playing) startPlay(id, item.title);
+  }
+
+  /**
+   * Request… on a series from its hold: which seasons, as its page asks (the page is read first, quietly). One missing season,
+   * none known, or the page couldn't be read: the request goes as the hold offered it (every missing season).
+   */
+  let holdShowId = 0;
+  function requestFromHold(a, item) {
+    holdShowId = request({ t: "show", ref: item.ref }, { kind: "holdshow", a: a, item: item });
+    if (holdShowId) openSheet(holdHead(item.title, item.sub), el("p", "loading", "…"));
+  }
+  function holdShowDone(info, s) {
+    if ($("sheet").hidden) return; // cancelled meanwhile
+    if (s && s.missingSeasons && s.missingSeasons.length > 1) { chooseSeasons(info.a, s); return; }
+    closeSheet();
+    request({ t: "action", ref: info.item.ref, action: "request" }, { kind: "action", label: info.a.label });
   }
 
   // ---- A channel's schedule ------------------------------------------------------------------------------------------
@@ -476,6 +506,7 @@
 
   function onResults(m) {
     if (m.done) requests.delete(m.id);
+    if (onSpaceResults(m)) return;
     if (m.id !== search.id) return; // an older search's: the field has moved on
     search.results = m;
     search.done = !!m.done;
@@ -561,7 +592,8 @@
     if (np) { closeNowPlaying(); dropEntry(); }
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     const had = !!page;
-    page = { tapped: item.ref, title: item.title, id: 0, show: null, done: false, error: "", season: null, focused: false, queuedSeason: null };
+    const from = tab === "home" && topSpace() ? topSpace().key : null; // opened inside a space: dressed as it at once
+    page = { tapped: item.ref, title: item.title, id: 0, show: null, done: false, error: "", season: null, focused: false, queuedSeason: null, from: from };
     $("back").textContent = "‹ " + (tab === "home" && topSpace() ? spaceName(topSpace()) : TAB_NAMES[tab]);
     showPane.hidden = false;
     showPane.scrollTop = 0;
@@ -596,7 +628,7 @@
     showPane.style.transition = showPane.style.transform = "";
     showPane.classList.remove("in");
     clearTimeout(closePage.timer);
-    closePage.timer = setTimeout(() => { if (!page) { showPane.hidden = true; $("show").replaceChildren(); } }, 280);
+    closePage.timer = setTimeout(() => { if (!page) { showPane.hidden = true; $("show").replaceChildren(); undress(showPane); } }, 280);
   }
 
   // ---- History and back ---------------------------------------------------------------------------------------------
@@ -713,6 +745,11 @@
   swipesBack(showPane, () => !!page && !np);
 
   function onShow(m) {
+    if (holdShowId && m.id === holdShowId) { // a series' page read for Request… from its hold
+      const info = requests.get(m.id);
+      if (m.done) { requests.delete(m.id); holdShowId = 0; if (info) holdShowDone(info, m); }
+      return;
+    }
     if (m.done) requests.delete(m.id);
     if (!page || m.id !== page.id) return;
     page.show = m;
@@ -738,6 +775,7 @@
     const root = $("show");
     root.replaceChildren();
     const s = page.show;
+    dressPage(s ? s.provider : page.from);
     const hero = el("div", "hero");
     if (s && s.art) hero.appendChild(art("", s.ref, true).querySelector("img"));
     hero.appendChild(el("h1", null, s ? s.title : page.title));
@@ -946,10 +984,15 @@
   const spaces = [];
   /** The last skin Baird sent for each service (a sub-page dresses at once), and the services whose typefaces are in. */
   const skins = {}, fontsIn = new Set();
-  /** Where a space's menu words sit: a bar of their own above Baird's tabs, else pills under its header. */
-  const SPACE_MENU = { disney: "bar" };
+  /**
+   * Where a space's menu words sit, as in its own app: a bar of their own above Baird's tabs (Disney+), a row of words under its
+   * header (Prime Video), else pills under its header (Netflix, ITVX, Channel 4; iPlayer's category pills are its menu).
+   */
+  const SPACE_MENU = { disney: "bar", prime: "text" };
   /** The shape of a space's title tiles (posters, else 16:9). */
   const SPACE_SHAPE = { netflix: "poster" };
+  /** Spaces whose tiles have the title written under them (their apps do); Channel 4 writes it across the picture. */
+  const SPACE_CAPTION = { iplayer: "under", itvx: "under", channel4: "over" };
   const FLOURISH_MS = 700, FLOURISH_FADE_MS = 150, FLOURISH_SKIP_MS = 60000, BANNER_MS = 6000;
   let bannerTimer = 0, spaceHideTimer = 0;
 
@@ -989,6 +1032,19 @@
     document.head.appendChild(style);
   }
 
+  /** Takes a service's look off a root that wore one (a title page or the sheet, back to Baird's own). */
+  function undress(root) {
+    if (root.dataset.skin) root.classList.remove("sp-" + root.dataset.skin);
+    root.dataset.skin = "";
+    root.classList.remove("sp-radial", "sp-page", "sp-sheet");
+  }
+
+  /** A title page opened inside a space wears its look (fonts, colours, its Play), else Baird's own. */
+  function dressPage(key) {
+    if (key && skins[key]) { applySkin(skins[key], showPane); showPane.classList.add("sp-page"); }
+    else undress(showPane);
+  }
+
   /**
    * The opening: the service's logo grows in on its ground colour, then the space fades up (no sound). Not again when the same
    * service was opened on this phone within the last minute. skin may be partial ({ key, logo, ground }) before Baird's arrives.
@@ -1019,7 +1075,7 @@
   /**
    * Opens a service's space, or one of its pages (scope: a menu word's, or a brand tile's or category pill's ref), as a new entry
    * on Home's stack. opts: title (the page's name), pills (a category page: the pill row it came from and the chosen one), replace
-   * (swap the top page instead: another pill on a category page).
+   * (swap the top page instead: another pill on a category page), search (the service's search page: nothing to load).
    */
   function openSpace(key, scope, opts) {
     opts = opts || {};
@@ -1029,7 +1085,8 @@
     const top = topSpace();
     if (top && spaceScroller()) top.scrollTop = spaceScroller().scrollTop;
     const entry = { key: key, scope: scope || null, title: opts.title || null, pills: opts.pills || null, id: 0, skin: skins[key] || null,
-      rows: null, hero: null, done: false, error: "", scrollTop: 0, heroIndex: 0 };
+      rows: null, hero: null, done: false, error: "", scrollTop: 0, heroIndex: 0,
+      search: opts.search ? { text: "", q: "", id: 0, results: null, done: true, error: "", timer: 0, focus: true } : null };
     if (opts.replace && top && spaces.length > 1) spaces[spaces.length - 1] = entry;
     else { spaces.push(entry); pushEntry(); }
     if (spaces.length === 1) {
@@ -1046,6 +1103,7 @@
   }
 
   function loadSpace(entry) {
+    if (entry.search) { entry.rows = []; entry.done = true; if (entry.search.q && !entry.search.done) runSpaceSearch(entry, true); return; }
     entry.done = false;
     const msg = { t: "space", key: entry.key };
     if (entry.scope) msg.scope = entry.scope;
@@ -1111,10 +1169,107 @@
     dropEntries(n);
   }
 
-  /** Search inside the service (its results page comes with the space's search, next). */
-  function openSpaceSearch(key) {
-    const e = topSpace();
-    toast("Search inside " + (e ? spaceName(e) : "this service") + " isn't on the phone yet — use Search for now.");
+  // ---- Search inside a space ----------------------------------------------------------------------------------------
+  /**
+   * The service's search, as a page on the space's stack (its ⌕, or Disney+'s Search word, which swaps the page like its other
+   * words): only that service's titles, in its look. Already there: back to the field.
+   */
+  function openSpaceSearch(key, replace) {
+    const top = topSpace();
+    if (top && top.search) { const f = spaceRoot.querySelector(".sp-find input"); if (f) f.focus(); return; }
+    openSpace(key, "search", { title: "Search", search: true, replace: !!replace });
+  }
+
+  /** Sends the field's search (unless it's the one on screen); an earlier one's results are ignored from now on. */
+  function runSpaceSearch(e, again) {
+    const s = e.search, q = s.text.trim().slice(0, 200);
+    if (!again && q === s.q && (s.id || !q)) return;
+    s.q = q;
+    s.error = "";
+    if (!q) { s.id = 0; s.results = null; s.done = true; renderSpaceResults(e); return; }
+    s.done = false;
+    s.id = request({ t: "search", q: q, provider: e.key }, { kind: "spsearch" }, true);
+    if (!s.id) { s.done = true; s.error = "Not connected to Baird — reconnecting…"; }
+    renderSpaceResults(e);
+  }
+
+  /** A space's search answering (true: it was one; the Search tab's are its own). */
+  function onSpaceResults(m) {
+    const e = spaces.find(x => x.search && x.search.id === m.id);
+    if (!e) return false;
+    e.search.results = m;
+    e.search.done = !!m.done;
+    if (e === topSpace()) renderSpaceResults(e);
+    return true;
+  }
+  function onSpaceSearchDone(m) {
+    const e = spaces.find(x => x.search && x.search.id === m.id);
+    if (!e) return;
+    e.search.done = true;
+    e.search.error = m.message || "";
+    if (e === topSpace()) renderSpaceResults(e);
+  }
+
+  /** The field (kept across redraws, so the keyboard stays up) and ✕. */
+  function spaceFindBox(e) {
+    const box = el("div", "sp-find");
+    const field = document.createElement("input");
+    field.type = "search";
+    field.enterKeyHint = "search";
+    field.autocomplete = "off";
+    field.placeholder = "Search " + spaceName(e);
+    field.value = e.search.text;
+    const clear = el("button", "sp-find-clear", "✕");
+    clear.type = "button";
+    clear.setAttribute("aria-label", "Clear");
+    clear.hidden = !field.value;
+    field.addEventListener("input", () => {
+      e.search.text = field.value;
+      clear.hidden = !field.value;
+      clearTimeout(e.search.timer);
+      e.search.timer = setTimeout(() => runSpaceSearch(e, false), DEBOUNCE_MS);
+    });
+    field.addEventListener("keydown", ev => {
+      if (ev.key !== "Enter" || ev.isComposing) return;
+      ev.preventDefault();
+      clearTimeout(e.search.timer);
+      runSpaceSearch(e, false);
+      field.blur(); // the keyboard away, to see the results
+    });
+    clear.addEventListener("pointerdown", ev => ev.preventDefault()); // the field keeps focus
+    clear.addEventListener("click", () => {
+      field.value = e.search.text = "";
+      clear.hidden = true;
+      clearTimeout(e.search.timer);
+      runSpaceSearch(e, false);
+      field.focus();
+    });
+    box.append(el("span", "sp-find-icon", "⌕"), field, clear);
+    return box;
+  }
+
+  /** The results in the space's tiles: Live (channels on now), then films and series, then what's on TV; no "get it" badges. */
+  function renderSpaceResults(e) {
+    const box = spaceRoot.querySelector(".sp-results");
+    if (!box || spaceRoot._entry !== e) return;
+    box.replaceChildren();
+    const s = e.search, r = s.results && s.results.id === s.id ? s.results : null;
+    if (!s.q) { box.appendChild(el("p", "sp-note", "Films and series on " + spaceName(e) + ".")); return; }
+    const shape = SPACE_SHAPE[e.key] || "wide";
+    const groups = [["Live", r ? r.live || [] : [], "wide"], [e.key === "netflix" ? "Films & TV" : "Films and series", r ? r.onDemand || [] : [], shape],
+      ["On TV", r ? r.onTv || [] : [], "wide"]];
+    let any = false;
+    for (const [name, items, tileShape] of groups) {
+      if (!items.length) continue;
+      any = true;
+      box.appendChild(el("h3", "sp-row", name));
+      const grid = el("div", "sp-grid " + tileShape);
+      for (const item of items) grid.appendChild(spaceTile(item, tileShape, { caption: tileShape === "wide" || SPACE_CAPTION[e.key] === "under" }));
+      box.appendChild(grid);
+    }
+    if (s.error) box.appendChild(el("p", "sp-note", s.error));
+    else if (!s.done) box.appendChild(el("p", "sp-note", "Searching…"));
+    else if (!any) box.appendChild(el("p", "sp-note", "Nothing on " + spaceName(e) + " for “" + s.q + "”"));
   }
 
   /** The scope of the menu word a page sits under (a brand page sits under the space's Home: null). */
@@ -1130,9 +1285,9 @@
    * chosen pill is unchosen (back to the space).
    */
   function menuTap(e, m) {
-    if (m.scope === "search") { openSpaceSearch(e.key); return; }
+    if (m.scope === "search") { openSpaceSearch(e.key, true); return; }
     if (m.scope == null) { if (spaces.length > 1) toSpaceHome(); else spaceScroller().scrollTo({ top: 0, behavior: "smooth" }); return; }
-    if (e.scope === m.scope) { if (SPACE_MENU[e.key] !== "bar") toSpaceHome(); return; }
+    if (e.scope === m.scope) { if (!SPACE_MENU[e.key]) toSpaceHome(); return; }
     openSpace(e.key, m.scope, { title: menuWord(m.label), replace: true });
   }
 
@@ -1146,6 +1301,8 @@
   function renderSpace() {
     const e = topSpace();
     if (!e) return;
+    // The search page keeps its field (and the keyboard) while results come: only they are redrawn.
+    if (e.search && spaceRoot._entry === e && spaceRoot.querySelector(".sp-results")) { renderSpaceResults(e); return; }
     clearInterval(bannerTimer);
     const same = spaceRoot._entry === e, old = spaceScroller();
     const kept = {};
@@ -1158,13 +1315,14 @@
     const scroller = el("div", "sp-scroll");
     scroller.appendChild(spaceHead(e, skin));
     const menu = skin ? (skin.menu || []) : [];
-    const bar = skin && SPACE_MENU[skin.key] === "bar";
-    if (skin && !bar) {
+    const place = skin ? SPACE_MENU[skin.key] || "pills" : "";
+    if (place === "pills" && !e.search) {
       const words = menu.filter(m => m.scope != null && m.scope !== "search");
       if (words.length) {
         const pills = el("div", "sp-pills");
         for (const m of words) {
-          const p = el("button", m.scope === e.scope ? "on" : null, (m.scope === e.scope ? "✕ " : "") + m.label);
+          // Netflix's chosen pill reads "✕ Films" (tap: back to Netflix); the others' is lit in the accent.
+          const p = el("button", m.scope === e.scope ? "on" : null, (m.scope === e.scope && skin.key === "netflix" ? "✕ " : "") + m.label);
           p.type = "button";
           p.addEventListener("click", () => menuTap(e, m));
           pills.appendChild(p);
@@ -1172,22 +1330,41 @@
         scroller.appendChild(pills);
       }
     }
+    if (place === "text" && menu.length) {
+      // Prime Video: its words in a row under the logo, the one she's on bright.
+      const words = el("div", "sp-words");
+      const chosen = menuScope();
+      for (const m of menu) {
+        const b = el("button", m.scope === chosen ? "on" : null, m.label);
+        b.type = "button";
+        b.addEventListener("click", () => menuTap(e, m));
+        words.appendChild(b);
+      }
+      scroller.appendChild(words);
+    }
+    const rows = (e.rows || []).filter(r => r.items && r.items.length);
+    // Category pills (iPlayer's menu) sit above the hero; on a category's page, the row it came from with the chosen one lit.
     if (e.pills) scroller.appendChild(rowRenderers.categoryPills(e.pills.row, skin, e));
+    else rows.filter(r => r.kind === "categoryPills").forEach(r => scroller.appendChild(rowRenderers.categoryPills(r, skin, e)));
     const isMenuPage = e.scope != null && menu.some(m => m.scope === e.scope);
-    if (e.title && (!isMenuPage || bar)) scroller.appendChild(el("h2", "sp-title", e.title));
-    if (e.hero && e.hero.length && skin) {
-      const hero = (heroRenderers[skin.hero] || heroRenderers.fullBleed)(e, skin);
-      if (hero) scroller.appendChild(hero);
+    if (e.title && !e.search && (!isMenuPage || place === "bar")) scroller.appendChild(el("h2", "sp-title", e.title));
+    if (e.search) {
+      scroller.append(spaceFindBox(e), el("div", "sp-results"));
+    } else {
+      if (e.hero && e.hero.length && skin) {
+        const hero = (heroRenderers[skin.hero] || heroRenderers.fullBleed)(e, skin);
+        if (hero) scroller.appendChild(hero);
+      }
+      for (const row of rows) {
+        if (row.kind === "categoryPills") continue;
+        const node = (rowRenderers[row.kind] || rowRenderers.trending)(row, skin, e);
+        if (node) scroller.appendChild(node);
+      }
+      if (!e.rows) scroller.appendChild(el("p", "sp-note", e.error || "Loading…"));
+      else if (!rows.length) scroller.appendChild(el("p", "sp-note", e.done ? e.error || "Nothing here yet." : "Loading…"));
     }
-    for (const row of e.rows || []) {
-      if (!row.items || !row.items.length) continue;
-      const node = (rowRenderers[row.kind] || rowRenderers.trending)(row, skin, e);
-      if (node) scroller.appendChild(node);
-    }
-    if (!e.rows) scroller.appendChild(el("p", "sp-note", e.error || "Loading…"));
-    else if (!e.rows.some(r => r.items && r.items.length)) scroller.appendChild(el("p", "sp-note", e.done ? e.error || "Nothing here yet." : "Loading…"));
     const parts = [scroller];
-    if (bar && menu.length) {
+    if (place === "bar" && menu.length) {
       const nav = el("nav", "sp-menu");
       const chosen = menuScope();
       for (const m of menu) {
@@ -1202,8 +1379,13 @@
     spaceRoot.replaceChildren(...parts);
     scroller.querySelectorAll("[data-row]").forEach(r => { if (kept[r.dataset.row]) r.scrollLeft = kept[r.dataset.row]; });
     scroller.scrollTop = scrollTop;
+    if (e.search) {
+      renderSpaceResults(e);
+      if (e.search.focus) { e.search.focus = false; const f = scroller.querySelector(".sp-find input"); if (f) f.focus(); }
+    }
   }
 
+  /** ‹, the service's mark (its wordmark, BBC iPlayer's blocks, else its logo or name) and ⌕. */
   function spaceHead(e, skin) {
     const head = el("div", "sp-head");
     const back = el("button", "sp-back", "‹");
@@ -1218,11 +1400,25 @@
       mark.alt = spaceName(e);
       mark.src = markUrl;
       head.appendChild(mark);
+    } else if (skin && skin.key === "iplayer") {
+      // BBC's three blocks and "iPlayer" in its pink, as its app's header (there is no wordmark file).
+      const mark = el("span", "sp-bbc");
+      mark.setAttribute("aria-label", spaceName(e));
+      for (const c of "BBC") mark.appendChild(el("i", null, c));
+      mark.appendChild(el("b", null, "iPlayer"));
+      head.appendChild(mark);
+    } else if (skin && skin.logo) {
+      const logo = document.createElement("img");
+      logo.className = "sp-logo";
+      logo.alt = spaceName(e);
+      logo.src = skin.logo;
+      head.appendChild(logo);
     } else head.appendChild(el("b", "sp-name", spaceName(e)));
+    if (e.search) { head.appendChild(el("span", "sp-head-gap")); return head; } // already searching: no second ⌕
     const find = el("button", "sp-search", "⌕");
     find.type = "button";
     find.setAttribute("aria-label", "Search " + spaceName(e));
-    find.addEventListener("click", () => openSpaceSearch(e.key));
+    find.addEventListener("click", () => openSpaceSearch(e.key, false));
     head.appendChild(find);
     return head;
   }
@@ -1258,18 +1454,16 @@
     const pic = spaceArt(item, item.kind === "channel" ? "logo" : null);
     spaceProgress(pic, item.progress);
     if (opts.band) pic.appendChild(el("em", null, item.title));
+    if (opts.tag) pic.appendChild(el("span", "sp-tag", opts.tag));
     t.appendChild(pic);
-    if (opts.caption) {
-      t.appendChild(el("b", null, item.title));
-      if (item.sub) t.appendChild(el("span", null, item.sub));
-    }
+    if (opts.caption) t.appendChild(el("b", null, item.title));
     t.addEventListener("click", () => { if (!wasHeld(t)) openItem(item); });
     holdable(t, item);
     return t;
   }
 
   function rowBlock(row, cls) {
-    const block = el("section", "sp-rowblock" + (cls ? " " + cls : ""));
+    const block = el("section", "sp-rowblock k-" + row.kind + (cls ? " " + cls : ""));
     if (row.title) block.appendChild(el("h3", "sp-row", row.title));
     return block;
   }
@@ -1279,11 +1473,19 @@
     return s;
   }
 
-  /** A row of title tiles in the space's shape. */
+  /**
+   * A row of title tiles in the space's shape: Netflix's Continue Watching has the title in a band under the picture, iPlayer and
+   * ITVX write it under the tile, Channel 4 across it; iPlayer marks what's new with its pink NEW.
+   */
   function titleRow(row, skin, opts) {
+    const key = skin ? skin.key : "";
     const block = rowBlock(row), s = strip(row);
-    const shape = (skin && SPACE_SHAPE[skin.key]) || "wide";
-    for (const item of row.items) s.appendChild(spaceTile(item, opts && opts.cw && shape === "poster" ? "poster cw" : shape, { band: opts && opts.cw && shape === "poster" }));
+    const shape = SPACE_SHAPE[key] || "wide";
+    const cw = !!(opts && opts.cw) && shape === "poster";
+    const tag = key === "iplayer" && row.kind === "new" ? "NEW" : null;
+    for (const item of row.items) {
+      s.appendChild(spaceTile(item, cw ? "poster cw" : shape, { band: cw || SPACE_CAPTION[key] === "over", caption: SPACE_CAPTION[key] === "under", tag: tag }));
+    }
     block.appendChild(s);
     return block;
   }
@@ -1326,7 +1528,7 @@
         const p = el("button", on ? "on" : null, item.title);
         p.type = "button";
         p.addEventListener("click", () => {
-          if (on) return;
+          if (on) { if (!chosen) spaceScroller().scrollTo({ top: 0, behavior: "smooth" }); return; } // Featured on its own page: to the top
           const opts = { title: item.title, pills: { row: row, chosen: item.ref } };
           if (!chosen) openSpace(e.key, item.ref, opts); // from the space's own page: a page of its own
           else if (i === 0) goBack(); // Featured: back to the space's own page
@@ -1336,14 +1538,35 @@
       });
       return s;
     },
-    /** Channels on now: logo, what's on, how far in; a tap watches it on the TV. */
-    liveChannels: (row) => {
+    /** Channels on now: logo (else its name, in the space's way), what's on, how far in; a tap watches it on the TV. */
+    liveChannels: (row, skin) => {
       const block = rowBlock(row), s = strip(row);
-      for (const item of row.items) s.appendChild(spaceTile(item, "wide live", { caption: true }));
+      for (const item of row.items) s.appendChild(channelCard(item, skin));
       block.appendChild(s);
       return block;
     },
   };
+
+  /** A channel on now as a card: ITVX's has its LIVE tag. Holding it offers what holding a channel does (its schedule…). */
+  function channelCard(item, skin) {
+    const c = el("button", "sp-ch");
+    c.type = "button";
+    c.appendChild(el("b", "sp-ch-name", item.title));
+    if (item.art !== false && item.ref) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.addEventListener("load", () => c.classList.add("has-logo"));
+      img.addEventListener("error", () => img.remove());
+      img.src = "art/" + encodeURIComponent(item.ref);
+      c.appendChild(img);
+    }
+    if (item.sub) c.appendChild(el("span", "sp-ch-on", item.sub));
+    spaceProgress(c, item.progress);
+    if (skin && skin.key === "itvx" && item.now !== false) c.appendChild(el("em", "sp-live", "LIVE"));
+    c.addEventListener("click", () => { if (!wasHeld(c)) openItem(item); });
+    holdable(c, item);
+    return c;
+  }
 
   // ---- A space's hero -----------------------------------------------------------------------------------------------
   function heroPlay(item) { playOnTv(item.ref, item.title); }
@@ -1357,10 +1580,64 @@
     return b;
   }
 
+  /** The services' hero buttons, in their words (the TV's): Play first; a channel has only Play. */
+  const HERO_BUTTONS = {
+    iplayer: [["▶ Play", "play"], ["+ Add", "watchlist"]],
+    itvx: [["▶ Watch now", "play"]],
+    channel4: [["▶ Play", "play"]],
+    prime: [["▶ Play", "play"], ["＋ Watchlist", "watchlist"]],
+  };
+  function heroButtons(skin, item) {
+    const btns = el("div", "sp-hero-btns");
+    for (const [label, what] of HERO_BUTTONS[skin.key] || [["▶ Play", "play"]]) {
+      if (what === "play") btns.appendChild(heroButton(label, "sp-play", () => heroPlay(item)));
+      else if (item.kind !== "channel") btns.appendChild(heroButton(label, "sp-list", () => heroAction(item, "watchlist", label.replace(/^\W+/, ""))));
+    }
+    return btns;
+  }
+
+  /** The line over the hero's title, as the TV's: ITVX's BOX SET, iPlayer's NEW SERIES / FILM, Channel 4's STREAM THE WHOLE SERIES, Prime's. */
+  function heroEyebrow(skin, item) {
+    const series = item.kind === "series" || item.kind === "episode";
+    if (item.kind === "channel") return null;
+    if (skin.key === "itvx") return series ? el("span", "sp-label", "BOX SET") : null;
+    if (skin.key === "iplayer") return el("span", "sp-label", series ? "NEW SERIES" : "FILM");
+    if (skin.key === "channel4") return series ? el("div", "sp-eyebrow", "STREAM THE WHOLE SERIES") : null;
+    if (skin.key === "prime") {
+      const line = el("div", "sp-eyebrow");
+      line.append(el("b", null, "prime"), document.createTextNode(" ✓ Included with Prime"));
+      return line;
+    }
+    return null;
+  }
+
+  /** Under the title: what it is when that says something (a film's year, a channel's programme), not "Series" again. */
+  function heroMeta(item) {
+    return item.sub && item.sub !== "Series" ? el("div", "sp-hero-sub", item.sub) : null;
+  }
+
+  /** The picture edge to edge with the words over its foot (ITVX, Prime Video; Channel 4's full-width hero). A tap: its title page. */
+  function heroEdge(e, skin) {
+    const item = e.hero[0];
+    const box = el("div", "sp-edge");
+    box.appendChild(spaceArt(item));
+    box.appendChild(el("div", "sp-edge-grad"));
+    const text = el("div", "sp-edge-text");
+    const brow = heroEyebrow(skin, item), meta = heroMeta(item);
+    if (brow) text.appendChild(brow);
+    text.appendChild(el("h2", "sp-hero-title", item.title));
+    if (meta) text.appendChild(meta);
+    text.appendChild(heroButtons(skin, item));
+    box.appendChild(text);
+    box.addEventListener("click", () => openItem(item));
+    return box;
+  }
+
   /** Hero renderers by skin.hero; each returns the hero's element. */
   const heroRenderers = {
-    /** One tall card (Netflix): the first title, what it is, Play and + My List (a channel: Play only). */
-    fullBleed: (e) => {
+    /** One tall card (Netflix): the first title, what it is, Play and + My List (a channel: Play only). ITVX and Prime: edge to edge. */
+    fullBleed: (e, skin) => {
+      if (skin.key !== "netflix") return heroEdge(e, skin);
       const item = e.hero[0];
       const card = el("div", "sp-hero");
       card.appendChild(spaceArt(item));
@@ -1422,6 +1699,28 @@
       requestAnimationFrame(() => { track.scrollLeft = e.heroIndex * track.clientWidth; });
       restart();
       return wrap;
+    },
+    /** iPlayer's split hero on a phone: the picture (pink underline), then its NEW SERIES label, the title and pink Play, + Add. */
+    split: (e, skin) => {
+      const item = e.hero[0];
+      const box = el("div", "sp-split");
+      const pic = spaceArt(item, "sp-split-pic");
+      box.appendChild(pic);
+      const text = el("div", "sp-split-text");
+      const brow = heroEyebrow(skin, item), meta = heroMeta(item);
+      if (brow) text.appendChild(brow);
+      text.appendChild(el("h2", "sp-hero-title", item.title));
+      if (meta) text.appendChild(meta);
+      text.appendChild(heroButtons(skin, item));
+      box.appendChild(text);
+      box.addEventListener("click", () => openItem(item));
+      return box;
+    },
+    /** Channel 4: the picture across the whole width, its green line and title over the foot, a square green Play. */
+    fullWidth: (e, skin) => {
+      const hero = heroEdge(e, skin);
+      hero.classList.add("wide");
+      return hero;
     },
   };
   swipesBack(spacePane, () => spaces.length > 0 && !page && !np);

@@ -1,3 +1,4 @@
 [
-{"t":"hold","id":9,"title":"Heat","sub":"1995","actions":[{"id":"from:0","label":"Play on Netflix","primary":true,"enabled":true,"confirm":false},{"id":"info","label":"More info","primary":false,"enabled":true,"confirm":false},{"id":"watchlist","label":"Add to watchlist","primary":false,"enabled":true,"confirm":false},{"id":"request","label":"Request\u2026","primary":false,"enabled":true,"confirm":false}]}
+{"t":"hold","id":8,"title":"Heat","sub":"1995","actions":[{"id":"looking","label":"Looking for where it plays\u2026","primary":false,"enabled":false,"confirm":false},{"id":"info","label":"More info","primary":false,"enabled":true,"confirm":false}]},
+{"t":"hold","id":8,"title":"Heat","sub":"1995","actions":[{"id":"from:0","label":"Play on Netflix","primary":true,"enabled":true,"confirm":false},{"id":"info","label":"More info","primary":false,"enabled":true,"confirm":false},{"id":"watchlist","label":"Add to watchlist","primary":false,"enabled":true,"confirm":false},{"id":"request","label":"Request\u2026","primary":false,"enabled":true,"confirm":false}]}
 ]

@@ -128,8 +128,16 @@ namespace Baird.Tests.NewUi
 
             var nf = new CatalogueTests.Library("Netflix");
             nf.Items.Add(CatalogueTests.Item("nf-heat", "Heat", source: "Netflix", details: "1995", stream: "https://www.netflix.com/watch/949"));
-            var w = CatalogueTests.Build(nf);
+            // What Netflix's search finds for "the" (search-netflix.json).
+            foreach (var (fid, name, year) in new[] { ("nf-crown", "The Crown", "2016"), ("nf-witcher", "The Witcher", "2019"), ("nf-agent", "The Night Agent", "2023"), ("nf-irish", "The Irishman", "2019") })
+                nf.Items.Add(CatalogueTests.Item(fid, name, source: "Netflix", details: year, stream: "https://www.netflix.com/watch/" + fid));
+            // A slow source: holding a tile while it hasn't answered says "looking" first (hold-netflix.json has both messages).
+            var slow = new CatalogueTests.Gated("Disney+", new CatalogueTests.Library("Disney+"));
+            var w = CatalogueTests.Build(nf, slow);
             w.Seerr.Results.Add(new JellyseerrSearchResult { Id = 949, MediaType = "movie", Title = "Heat", ReleaseDate = "1995-12-15", MediaInfoStatus = 1 });
+            // Prime's Saltburn: Seerr knows it, nobody has it (its page inside Prime offers only Request).
+            w.Seerr.Results.Add(new JellyseerrSearchResult { Id = 610, MediaType = "movie", Title = "Saltburn", ReleaseDate = "2024-01-01", MediaInfoStatus = 1, Overview = "A student is drawn into the world of a charming, aristocratic classmate, who invites him to his eccentric family's sprawling estate for a summer never to be forgotten." });
+            w.Seerr.Status[610] = new JellyseerrMediaStatus(1, Array.Empty<JellyseerrSeason>(), Array.Empty<JellyseerrDownload>());
             var homeRows = new List<(string, IReadOnlyList<HomeCard>)>
             {
                 ("Continue watching", new[] { Watching("h1", "Top of the Pops", "S60 E2", 0.3, "BBC iPlayer"), Watching("h2", "Doctor Who", "S1 E4", 0.5, "BBC iPlayer"), Watching("h3", "One Piece", "S1 E7", 0.7, "Netflix") }),
@@ -159,7 +167,7 @@ namespace Baird.Tests.NewUi
             void Save(string name, List<string> messages) => File.WriteAllText(Path.Combine(dir, name), "[\n" + string.Join(",\n", messages) + "\n]\n");
 
             Save("home.json", await Answer(new HomeRequest(++id), id));
-            string? heat = null;
+            string? heat = null, prime = null;
             foreach (var p in Providers.All)
             {
                 var messages = await Answer(new SpaceRequest(++id, p.Key, null), id);
@@ -167,9 +175,21 @@ namespace Baird.Tests.NewUi
                 if (p.Key == "netflix")
                     heat = JsonDocument.Parse(messages[^1]).RootElement.GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("items").EnumerateArray())
                         .First(i => i.GetProperty("title").GetString() == "Heat").GetProperty("ref").GetString();
+                if (p.Key == "prime") // a title nothing plays: its page offers only Request
+                    prime = JsonDocument.Parse(messages[^1]).RootElement.GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("items").EnumerateArray())
+                        .First(i => i.GetProperty("title").GetString() == "Saltburn").GetProperty("ref").GetString();
             }
+            // Held while the slow source is still out: "looking", then (same id) the options. Its gate opens once the sheet says so.
+            var holdId = ++id;
+            link.Sent.Clear();
+            var holding = app.HandleAsync(link, new HoldRequest(holdId, heat!));
+            for (var i = 0; i < 200 && !link.Sent.Any(); i++) await Task.Delay(10);
+            slow.Gate.SetResult();
+            await holding;
+            Save("hold-netflix.json", link.Sent.Where(s => JsonDocument.Parse(s).RootElement.GetProperty("id").GetInt32() == holdId).ToList());
             Save("show-netflix.json", await Answer(new ShowRequest(++id, heat!), id));
-            Save("hold-netflix.json", await Answer(new HoldRequest(++id, heat!), id));
+            Save("show-prime-request-only.json", await Answer(new ShowRequest(++id, prime!), id));
+            Save("search-netflix.json", await Answer(new SearchRequest(++id, "the", "netflix"), id));
 
             // Each file: a JSON array of what Baird sends for that request, in order.
             JsonElement Read(string name)
@@ -190,7 +210,20 @@ namespace Baird.Tests.NewUi
                 Assert.True(space[space.GetArrayLength() - 1].GetProperty("done").GetBoolean());
             }
             Assert.All(Read("show-netflix.json").EnumerateArray(), m => Assert.Equal("show", m.GetProperty("t").GetString()));
-            Assert.All(Read("hold-netflix.json").EnumerateArray(), m => Assert.Equal("hold", m.GetProperty("t").GetString()));
+            var hold = Read("hold-netflix.json");
+            Assert.All(hold.EnumerateArray(), m => Assert.Equal("hold", m.GetProperty("t").GetString()));
+            Assert.Equal(2, hold.GetArrayLength()); // looking, then the options (the phone replaces the sheet)
+            Assert.Equal("looking", hold[0].GetProperty("actions")[0].GetProperty("id").GetString());
+            Assert.DoesNotContain(hold[1].GetProperty("actions").EnumerateArray(), a => a.GetProperty("id").GetString() == "looking");
+            var requestOnly = Read("show-prime-request-only.json");
+            Assert.All(requestOnly.EnumerateArray(), m => Assert.Equal("show", m.GetProperty("t").GetString()));
+            var last = requestOnly[requestOnly.GetArrayLength() - 1];
+            Assert.Equal("prime", last.GetProperty("provider").GetString());
+            Assert.Equal(new[] { "request" }, last.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("id").GetString()));
+            var found = Read("search-netflix.json");
+            Assert.All(found.EnumerateArray(), m => Assert.Equal("results", m.GetProperty("t").GetString()));
+            Assert.True(found[found.GetArrayLength() - 1].GetProperty("done").GetBoolean());
+            Assert.True(found[found.GetArrayLength() - 1].GetProperty("onDemand").GetArrayLength() >= 3);
         }
     }
 }
