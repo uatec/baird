@@ -1124,11 +1124,16 @@
     return null;
   }
 
+  /**
+   * A menu word: its page replaces whichever sub-page is on top (the stack stays title → page → space → Home however many
+   * words she hops between); the space's Home word goes back to the space itself. The word she's on: a bar's stays put, a
+   * chosen pill is unchosen (back to the space).
+   */
   function menuTap(e, m) {
     if (m.scope === "search") { openSpaceSearch(e.key); return; }
     if (m.scope == null) { if (spaces.length > 1) toSpaceHome(); else spaceScroller().scrollTo({ top: 0, behavior: "smooth" }); return; }
-    if (e.scope === m.scope) { goBack(); return; } // the chosen pill again: off it, back where she was
-    openSpace(e.key, m.scope, { title: menuWord(m.label) });
+    if (e.scope === m.scope) { if (SPACE_MENU[e.key] !== "bar") toSpaceHome(); return; }
+    openSpace(e.key, m.scope, { title: menuWord(m.label), replace: true });
   }
 
   /** "MOVIES" → "Movies" (Disney+'s TV menu shouts; its phone app doesn't). */

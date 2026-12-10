@@ -18,8 +18,9 @@ namespace Baird.Tests.NewUi
 {
     /// <summary>
     /// The phone preview's canned answers (tools/phone-preview), written through the real <see cref="PhoneApp"/> and
-    /// <see cref="PhoneAppJson"/> so the preview draws exactly what Baird sends. Opt-in: only with BAIRD_PHONE_FIXTURES=&lt;dir&gt;
-    /// set; otherwise it does nothing. Each file is a JSON array of the messages one request is answered with, in order.
+    /// <see cref="PhoneAppJson"/> so the preview draws exactly what Baird sends. With BAIRD_PHONE_FIXTURES=&lt;dir&gt; set they
+    /// are written there (for tools/phone-preview/fixtures); otherwise to a temp dir that is deleted afterwards, so every run checks
+    /// the wire format the preview relies on. Each file is a JSON array of the messages one request is answered with, in order.
     /// </summary>
     public class PhoneSpaceFixtures
     {
@@ -107,11 +108,23 @@ namespace Baird.Tests.NewUi
         };
 
         [Fact]
-        public async Task Writes_the_phone_previews_fixtures_when_asked()
+        public async Task Writes_the_phone_previews_fixtures()
         {
-            var dir = Environment.GetEnvironmentVariable("BAIRD_PHONE_FIXTURES");
-            if (string.IsNullOrEmpty(dir)) return;
+            var asked = Environment.GetEnvironmentVariable("BAIRD_PHONE_FIXTURES");
+            var dir = string.IsNullOrEmpty(asked) ? Path.Combine(Path.GetTempPath(), "baird-phone-fixtures-" + Guid.NewGuid().ToString("N")) : asked;
             Directory.CreateDirectory(dir);
+            try
+            {
+                await WriteAndCheckAsync(dir);
+            }
+            finally
+            {
+                if (string.IsNullOrEmpty(asked)) Directory.Delete(dir, true);
+            }
+        }
+
+        private static async Task WriteAndCheckAsync(string dir)
+        {
 
             var nf = new CatalogueTests.Library("Netflix");
             nf.Items.Add(CatalogueTests.Item("nf-heat", "Heat", source: "Netflix", details: "1995", stream: "https://www.netflix.com/watch/949"));
@@ -158,16 +171,26 @@ namespace Baird.Tests.NewUi
             Save("show-netflix.json", await Answer(new ShowRequest(++id, heat!), id));
             Save("hold-netflix.json", await Answer(new HoldRequest(++id, heat!), id));
 
-            var names = new[] { "home.json", "show-netflix.json", "hold-netflix.json" }.Concat(Providers.All.Select(p => $"space-{p.Key}.json"));
-            foreach (var n in names)
+            // Each file: a JSON array of what Baird sends for that request, in order.
+            JsonElement Read(string name)
             {
-                var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, n))).RootElement;
-                Assert.True(doc.GetArrayLength() > 0, n);
+                var path = Path.Combine(dir, name);
+                Assert.True(File.Exists(path), name);
+                var doc = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+                Assert.Equal(JsonValueKind.Array, doc.ValueKind);
+                Assert.True(doc.GetArrayLength() > 0, name);
+                return doc;
             }
-            var space = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "space-netflix.json"))).RootElement;
-            Assert.True(space[0].TryGetProperty("skin", out _));
-            Assert.True(space[space.GetArrayLength() - 1].GetProperty("done").GetBoolean());
-            Assert.Equal("show", JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "show-netflix.json"))).RootElement[0].GetProperty("t").GetString());
+            Assert.All(Read("home.json").EnumerateArray(), m => Assert.Equal("home", m.GetProperty("t").GetString()));
+            foreach (var p in Providers.All)
+            {
+                var space = Read($"space-{p.Key}.json");
+                Assert.All(space.EnumerateArray(), m => Assert.Equal("space", m.GetProperty("t").GetString()));
+                Assert.Equal(p.Key, space[0].GetProperty("skin").GetProperty("key").GetString());
+                Assert.True(space[space.GetArrayLength() - 1].GetProperty("done").GetBoolean());
+            }
+            Assert.All(Read("show-netflix.json").EnumerateArray(), m => Assert.Equal("show", m.GetProperty("t").GetString()));
+            Assert.All(Read("hold-netflix.json").EnumerateArray(), m => Assert.Equal("hold", m.GetProperty("t").GetString()));
         }
     }
 }

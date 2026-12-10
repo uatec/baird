@@ -7,7 +7,7 @@
 <!-- The phone app as Baird serves it (Baird/Resources/phone-remote.html, phone-app.css, phone-app.js), against fake-ws.js.
      Serve the repo root (python3 -m http.server 8090) and open /tools/phone-preview/?screen=… at 390×844:
        (&scroll=<px> scrolls it; &flourish=1 shows the opening)
-       home · netflix · disney · <any service key> · flourish · netflix-title · disney-brand · disney-dots · netflix-films · reconnect · back · history
+       home · netflix · disney · <any service key> · flourish · netflix-title · disney-brand · disney-dots · netflix-films · reconnect · back · history · hop · disney-bar
      The steps a screen takes and what it saw are written to #preview-log (chromium --dump-dom shows it). -->
 <link rel="stylesheet" href="../../Baird/Resources/phone-app.css">
 <style>
@@ -61,6 +61,36 @@
         history.back(); await sleep(700);
         note(i + " after history.back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
       }
+    },
+    /** Hopping menu words keeps one sub-page: title → page → Netflix → Home is three Backs however many words were tapped. */
+    hop: async () => {
+      await openApp("netflix");
+      const pill = t => [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent.replace("✕ ", "") === t);
+      for (const t of ["Films", "TV Shows", "My List", "Films"]) { pill(t).click(); await sleep(500); }
+      (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      note("0 title over Films: " + state());
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById("show-pane").hidden ? (document.querySelector(".sp-back") || document.body).click() : document.getElementById("back").click();
+        await sleep(600);
+        note(i + " back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
+      }
+    },
+    /** Disney+'s bar: hop Movies → Series; re-tap Series stays; Home returns to the space; Back then leaves. */
+    "disney-bar": async () => {
+      await openApp("disney");
+      const word = t => [...document.querySelectorAll(".sp-menu button")].find(b => b.textContent === t);
+      const on = () => (document.querySelector(".sp-menu .on") || {}).textContent;
+      word("Movies").click(); await sleep(500); word("Series").click(); await sleep(500);
+      note("1 series: " + state() + " on=" + on() + " title=" + (document.querySelector(".sp-title") || {}).textContent);
+      word("Series").click(); await sleep(500);
+      note("2 series re-tap: on=" + on() + " title=" + (document.querySelector(".sp-title") || {}).textContent);
+      word("Home").click(); await sleep(500);
+      note("3 home word: on=" + on() + " title=" + ((document.querySelector(".sp-title") || {}).textContent || "none"));
+      document.querySelector(".sp-back").click(); await sleep(600);
+      note("4 back: " + state());
+      await openApp("disney"); word("Movies").click(); await sleep(500);
+      history.back(); await sleep(600); note("5 history.back from Movies: " + state() + " on=" + on());
+      history.back(); await sleep(600); note("6 history.back: " + state());
     },
     back: async () => {
       await openApp("netflix");
