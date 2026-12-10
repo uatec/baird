@@ -97,6 +97,13 @@ namespace Baird.Services.Remote
     /// <summary>Settings' rows, as the TV's Settings page has them.</summary>
     public sealed record SettingsRequest(int Id, bool Refresh) : RemoteCommand;
 
+    /// <summary>
+    /// A service's space as data: its skin and rows (streamed as <c>space</c> messages with the same id). <paramref name="Scope"/>:
+    /// a menu word's page ("series", "films", "watchlist", "originals", "live", "categories"), a brand tile's or category pill's
+    /// ref, or null for the space's home.
+    /// </summary>
+    public sealed record SpaceRequest(int Id, string Key, string? Scope) : RemoteCommand;
+
     /// <summary>One of Settings' rows used: <paramref name="Op"/> is "ok", "prev" or "next" (OK, ◂, ▸ on the TV).</summary>
     public sealed record SettingCommand(int Id, string Row, string Op, bool Confirmed) : RemoteCommand;
 
@@ -160,7 +167,7 @@ namespace Baird.Services.Remote
         /// <summary>The phone app's requests (answered by the app, not pressed on the TV).</summary>
         public static bool IsAppRequest(RemoteCommand c) =>
             c is SearchRequest or ShowRequest or PlayRequest or ActionRequest or SeasonRequest or NowPlayingRequest or HomeRequest or GuideRequest
-                or ScheduleRequest or RecentRequest or RememberCommand or HoldRequest or SettingsRequest or SettingCommand;
+                or ScheduleRequest or RecentRequest or RememberCommand or HoldRequest or SettingsRequest or SettingCommand or SpaceRequest;
 
         /// <summary>Reads one message from the phone; anything malformed or unknown is null (the hub just ignores it).</summary>
         public static RemoteCommand? Parse(string json)
@@ -222,6 +229,12 @@ namespace Baird.Services.Remote
                         return TryId(root, out var hoid) && TryRef(root, out var horef) ? new HoldRequest(hoid, horef) : null;
                     case "settings":
                         return TryId(root, out var stid) ? new SettingsRequest(stid, root.TryGetProperty("refresh", out var rf) && rf.ValueKind == JsonValueKind.True) : null;
+                    case "space":
+                        {
+                            if (!TryId(root, out var spid) || !TryString(root, "key", 16, out var spkey)) return null;
+                            if (!root.TryGetProperty("scope", out var sp) || sp.ValueKind == JsonValueKind.Null) return new SpaceRequest(spid, spkey, null);
+                            return TryString(root, "scope", MaxRef, out var spscope) ? new SpaceRequest(spid, spkey, spscope) : null;
+                        }
                     case "setting":
                         {
                             if (!TryId(root, out var sgid) || !TryString(root, "row", 32, out var row) || !TryString(root, "op", 8, out var op)

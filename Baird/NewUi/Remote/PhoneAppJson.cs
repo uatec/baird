@@ -120,15 +120,92 @@ namespace Baird.NewUi.Remote
             }
         });
 
-        public static string Home(int id, IReadOnlyList<PhoneRow> rows) => Write(w =>
+        /// <summary>Home's rows, and <paramref name="apps"/>: the services whose spaces the phone opens (its Apps row, first).</summary>
+        public static string Home(int id, IReadOnlyList<PhoneRow> rows, IReadOnlyList<PhoneService> apps) => Write(w =>
         {
             w.WriteString("t", "home");
             w.WriteNumber("id", id);
+            w.WriteStartArray("apps");
+            foreach (var a in apps)
+            {
+                w.WriteStartObject();
+                w.WriteString("key", a.Key);
+                w.WriteString("name", a.Name);
+                w.WriteString("logo", a.Logo);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
             w.WriteStartArray("rows");
             foreach (var r in rows)
             {
                 w.WriteStartObject();
                 w.WriteString("title", r.Title);
+                Items(w, "items", r.Items);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        });
+
+        /// <summary>
+        /// A service's space, streamed under one id: the first message carries the <paramref name="skin"/> (later ones leave it out);
+        /// every message carries the whole of the rows so far (not just what's new: the phone simply redraws) and the hero once
+        /// there's a title to feature (left out until then); the last says done. <c>skin.menu[].scope</c> is null for the space's
+        /// home, "search" for search inside it, else the scope word a space request sends back.
+        /// </summary>
+        public static string Space(int id, bool done, string key, PhoneSkin? skin, IReadOnlyList<PhoneItem>? hero, IReadOnlyList<PhoneSpaceRow> rows) => Write(w =>
+        {
+            w.WriteString("t", "space");
+            w.WriteNumber("id", id);
+            w.WriteBoolean("done", done);
+            w.WriteString("key", key);
+            if (skin != null)
+            {
+                w.WriteStartObject("skin");
+                w.WriteString("key", skin.Key);
+                w.WriteString("name", skin.Name);
+                w.WriteString("ground", skin.Ground);
+                w.WriteString("groundEnd", skin.GroundEnd);
+                w.WriteBoolean("radial", skin.Radial);
+                w.WriteString("accent", skin.Accent);
+                w.WriteString("hero", skin.Hero);
+                w.WriteStartObject("tiles");
+                w.WriteNumber("radius", double.IsFinite(skin.TileRadius) ? skin.TileRadius : 0);
+                w.WriteString("ring", skin.TileRing);
+                w.WriteString("progress", skin.TileProgress);
+                w.WriteBoolean("lift", skin.TileLift);
+                w.WriteBoolean("glow", skin.TileGlow);
+                w.WriteEndObject();
+                w.WriteStartArray("menu");
+                foreach (var m in skin.Menu)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("label", m.Label);
+                    w.WriteString("scope", m.Scope);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteString("eyebrow", skin.Eyebrow);
+                if (skin.Wordmark != null) w.WriteString("wordmark", skin.Wordmark);
+                w.WriteString("logo", skin.Logo);
+                w.WriteStartArray("fonts");
+                foreach (var f in skin.Fonts)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("url", f.Url);
+                    w.WriteString("family", f.Family);
+                    w.WriteNumber("weight", f.Weight);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            if (hero != null) Items(w, "hero", hero);
+            w.WriteStartArray("rows");
+            foreach (var r in rows)
+            {
+                w.WriteStartObject();
+                w.WriteString("title", r.Title);
+                w.WriteString("kind", r.Kind);
                 Items(w, "items", r.Items);
                 w.WriteEndObject();
             }

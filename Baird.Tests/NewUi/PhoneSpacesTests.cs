@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Baird.NewUi.Adapters;
+using Baird.NewUi.Model;
+using Baird.NewUi.Remote;
+using Baird.NewUi.Theme;
+using Baird.Services.Remote;
+using Xunit;
+
+namespace Baird.Tests.NewUi
+{
+    /// <summary>The services' spaces on the phone: Home's Apps, and a space's skin and rows as data (never the TV's screen).</summary>
+    public class PhoneSpacesTests
+    {
+        private sealed class Link : IPhoneLink
+        {
+            public readonly ConcurrentQueue<string> Sent = new();
+            public void Send(string json) => Sent.Enqueue(json);
+            public List<JsonElement> All(string t, int id) =>
+                Sent.Select(s => JsonDocument.Parse(s).RootElement).Where(e => e.GetProperty("t").GetString() == t && e.GetProperty("id").GetInt32() == id).ToList();
+            public JsonElement Last(string t, int id) => All(t, id).Last();
+        }
+
+        private sealed class Player : IPhonePlayer
+        {
+            public int Calls;
+            public string? PlayingId { get { Calls++; return null; } }
+            public Task PlayAsync(HomeCard card, ShowDetails? show = null) { Calls++; return Task.CompletedTask; }
+            public Task WatchAsync(Channel channel) { Calls++; return Task.CompletedTask; }
+            public void LibraryChanged() => Calls++;
+            public Task<CatalogueTitle?> SeriesOfAsync(HomeCard episode) { Calls++; return Task.FromResult<CatalogueTitle?>(null); }
+            public Task ForgetAsync(HomeCard card) { Calls++; return Task.CompletedTask; }
+        }
+
+        private sealed record Rig(PhoneApp App, Link Link, Player Player, PhoneRefs Refs, List<(Provider P, ProviderScope? Scope)> Asked);
+
+        private static HomeCard Seerr(string id, string label) =>
+            new(CardKind.Film, $"tmdb:movie:{id}", label, "2024", "https://image.tmdb.org/t/p/w780/x.jpg", null, "get", "Seerr", PlayVia.None);
+
+        private static readonly HomeCard Watching = new(CardKind.Episode, "s1e2", "Stranger Things", "S1 E2", null, 0.4, null, "Netflix", PlayVia.Browser, "https://netflix/1");
+
+        /// <summary>Netflix's rows as its sources give them: out of the space's order, under the sources' titles.</summary>
+        private static IReadOnlyList<ProviderRow> NetflixRows() => new[]
+        {
+            new ProviderRow("Comedy", new[] { Seerr("5", "Funny") }, ProviderRowKind.Genre),
+            new ProviderRow("Trending on Netflix", new[] { Seerr("1", "Wednesday"), Seerr("2", "Squid Game") }, ProviderRowKind.Trending),
+            new ProviderRow("Continue watching", new[] { Watching }, ProviderRowKind.ContinueWatching),
+            new ProviderRow("Top 10", new[] { Seerr("3", "Adolescence") }, ProviderRowKind.Top10),
+            new ProviderRow("New on Netflix", new[] { Seerr("4", "Fresh") }, ProviderRowKind.New),
+        };
+
+        private static Rig Build(Func<Provider, ProviderScope?, IReadOnlyList<ProviderRow>>? rows = null, bool progress = false)
+        {
+            var w = CatalogueTests.Build();
+            var player = new Player();
+            var refs = new PhoneRefs();
+            var asked = new List<(Provider, ProviderScope?)>();
+            rows ??= (_, _) => NetflixRows();
+            var browse = new PhoneBrowse(
+                HomeRows: () => Task.FromResult<IReadOnlyList<(string, IReadOnlyList<HomeCard>)>>(new List<(string, IReadOnlyList<HomeCard>)>()),
+                SpaceRows: (p, scope, ct, report) =>
+                {
+                    lock (asked) asked.Add((p, scope));
+                    var all = rows(p, scope);
+                    if (progress && report != null)
+                        for (var i = 1; i <= all.Count; i++) report(all.Take(i).ToList());
+                    return Task.FromResult(all);
+                });
+            var app = new PhoneApp(w.Search, w.Shows, null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, refs, null, browse);
+            return new Rig(app, new Link(), player, refs, asked);
+        }
+
+        private static List<string> Titles(JsonElement space) => space.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("title").GetString()!).ToList();
+
+        [Fact]
+        public async Task Home_lists_the_six_apps_in_order()
+        {
+            var rig = Build();
+            await rig.App.HandleAsync(rig.Link, new HomeRequest(1));
+            var apps = rig.Link.Last("home", 1).GetProperty("apps").EnumerateArray().ToList();
+            Assert.Equal(new[] { "netflix", "disney", "iplayer", "itvx", "channel4", "prime" }, apps.Select(a => a.GetProperty("key").GetString()));
+            Assert.Equal("Disney+", apps[1].GetProperty("name").GetString());
+            Assert.Equal("provider/disney/logo.png", apps[1].GetProperty("logo").GetString());
+        }
+
+        [Fact]
+        public void A_space_request_is_read_with_or_without_a_scope()
+        {
+            Assert.Equal(new SpaceRequest(3, "netflix", "films"), RemoteProtocol.Parse("{\"t\":\"space\",\"id\":3,\"key\":\"netflix\",\"scope\":\"films\"}"));
+            Assert.Equal(new SpaceRequest(4, "disney", null), RemoteProtocol.Parse("{\"t\":\"space\",\"id\":4,\"key\":\"disney\"}"));
+            Assert.Null(RemoteProtocol.Parse("{\"t\":\"space\",\"id\":4}"));
+            Assert.True(RemoteProtocol.IsAppRequest(new SpaceRequest(1, "netflix", null)));
+        }
+
+        [Fact]
+        public async Task Space_sends_skin_first_then_rows_then_done()
+        {
+            var rig = Build(progress: true);
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(7, "netflix", null));
+            var all = rig.Link.All("space", 7);
+            Assert.True(all.Count >= 3);
+            var skin = all[0].GetProperty("skin");
+            Assert.Equal("netflix", skin.GetProperty("key").GetString());
+            Assert.Equal("#E50914", skin.GetProperty("accent").GetString());
+            Assert.Equal("#141414", skin.GetProperty("ground").GetString());
+            Assert.Equal("fullBleed", skin.GetProperty("hero").GetString());
+            Assert.Equal(ProviderSkins.For(Providers.ByKey("netflix")!).Menu.Select(m => m.Label), skin.GetProperty("menu").EnumerateArray().Select(m => m.GetProperty("label").GetString()));
+            Assert.Equal(new string?[] { null, "series", "films", "watchlist" }, skin.GetProperty("menu").EnumerateArray().Select(m => m.GetProperty("scope").GetString()));
+            Assert.Equal("provider/netflix/wordmark.png", skin.GetProperty("wordmark").GetString());
+            Assert.Equal("provider/netflix/logo.png", skin.GetProperty("logo").GetString());
+            Assert.Contains(skin.GetProperty("fonts").EnumerateArray(), f => f.GetProperty("url").GetString() == "provider/netflix/title-bold.ttf" && f.GetProperty("weight").GetInt32() == 700);
+            Assert.All(all.Skip(1), m => Assert.False(m.TryGetProperty("skin", out _)));
+            Assert.All(all.Take(all.Count - 1), m => Assert.False(m.GetProperty("done").GetBoolean()));
+            Assert.True(all[^1].GetProperty("done").GetBoolean());
+            Assert.Equal("netflix", all[^1].GetProperty("key").GetString());
+        }
+
+        [Fact]
+        public async Task A_space_without_a_typeface_or_wordmark_lists_the_app_font()
+        {
+            var rig = Build((_, _) => Array.Empty<ProviderRow>());
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "channel4", null));
+            var skin = rig.Link.All("space", 1)[0].GetProperty("skin");
+            Assert.False(skin.TryGetProperty("wordmark", out _));
+            var font = Assert.Single(skin.GetProperty("fonts").EnumerateArray());
+            Assert.Equal("provider/channel4/body.ttf", font.GetProperty("url").GetString());
+            Assert.Equal("Instrument Sans", font.GetProperty("family").GetString());
+        }
+
+        [Fact]
+        public async Task Space_rows_use_the_skins_names_and_order()
+        {
+            var rig = Build();
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "netflix", null));
+            var last = rig.Link.Last("space", 1);
+            Assert.Equal(new[] { "Continue Watching", "Top 10 TV Shows in the UK Today", "Trending Now", "New Releases", "Comedy" }, Titles(last));
+            Assert.Equal(new[] { "continueWatching", "top10", "trending", "new", "genre" },
+                last.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("kind").GetString()));
+            // The hero: the trending row's titles.
+            Assert.Equal(new[] { "Wednesday", "Squid Game" }, last.GetProperty("hero").EnumerateArray().Select(h => h.GetProperty("title").GetString()));
+        }
+
+        [Fact]
+        public async Task Space_items_carry_the_provider_and_no_get_badge()
+        {
+            var rig = Build();
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "netflix", null));
+            var items = rig.Link.Last("space", 1).GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("items").EnumerateArray()).ToList();
+            Assert.NotEmpty(items);
+            Assert.All(items, i => Assert.NotEqual("get", i.GetProperty("badge").GetString()));
+            var wednesday = items.First(i => i.GetProperty("title").GetString() == "Wednesday").GetProperty("ref").GetString()!;
+            Assert.True(rig.Refs.TryGet<PhoneApp.TitleRef>(wednesday, out var t));
+            Assert.Equal("Netflix", t.Title.PreferService);
+            Assert.Equal("get", t.Card.Badge); // the card itself still says it can be requested (its page offers that)
+        }
+
+        [Fact]
+        public async Task Space_scope_menu_word_asks_for_that_scope()
+        {
+            var rig = Build();
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "netflix", "films"));
+            var netflix = Providers.ByKey("netflix")!;
+            var (p, scope) = Assert.Single(rig.Asked);
+            Assert.Equal(netflix, p);
+            Assert.Equal(ProviderScope.For(MenuTarget.Films, netflix), scope);
+            Assert.True(rig.Link.Last("space", 1).GetProperty("done").GetBoolean());
+        }
+
+        [Fact]
+        public async Task Space_scope_brand_ref_asks_for_the_brand()
+        {
+            var disney = Providers.ByKey("disney")!;
+            var rig = Build((p, scope) => scope != null ? Array.Empty<ProviderRow>() : new[]
+            {
+                new ProviderRow("Brands", BrandTilesSource.Brands.Select(b => new HomeCard(CardKind.Brand, b.Scope.Key, b.Name, null, null, null, null, p.Service, PlayVia.None)).ToList(), ProviderRowKind.BrandTiles),
+                new ProviderRow("Trending on Disney+", new[] { Seerr("9", "Andor") }, ProviderRowKind.Trending),
+            });
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "disney", null));
+            var brands = rig.Link.Last("space", 1).GetProperty("rows")[0];
+            Assert.Equal("brandTiles", brands.GetProperty("kind").GetString());
+            var pixar = brands.GetProperty("items").EnumerateArray().First(i => i.GetProperty("title").GetString() == "Pixar");
+            Assert.Equal("brand", pixar.GetProperty("kind").GetString());
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(2, "disney", pixar.GetProperty("ref").GetString()));
+            Assert.Equal(BrandTilesSource.Brands.First(b => b.Name == "Pixar").Scope, rig.Asked[^1].Scope);
+            Assert.True(rig.Link.Last("space", 2).GetProperty("done").GetBoolean());
+        }
+
+        [Fact]
+        public async Task Space_scope_ref_that_expired_says_out_of_date()
+        {
+            var rig = Build();
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "disney", "0123456789abcdef"));
+            var done = rig.Link.Last("done", 1);
+            Assert.False(done.GetProperty("ok").GetBoolean());
+            Assert.Equal(PhoneApp.OutOfDate, done.GetProperty("message").GetString());
+            Assert.Empty(rig.Asked);
+        }
+
+        [Fact]
+        public async Task Space_with_no_rows_finishes_with_an_empty_list()
+        {
+            var rig = Build((_, _) => Array.Empty<ProviderRow>());
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "itvx", null));
+            var last = rig.Link.Last("space", 1);
+            Assert.True(last.GetProperty("done").GetBoolean());
+            Assert.Equal(0, last.GetProperty("rows").GetArrayLength());
+        }
+
+        [Fact]
+        public async Task Unknown_space_key_fails_politely()
+        {
+            var rig = Build();
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "hbo", null));
+            Assert.False(rig.Link.Last("done", 1).GetProperty("ok").GetBoolean());
+            Assert.Empty(rig.Asked);
+        }
+
+        [Fact]
+        public async Task Opening_a_space_never_touches_the_tv()
+        {
+            var rig = Build(progress: true);
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(1, "netflix", null));
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(2, "netflix", "watchlist"));
+            Assert.Equal(0, rig.Player.Calls);
+        }
+    }
+}

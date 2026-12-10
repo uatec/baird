@@ -521,14 +521,16 @@ namespace Baird.NewUi
                 var phonePlayer = new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run()));
                 // Now playing: what plays and what the TV already holds around it (never fetched); mpv can change audio track, a browser service can't.
                 var nowPlaying = new ShellNowPlaying(_ctx, () => router.ActiveBrowser == null, () => guideData.Held);
-                // Its Home, Guide and Settings tabs: Home's rows as the TV's Home holds them, the guide as the TV's guide loads it, Settings' shared rows.
+                // Its Home, Guide and Settings tabs: Home's rows as the TV's Home holds them, the guide as the TV's guide loads it, Settings' shared rows;
+                // and a service's space, from the TV's own provider rows (the same caches: no calls the TV's space wouldn't make).
                 var browse = new PhoneBrowse(
                     HomeRows: () => Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<(string Title, IReadOnlyList<Model.HomeCard> Cards)>)
                         ((_shell?.PlaceScreen(Place.Home) as HomeScreen)?.CurrentRows().Select(r => (r.Title, r.Cards)).ToList()
                          ?? new List<(string, IReadOnlyList<Model.HomeCard>)>())).GetTask(),
                     Guide: guideData.LoadAsync,
                     Settings: () => settings.Value,
-                    OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask());
+                    OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask(),
+                    SpaceRows: _ctx.Providers is { } providers ? providers.RowsAsync : null);
                 var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse);
                 _phoneNowPlaying = (nowPlaying, phoneApp);
                 // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.

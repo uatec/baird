@@ -100,6 +100,7 @@ namespace Baird.NewUi.Remote
                     case HoldRequest hr: await HoldAsync(link, hr).ConfigureAwait(false); break;
                     case SettingsRequest st: await SettingsAsync(link, st.Id, st.Refresh).ConfigureAwait(false); break;
                     case SettingCommand sg: await SettingAsync(link, sg).ConfigureAwait(false); break;
+                    case SpaceRequest sp: await SpaceAsync(link, sp).ConfigureAwait(false); break;
                 }
             }
             catch (ShowLoadTimeoutException ex) { Send(link, IdOf(request), new Outcome(false, $"{ex.Message} — try again.")); }
@@ -125,6 +126,7 @@ namespace Baird.NewUi.Remote
             HoldRequest hr => hr.Id,
             SettingsRequest st => st.Id,
             SettingCommand sg => sg.Id,
+            SpaceRequest sp => sp.Id,
             _ => 0,
         };
 

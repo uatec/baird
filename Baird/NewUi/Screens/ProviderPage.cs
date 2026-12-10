@@ -224,13 +224,26 @@ namespace Baird.NewUi.Screens
         /// <summary>The title a brand tile or category pill's hero features, with its row's eyebrow; null if no row has titles.</summary>
         private (HomeCard Card, string Eyebrow)? Featured()
         {
+            var rows = _browser.CurrentRows();
+            return Featured(rows.Select(r => (_kindOf.GetValueOrDefault(r.Title, ProviderRowKind.Genre), r.Cards)).ToList(), 1) is { } f
+                ? (f.Titles[0], rows[f.Row].Eyebrow) : null;
+        }
+
+        /// <summary>
+        /// What a space features (the TV's hero over a brand tile or category pill, the phone's hero): the first
+        /// <paramref name="count"/> titles of its trending row, else of the first row with titles, and which row that is; null if
+        /// no row has titles. Brand tiles, category pills and channels aren't titles.
+        /// </summary>
+        public static (int Row, IReadOnlyList<HomeCard> Titles)? Featured(IReadOnlyList<(ProviderRowKind Kind, IReadOnlyList<HomeCard> Cards)> rows, int count)
+        {
             static bool IsTitle(HomeCard c) => c.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel);
-            (HomeCard, string)? first = null;
-            foreach (var row in _browser.CurrentRows())
+            (int, IReadOnlyList<HomeCard>)? first = null;
+            for (var i = 0; i < rows.Count; i++)
             {
-                if (row.Cards.FirstOrDefault(IsTitle) is not { } title) continue;
-                if (_kindOf.GetValueOrDefault(row.Title, ProviderRowKind.Genre) == ProviderRowKind.Trending) return (title, row.Eyebrow);
-                first ??= (title, row.Eyebrow);
+                var titles = rows[i].Cards.Where(IsTitle).Take(count).ToList();
+                if (titles.Count == 0) continue;
+                if (rows[i].Kind == ProviderRowKind.Trending) return (i, titles);
+                first ??= (i, titles);
             }
             return first;
         }
@@ -329,17 +342,33 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
         {
-            int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
             _kindOf.Clear();
             var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
-            IEnumerable<ProviderRow> ordered = MenuPage ? rows : rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind)); // a stable sort: same-kind rows (genres) keep their order
-            foreach (var r in ordered)
+            foreach (var r in Arrange(_skin, rows, MenuPage))
             {
-                var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
-                if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
+                _kindOf[r.Title] = r.Kind;
                 var shape = r.Kind switch { ProviderRowKind.Top10 => CardShape.Ranked, ProviderRowKind.CategoryPills => CardShape.Pill, _ => CardShape.Wide };
                 var cards = r.Kind == ProviderRowKind.CategoryPills ? r.Cards.Select(c => c with { Badge = c.Id == _category ? "selected" : null }).ToList() : r.Cards;
-                shown.Add((title, title, shape, cards));
+                shown.Add((r.Title, r.Title, shape, cards));
+            }
+            return shown;
+        }
+
+        /// <summary>
+        /// A space's rows in its order and under its names (the TV's and the phone's): kinds it doesn't list are left out, same-kind
+        /// rows (genres) keep their order; on a menu word's page (<paramref name="menuPage"/>) every row stays, in its sources' order.
+        /// Genre rows keep their own titles; of two rows under one name, the first.
+        /// </summary>
+        public static IReadOnlyList<ProviderRow> Arrange(ProviderSkin skin, IReadOnlyList<ProviderRow> rows, bool menuPage)
+        {
+            int Rank(ProviderRowKind k) { for (var i = 0; i < skin.RowOrder.Count; i++) if (skin.RowOrder[i] == k) return i; return int.MaxValue; }
+            IEnumerable<ProviderRow> ordered = menuPage ? rows : rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind)); // a stable sort
+            var seen = new HashSet<string>();
+            var shown = new List<ProviderRow>();
+            foreach (var r in ordered)
+            {
+                var title = r.Kind != ProviderRowKind.Genre && skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
+                if (seen.Add(title)) shown.Add(r with { Title = title });
             }
             return shown;
         }

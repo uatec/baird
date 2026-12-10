@@ -2,23 +2,27 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Model;
 using Baird.NewUi.Screens;
+using Baird.NewUi.Theme;
 using Baird.Services.Remote;
 
 namespace Baird.NewUi.Remote
 {
     /// <summary>
     /// Where the phone's Home, Guide and Settings tabs read from: Home's rows as the TV's Home holds them, the guide (loaded as the TV's
-    /// guide loads it), and Settings' shared model with a way onto the UI thread to use it. Any may be null (that tab says it isn't there).
+    /// guide loads it), Settings' shared model with a way onto the UI thread to use it, and a service's space's rows (the TV's
+    /// <see cref="ProviderData"/>, its caches and all). Any may be null (that tab says it isn't there).
     /// </summary>
     public sealed record PhoneBrowse(
         Func<Task<IReadOnlyList<(string Title, IReadOnlyList<HomeCard> Cards)>>>? HomeRows = null,
         Func<DateTimeOffset, Task<GuideModel>>? Guide = null,
         Func<SettingsModel>? Settings = null,
-        Func<Func<object?>, Task<object?>>? OnUi = null);
+        Func<Func<object?>, Task<object?>>? OnUi = null,
+        Func<Provider, ProviderScope?, CancellationToken, Action<IReadOnlyList<ProviderRow>>?, Task<IReadOnlyList<ProviderRow>>>? SpaceRows = null);
 
     /// <summary>A row of the phone's Home.</summary>
     public sealed record PhoneRow(string Title, IReadOnlyList<PhoneItem> Items);
@@ -34,7 +38,7 @@ namespace Baird.NewUi.Remote
 
     public sealed partial class PhoneApp
     {
-        /// <summary>The rows Home shows on the TV that the phone leaves out (Apps opens spaces on the TV, which browsing must not do).</summary>
+        /// <summary>The rows Home shows on the TV that the phone leaves out (Apps opens spaces on the TV, which browsing must not do: the phone gets <c>apps</c> instead).</summary>
         private static readonly HashSet<string> NotOnPhoneHome = new() { "Apps" };
         private const string ContinueWatching = "Continue watching";
         private const int ScheduleLength = 30;
@@ -47,21 +51,27 @@ namespace Baird.NewUi.Remote
             var now = _now();
             var list = rows.Where(x => !NotOnPhoneHome.Contains(x.Title) && x.Cards.Count > 0)
                 .Select(x => new PhoneRow(x.Title, x.Cards.Select(c => HomeItem(c, x.Title == ContinueWatching, now)).ToList())).ToList();
-            link.Send(PhoneAppJson.Home(r.Id, list));
+            link.Send(PhoneAppJson.Home(r.Id, list, Apps));
         }
 
-        /// <summary>A Home card as a result; a channel keeps its programme (for its hold menu), Continue watching's can be forgotten.</summary>
-        private PhoneItem HomeItem(HomeCard c, bool upNext, DateTimeOffset now)
+        /// <summary>
+        /// A Home card as a result; a channel keeps its programme (for its hold menu), Continue watching's can be forgotten. Inside a
+        /// <paramref name="space"/> (a service's page) a title prefers that service's copy (as the TV's space opens it), keeps a ref of
+        /// its own, and no tile has a badge (no "get", no download status: the TV's space shows none either).
+        /// </summary>
+        private PhoneItem HomeItem(HomeCard c, bool upNext, DateTimeOffset now, Provider? space = null)
         {
+            var badge = space == null ? c.Badge : null;
             if (c.Kind == CardKind.Channel && c.Channel is { } channel)
             {
                 RememberProgramme(channel, c.Programme);
-                return new(ChannelRef(channel), "channel", c.Label, c.Programme?.Title ?? c.Sublabel, c.Badge, c.Progress, c.ImageUrl != null || channel.LogoUrl != null, true);
+                return new(ChannelRef(channel), "channel", c.Label, c.Programme?.Title ?? c.Sublabel, badge, c.Progress, c.ImageUrl != null || channel.LogoUrl != null, true);
             }
             var t = ShowData.FromCard(c);
+            if (space != null) t = (t with { PreferService = space.Service }).Preferring();
             var kind = t.Kind switch { TitleKind.Series => "series", TitleKind.Episode => "episode", _ => "film" };
-            var key = (upNext ? "upnext:" : "title:") + CatalogueSearch.IdentityOf(t);
-            return new(_refs.Add(new TitleRef(t, c, upNext), key), kind, c.Label, c.Sublabel, c.Badge, c.Progress, c.ImageUrl != null, false);
+            var key = (space != null ? $"space:{space.Key}:" : "") + (upNext ? "upnext:" : "title:") + CatalogueSearch.IdentityOf(t);
+            return new(_refs.Add(new TitleRef(t, c, upNext), key), kind, c.Label, c.Sublabel, badge, c.Progress, c.ImageUrl != null, false);
         }
 
         // ------------------------------------------------------------------ guide
