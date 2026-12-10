@@ -99,8 +99,97 @@ namespace Baird.Tests.NewUi
             Assert.DoesNotContain("Hold OK", texts);
             Assert.DoesNotContain("Play on Sonos", texts);
         }
+
+        private static Control Named(Control c, string name) => c.GetVisualDescendants().OfType<Control>().First(x => x.Name == name);
+
+        private static bool Shown(Control card, Control part) => part.GetSelfAndVisualAncestors().TakeWhile(v => v != card).All(v => v.IsVisible);
+
+        [AvaloniaFact]
+        public void Connecting_says_so_and_pulses_instead_of_the_equaliser()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon, playingOn: null, connecting: true); // still on the TV, handing over
+            var texts = Texts(card);
+            Assert.Contains("Connecting to Sonos…", texts);
+            Assert.DoesNotContain("● Playing on Sonos", texts);
+            var pill = Named(card, "playingOn");
+            Assert.True(pill.Classes.Contains("pulse"));
+            Assert.False(Shown(card, Named(card, "equaliser")));
+
+            card.Update(Radio, null, Noon, playingOn: "Sonos");                // the Sonos is playing
+            Assert.Contains("● Playing on Sonos", Texts(card));
+            Assert.DoesNotContain("Connecting to Sonos…", Texts(card));
+            Assert.False(pill.Classes.Contains("pulse"));
+            Assert.True(Shown(card, Named(card, "equaliser")));
+        }
+
+        [AvaloniaFact]
+        public void The_equaliser_moves_while_playing_and_stops_when_paused()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon);                       // on the TV
+            var eq = Named(card, "equaliser");
+            Assert.True(Shown(card, eq));
+            Assert.True(eq.Classes.Contains("playing"));
+
+            card.Update(Radio, null, Noon, playingOn: "Sonos", playing: false); // paused
+            Assert.True(Shown(card, eq));
+            Assert.False(eq.Classes.Contains("playing"));
+
+            card.Update(null, null, Noon);                        // hidden: nothing animates behind
+            Assert.False(eq.Classes.Contains("playing"));
+        }
+
+        [AvaloniaFact]
+        public void The_equaliser_and_the_drift_really_move()
+        {
+            var card = new RadioCard(lite: false);
+            new Window { Width = 1920, Height = 1080, Content = card }.Show();
+            card.Update(Radio, null, Noon);
+            var bar = (Avalonia.Media.ScaleTransform)((Control)((Panel)Named(card, "equaliser")).Children[0]).RenderTransform!;
+            var drift = (Avalonia.Media.TranslateTransform)Named(card, "logo").RenderTransform!;
+            var heights = new System.Collections.Generic.HashSet<double>();
+            for (var i = 0; i < 40; i++)
+            {
+                System.Threading.Thread.Sleep(15);
+                Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                heights.Add(Math.Round(bar.ScaleY, 3));
+            }
+            Assert.True(heights.Count > 3, $"bar heights seen: {string.Join(", ", heights)}");
+            Assert.NotEqual(0, drift.X + drift.Y);
+
+            card.Update(Radio, null, Noon, playingOn: "Sonos", playing: false); // paused: still, low
+            Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.3, bar.ScaleY, 3);
+        }
+
+        [AvaloniaFact]
+        public void The_logo_drifts_except_in_lite_motion_or_compact()
+        {
+            var card = new RadioCard(lite: false);
+            card.Update(Radio, null, Noon);
+            var logo = Named(card, "logo");
+            Assert.True(logo.Classes.Contains("drift"));
+            card.SetCompact(true);
+            Assert.False(logo.Classes.Contains("drift"));
+            card.SetCompact(false);
+            Assert.True(logo.Classes.Contains("drift"));
+            card.Update(null, null, Noon);
+            Assert.False(logo.Classes.Contains("drift"));
+
+            var lite = new RadioCard(lite: true);                 // a weak GPU: the equaliser only
+            lite.Update(Radio, null, Noon, connecting: true);
+            Assert.False(Named(lite, "logo").Classes.Contains("drift"));
+            Assert.False(Named(lite, "playingOn").Classes.Contains("pulse"));
+            Assert.Contains("Connecting to Sonos…", Texts(lite));
+            lite.Update(Radio, null, Noon);
+            Assert.True(Named(lite, "equaliser").Classes.Contains("playing"));
+        }
     }
 }
+
 
 namespace Baird.Tests.NewUi
 {

@@ -27,6 +27,7 @@ namespace Baird.NewUi.Remote
     /// <param name="Remaining">On demand: how long is left to play; null when the length isn't known (or live).</param>
     /// <param name="BehindLive">Live: how far behind live the picture is (counting a pause); zero otherwise.</param>
     /// <param name="ListenOn">The hold-OK menu's switch, "Play on Sonos" or "Play on TV"; null when it isn't offered.</param>
+    /// <param name="SonosConnecting">The Sonos has the stream but isn't playing it yet (the TV may still be).</param>
     public sealed record NowPlayingSnapshot(
         string Kind,
         HomeCard Current,
@@ -40,7 +41,8 @@ namespace Baird.NewUi.Remote
         string? AudioLabel,
         TimeSpan? Remaining,
         TimeSpan BehindLive,
-        string? ListenOn = null)
+        string? ListenOn = null,
+        bool SonosConnecting = false)
     {
         public bool IsLive => Kind == "live";
     }

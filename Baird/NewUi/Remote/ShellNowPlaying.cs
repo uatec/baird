@@ -57,13 +57,13 @@ namespace Baird.NewUi.Remote
         private void SwitchOutput()
         {
             var p = _ctx.Playback;
-            if (p.Output == Playback.AudioOutput.Sonos) p.ListenOnTv();
+            if (p.CanListenOnTv) p.ListenOnTv();
             else if (p.CanListenOnSonos) _ = p.ListenOnSonosAsync();
         }
 
         /// <summary>The Listen on button's words, as the TV's hold-OK menu has them; null when it doesn't offer one.</summary>
         private static string? ListenOn(Playback.PlaybackController p) =>
-            p.Output == Playback.AudioOutput.Sonos ? Playback.SonosWords.PlayOnTv : p.CanListenOnSonos ? Playback.SonosWords.PlayOnSonos : null;
+            p.CanListenOnTv ? Playback.SonosWords.PlayOnTv : p.CanListenOnSonos ? Playback.SonosWords.PlayOnSonos : null;
         public IReadOnlyList<HomeCard>? HeldUpNext => _ctx.Home.LastUpNext;
         public IReadOnlyList<HomeCard>? HeldWatchlist => _ctx.Home.LastWatchlist;
         public bool Autoplay => _ctx.Autoplay;
@@ -99,7 +99,8 @@ namespace Baird.NewUi.Remote
             // On the Sonos mpv is stopped: no subtitles or audio tracks to offer (as the TV's hold-OK menu).
             var tv = p.Output == Playback.AudioOutput.Tv;
             return new NowPlayingSnapshot(cur.Kind, card, _ctx.Following, held.Show, programme, held.NextOnChannel, held.OnNowElsewhere,
-                tv ? p.SubtitlesOn : null, tv && _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero, ListenOn(p));
+                tv ? p.SubtitlesOn : null, tv && _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero, ListenOn(p),
+                p.SonosConnecting);
         }
 
         /// <summary>The show page and guide lists for what plays, worked out again only when the item, its sources or the minute change.</summary>

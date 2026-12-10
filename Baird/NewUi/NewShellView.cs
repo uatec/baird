@@ -260,7 +260,8 @@ namespace Baird.NewUi
                 playback.Current is { Kind: "live", Channel: { } rc } && playback.IsAudioOnly && !playback.IsLoading && playback.Failure == null ? rc : null,
                 _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle,
                 playingOn: playback.Output == AudioOutput.Sonos ? SonosWords.Name : null,
-                hint: playback.Output == AudioOutput.Sonos ? SonosWords.PlayOnTv : playback.CanListenOnSonos ? SonosWords.PlayOnSonos : null);
+                hint: playback.CanListenOnTv ? SonosWords.PlayOnTv : playback.CanListenOnSonos ? SonosWords.PlayOnSonos : null,
+                playing: !playback.IsPaused, connecting: playback.SonosConnecting);
             playback.Notice += m => _ctx.Toast(m);
             // The Sonos, looked for in the background (never holding up startup) until found, and again when a radio station starts:
             // until then no Sonos options show.

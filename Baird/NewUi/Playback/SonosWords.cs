@@ -13,6 +13,8 @@ namespace Baird.NewUi.Playback
         public const string PlayOnTv = "Play on TV";
         /// <summary>The radio screen's pill.</summary>
         public const string PlayingOnSonos = "Playing on Sonos";
+        /// <summary>The radio screen's pill while the Sonos is starting (the TV plays on meanwhile).</summary>
+        public const string Connecting = "Connecting to Sonos…";
         public const string NotAnswering = "Sonos isn't answering";
         public const string Stopped = "Sonos stopped";
     }

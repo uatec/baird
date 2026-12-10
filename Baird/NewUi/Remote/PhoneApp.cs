@@ -396,7 +396,10 @@ namespace Baird.NewUi.Remote
             if (s.IsLive)
             {
                 var channel = card.Channel;
-                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, channel != null ? LiveSubtitle(channel) : null,
+                // Not "playing" on the Sonos until it is: the subtitle says it's connecting.
+                var line = channel != null ? LiveSubtitle(channel) : null;
+                if (s.SonosConnecting) line = line == null ? Playback.SonosWords.Connecting : $"{line} · {Playback.SonosWords.Connecting}";
+                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, line,
                     Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name,
                     ListenOn: s.ListenOn);
             }

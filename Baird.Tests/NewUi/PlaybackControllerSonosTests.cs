@@ -32,7 +32,11 @@ namespace Baird.Tests.NewUi
             public Task<bool> StopAsync(CancellationToken ct = default) { Calls.Add("stop"); return Task.FromResult(Answers); }
             public Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default) { Calls.Add("state"); return Task.FromResult(Reports ?? (SonosState.Playing, LastUri)); }
             public Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default) { Calls.Add($"vol {delta}"); return Task.FromResult(Answers); }
-            public Task<bool> ToggleMuteAsync(CancellationToken ct = default) { Calls.Add("mute"); return Task.FromResult(Answers); }
+            public Task<bool> ToggleMuteAsync(CancellationToken ct = default) { Calls.Add("mute"); if (Answers) Muted = !Muted; return Task.FromResult(Answers); }
+            /// <summary>The speaker's mute, as set by Baird or the viewer.</summary>
+            public bool Muted;
+            public Task<bool?> GetMuteAsync(CancellationToken ct = default) { Calls.Add("getmute"); return Task.FromResult<bool?>(Answers ? Muted : null); }
+            public Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default) { Calls.Add(muted ? "mute on" : "mute off"); if (Answers) Muted = muted; return Task.FromResult(Answers); }
         }
 
         private static readonly TimeSpan PastDebounce = PlaybackController.TuneDebounce + TimeSpan.FromMilliseconds(1);
@@ -70,7 +74,7 @@ namespace Baird.Tests.NewUi
 
             await c.ListenOnSonosAsync();
 
-            Assert.Equal(new[] { "play http://tvh/sonos/701 Radio 701" }, s.Calls);
+            Assert.Equal(new[] { "play http://tvh/sonos/701 Radio 701", "state" }, s.Calls); // taken, then asked whether it plays yet
             Assert.Contains("stop", e.Calls);
             Assert.Equal(AudioOutput.Sonos, c.Output);
             Assert.True(c.IsAudioOnly);
@@ -109,7 +113,7 @@ namespace Baird.Tests.NewUi
             c.PlayLive(Radio("703")); // flicking: only the one rested on goes to the speaker
             t.Advance(PastDebounce);
 
-            Assert.Equal(new[] { "play http://tvh/sonos/703 Radio 703" }, s.Calls);
+            Assert.Equal(new[] { "play http://tvh/sonos/703 Radio 703", "state" }, s.Calls);
             Assert.Empty(e.Plays);
             Assert.Equal(AudioOutput.Sonos, c.Output);
             Assert.Equal("r703", c.Current!.ItemId);
@@ -165,17 +169,18 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public async Task Pause_pauses_the_speaker()
+        public async Task Pause_mutes_the_speaker_and_play_unmutes_it_at_once()
         {
             var (c, e, _, s, _, _) = await OnSonos();
 
             c.TogglePause();
-            Assert.Equal(new[] { "pause" }, s.Calls);
+            // A Sonos's own pause drops a live stream (Play then reconnects and buffers): the stream keeps running, muted.
+            Assert.Equal(new[] { "getmute", "mute on" }, s.Calls);
             Assert.True(c.IsPaused);
             Assert.Equal(PlaybackState.Paused, c.State);
 
             c.TogglePause();
-            Assert.Equal(new[] { "pause", "resume" }, s.Calls);
+            Assert.Equal(new[] { "getmute", "mute on", "mute off" }, s.Calls); // no Play: nothing to reconnect
             Assert.False(c.IsPaused);
             Assert.Equal(PlaybackState.Playing, c.State);
             Assert.Empty(e.Calls);
@@ -302,6 +307,9 @@ namespace Baird.Tests.NewUi
             }
             public Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default) => Call($"vol {delta}");
             public Task<bool> ToggleMuteAsync(CancellationToken ct = default) => Call("mute");
+            /// <summary>Answers at once: not muted.</summary>
+            public Task<bool?> GetMuteAsync(CancellationToken ct = default) { Calls.Add("getmute"); return Task.FromResult<bool?>(false); }
+            public Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default) => Call(muted ? "mute on" : "mute off");
         }
 
         private static (PlaybackController C, FakeEngine E, FakeTimers T, SlowSpeaker S, List<string> Notices) BuildSlow()
@@ -366,7 +374,7 @@ namespace Baird.Tests.NewUi
 
             s.Answer(true); await first; await second;
 
-            Assert.Equal(new[] { "play Radio 701" }, s.Calls);
+            Assert.Equal(new[] { "play Radio 701", "state" }, s.Calls);
             Assert.Equal(AudioOutput.Sonos, c.Output);
         }
 
@@ -394,7 +402,7 @@ namespace Baird.Tests.NewUi
             s.Answer(true);
             s.Answer(true);
 
-            Assert.Equal(new[] { "play Radio 702", "play Radio 703" }, s.Calls);
+            Assert.Equal(new[] { "play Radio 702", "play Radio 703", "state" }, s.Calls);
             Assert.Equal(AudioOutput.Sonos, c.Output);
             Assert.Equal("r703", c.Current!.ItemId);
             Assert.Empty(e.Plays);
@@ -512,7 +520,7 @@ namespace Baird.Tests.NewUi
             s.Answer(true);                            // the resume
             await poll;
 
-            Assert.Equal(new[] { "pause", "state", "resume" }, s.Calls);
+            Assert.Equal(new[] { "getmute", "mute on", "state", "mute off" }, s.Calls);
             Assert.Equal(AudioOutput.Sonos, c.Output);
             Assert.NotNull(c.Current);
             Assert.False(c.IsPaused);
@@ -561,6 +569,281 @@ namespace Baird.Tests.NewUi
 
             Assert.Equal(new[] { "play Radio 702", "vol 2", "stop" }, s.Calls); // …and is stopped again
             Assert.Equal(AudioOutput.Tv, c.Output);
+        }
+
+        // ---- Connecting: the TV plays on until the Sonos says PLAYING ----------------------------------------------------
+
+        private static readonly TimeSpan Poll = PlaybackController.SonosConnectPoll;
+
+        /// <summary>A radio station playing on the TV, the Sonos set up but not yet playing whatever it's given.</summary>
+        private static (PlaybackController C, FakeEngine E, FakeTimers T, FakeSpeaker S, List<(string, TimeSpan)> Saved, List<string> Notices) OnTvSlowToStart()
+        {
+            var b = Build();
+            b.C.PlayLive(Radio("701")); b.T.Advance(PastDebounce); b.E.IsAudioOnly = true; b.E.Loaded();
+            b.S.Reports = (SonosState.Transitioning, null);
+            b.E.Calls.Clear(); b.E.Plays.Clear();
+            return b;
+        }
+
+        [Fact]
+        public async Task Handing_over_is_connecting_until_the_sonos_plays_and_the_tv_plays_on_meanwhile()
+        {
+            var (c, e, t, s, _, notices) = OnTvSlowToStart();
+            var changes = 0; c.Changed += () => changes++;
+
+            await c.ListenOnSonosAsync();
+
+            Assert.True(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.DoesNotContain("stop", e.Calls);  // no silent gap: mpv plays until the Sonos does
+            Assert.False(c.CanListenOnSonos);
+            Assert.True(c.CanListenOnTv);            // the way back while it's still connecting
+            Assert.True(changes > 0);
+
+            t.Advance(Poll);
+            Assert.True(c.SonosConnecting);
+            Assert.Equal(2, s.Calls.Count(x => x == "state")); // asked about every half second
+
+            s.Reports = null; // now PLAYING what it was given
+            changes = 0;
+            t.Advance(Poll);
+
+            Assert.False(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.Contains("stop", e.Calls);
+            Assert.True(changes > 0);
+            Assert.Empty(notices);
+        }
+
+        [Fact]
+        public async Task A_sonos_that_never_plays_is_given_up_after_twenty_seconds()
+        {
+            var (c, e, t, s, _, notices) = OnTvSlowToStart();
+            await c.ListenOnSonosAsync();
+
+            t.Advance(Poll);
+            t.Advance(PlaybackController.SonosConnectTimeout);
+
+            Assert.False(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Equal("stop", s.Calls.Last());          // told to stop, in case it starts after all
+            Assert.DoesNotContain("stop", e.Calls);        // the TV never stopped
+            Assert.Equal(new[] { SonosWords.NotAnswering }, notices);
+            Assert.True(c.CanListenOnSonos);
+
+            var polls = s.Calls.Count(x => x == "state");
+            t.Advance(TimeSpan.FromSeconds(5));
+            Assert.Equal(polls, s.Calls.Count(x => x == "state")); // no more asking
+        }
+
+        [Fact]
+        public async Task A_station_change_on_the_sonos_is_connecting_and_falls_back_to_the_tv_if_it_never_plays()
+        {
+            var (c, e, t, s, _, notices) = await OnSonos();
+            s.Reports = (SonosState.Transitioning, null);
+
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+
+            Assert.True(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.False(c.IsLoading);
+
+            t.Advance(PlaybackController.SonosConnectTimeout);
+
+            Assert.False(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Equal("http://tvh/702", e.Plays.Single().Url);
+            Assert.Equal(new[] { SonosWords.NotAnswering }, notices);
+        }
+
+        [Fact]
+        public async Task A_connect_superseded_by_another_play_is_dropped_and_the_speaker_stopped()
+        {
+            var (c, e, t, s, _, notices) = OnTvSlowToStart();
+            await c.ListenOnSonosAsync();
+
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce); e.Loaded(); // on the TV, while the Sonos is still connecting
+
+            Assert.False(c.SonosConnecting);
+            Assert.Contains("stop", s.Calls);
+            s.Reports = null;                                   // the Sonos gets going after all
+            t.Advance(Poll); t.Advance(PlaybackController.SonosConnectTimeout);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Equal("http://tvh/702", e.Plays.Single().Url);
+            Assert.DoesNotContain("stop", e.Calls);
+            Assert.Empty(notices);
+        }
+
+        [Fact]
+        public async Task Play_on_tv_while_connecting_cancels_and_the_tv_carries_on()
+        {
+            var (c, e, t, s, _, notices) = OnTvSlowToStart();
+            await c.ListenOnSonosAsync();
+
+            c.ListenOnTv();
+
+            Assert.False(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Equal("stop", s.Calls.Last());
+            Assert.Empty(e.Plays);                 // it never stopped, so nothing to tune again
+            s.Reports = null;
+            t.Advance(Poll); t.Advance(PlaybackController.SonosConnectTimeout);
+            Assert.Equal(AudioOutput.Tv, c.Output);
+            Assert.Empty(notices);
+        }
+
+        [Fact]
+        public async Task The_watch_poll_does_not_run_while_connecting()
+        {
+            var (c, _, t, s, _, _) = await OnSonos();
+            s.Reports = (SonosState.Transitioning, null);
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+            s.Calls.Clear();
+            s.Reports = (SonosState.Stopped, null);
+
+            await c.CheckSonosAsync();
+
+            Assert.Empty(s.Calls);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.NotNull(c.Current);
+        }
+
+        // ---- Pause on the Sonos is mute ----------------------------------------------------------------------------------
+
+        [Fact]
+        public async Task The_viewers_own_mute_survives_a_pause()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            Assert.True(await c.ToggleSonosMuteAsync()); // the viewer mutes
+            Assert.True(s.Muted);
+            s.Calls.Clear();
+
+            c.TogglePause();
+            c.TogglePause();
+
+            Assert.DoesNotContain("mute on", s.Calls);
+            Assert.DoesNotContain("mute off", s.Calls); // Baird's resume doesn't undo the viewer's mute
+            Assert.True(s.Muted);
+            Assert.False(c.IsPaused);
+        }
+
+        [Fact]
+        public async Task Muting_while_paused_does_not_unpause_and_resume_keeps_it_muted()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            c.TogglePause();
+            Assert.True(s.Muted);
+            s.Calls.Clear();
+
+            Assert.True(await c.ToggleSonosMuteAsync()); // handled: the speaker stays muted, the pause holds it
+
+            Assert.Empty(s.Calls);
+            Assert.True(s.Muted);
+            Assert.True(c.IsPaused);
+
+            c.TogglePause();                              // play: the viewer's mute stays
+            Assert.False(c.IsPaused);
+            Assert.True(s.Muted);
+            Assert.DoesNotContain("mute off", s.Calls);
+        }
+
+        [Fact]
+        public async Task Unmuting_while_paused_does_not_unpause_but_resume_then_unmutes()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            await c.ToggleSonosMuteAsync();               // the viewer mutes
+            c.TogglePause();
+            await c.ToggleSonosMuteAsync();               // and unmutes while paused
+            Assert.True(s.Muted);                         // still paused: silent
+
+            c.TogglePause();
+
+            Assert.False(s.Muted);
+            Assert.Equal("mute off", s.Calls.Last());
+        }
+
+        [Fact]
+        public async Task A_paused_sonos_still_playing_muted_is_not_stopped_elsewhere()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            c.TogglePause();
+            s.Reports = (SonosState.Playing, s.LastUri);
+
+            await c.CheckSonosAsync();
+
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.True(c.IsPaused);
+            Assert.NotNull(c.Current);
+        }
+
+        [Fact]
+        public async Task Ten_minutes_paused_stops_the_speaker_and_play_then_reconnects()
+        {
+            var (c, e, t, s, _, _) = await OnSonos();
+            c.TogglePause();
+            s.Calls.Clear();
+
+            t.Advance(PlaybackController.SonosPausedStopAfter);
+
+            Assert.Equal(new[] { "stop", "mute off" }, s.Calls); // stopped for real, and not left muted for the Sonos app
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.NotNull(c.Current);
+            Assert.True(c.IsPaused);
+
+            s.Calls.Clear();
+            s.Reports = (SonosState.Stopped, null);
+            await c.CheckSonosAsync();                          // stopped by Baird: nothing to watch
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+            Assert.Empty(s.Calls);
+
+            s.Reports = (SonosState.Transitioning, null);
+            c.TogglePause();
+
+            Assert.False(c.IsPaused);
+            Assert.True(c.SonosConnecting);
+            Assert.Contains("play http://tvh/sonos/701 Radio 701", s.Calls);
+            Assert.Empty(e.Plays);
+
+            s.Reports = null;
+            t.Advance(Poll);
+            Assert.False(c.SonosConnecting);
+            Assert.Equal(AudioOutput.Sonos, c.Output);
+        }
+
+        [Fact]
+        public async Task Resuming_within_ten_minutes_keeps_the_stream()
+        {
+            var (c, _, t, s, _, _) = await OnSonos();
+            c.TogglePause();
+            t.Advance(TimeSpan.FromMinutes(5));
+            c.TogglePause();
+            t.Advance(TimeSpan.FromMinutes(6));
+            c.TogglePause();
+            t.Advance(TimeSpan.FromMinutes(6));
+
+            Assert.DoesNotContain("stop", s.Calls);
+        }
+
+        [Fact]
+        public async Task Leaving_or_changing_station_while_paused_unmutes_what_the_pause_muted()
+        {
+            var (c, _, t, s, _, _) = await OnSonos();
+            c.TogglePause();
+            c.PlayLive(Radio("702")); t.Advance(PastDebounce);
+            Assert.False(s.Muted);
+            Assert.False(c.IsPaused);
+            Assert.True(s.Calls.IndexOf("mute off") > s.Calls.IndexOf("play http://tvh/sonos/702 Radio 702")); // the old station never heard again
+
+            var (c2, _, _, s2, _, _) = await OnSonos();
+            c2.TogglePause();
+            c2.ListenOnTv();
+            Assert.False(s2.Muted);
+            Assert.True(s2.Calls.IndexOf("stop") < s2.Calls.IndexOf("mute off"));
+
+            var (c3, _, _, s3, _, _) = await OnSonos();
+            c3.TogglePause();
+            c3.Stop();
+            Assert.False(s3.Muted);
         }
     }
 }

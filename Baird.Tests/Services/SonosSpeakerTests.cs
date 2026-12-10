@@ -112,6 +112,23 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Mute_is_read_and_set()
+        {
+            var http = new FakeSonosHttp { Reply = a => a.Contains("GetMute") ? "<CurrentMute>1</CurrentMute>" : "<x/>" };
+            var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
+
+            Assert.True(await speaker.GetMuteAsync());
+            Assert.True(await speaker.SetMuteAsync(false));
+            Assert.Contains("#SetMute", http.Calls[^1].Action);
+            Assert.Contains("<DesiredMute>0</DesiredMute>", http.Calls[^1].Body);
+            Assert.Contains("RenderingControl", http.Calls[^1].Url);
+
+            var off = new SonosSpeaker("h", "r", new HttpClient(new FakeSonosHttp { Unreachable = true }));
+            Assert.Null(await off.GetMuteAsync());
+            Assert.False(await off.SetMuteAsync(true));
+        }
+
+        [Fact]
         public async Task State_reads_transport_and_uri()
         {
             var http = new FakeSonosHttp
