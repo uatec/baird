@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Baird phone preview</title>
+<!-- The phone app as Baird serves it (Baird/Resources/phone-remote.html, phone-app.css, phone-app.js), against fake-ws.js.
+     Serve the repo root (python3 -m http.server 8090) and open /tools/phone-preview/?screen=… at 390×844:
+       (&scroll=<px> scrolls it; &flourish=1 shows the opening)
+       home · netflix · disney · <any service key> · flourish · netflix-title · disney-brand · disney-dots · netflix-films · reconnect · back · history
+     The steps a screen takes and what it saw are written to #preview-log (chromium --dump-dom shows it). -->
+<link rel="stylesheet" href="../../Baird/Resources/phone-app.css">
+<style>
+  #preview-log { display: none; }
+</style>
+<script src="fake-ws.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  const screen = params.get("screen") || "home";
+  const notes = [];
+  const note = s => { notes.push(s); const p = document.getElementById("preview-log"); if (p) p.textContent = notes.join("\n") + "\n" + JSON.stringify(window.fakeBaird.log); };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(sel, ms) {
+    for (let t = 0; t < (ms || 3000); t += 50) { const e = document.querySelector(sel); if (e && e.offsetParent !== null) return e; await sleep(50); }
+    throw new Error("never appeared: " + sel);
+  }
+  const visible = id => { const e = document.getElementById(id); return !!e && !e.hidden; };
+  const state = () => "space=" + visible("space-pane") + " page=" + visible("show-pane") + " " +
+    (document.querySelector("#space .sp-root, #space") || {}).className + " back=" + (document.getElementById("back") || {}).textContent;
+  try { if (params.get("flourish") !== "1") for (const k of ["netflix", "disney", "iplayer", "itvx", "channel4", "prime"]) sessionStorage.setItem("sp-open-" + k, String(Date.now())); else sessionStorage.clear(); } catch (_) {}
+  try { localStorage.setItem("bairdTab", "home"); } catch (_) {}
+
+  async function openApp(key) { (await waitFor('.app[data-key="' + key + '"]')).click(); await waitFor("#space .sp-row, #space .sp-brands"); await sleep(900); }
+  const screens = {
+    home: async () => {},
+    /** Mid-opening (with &flourish=1): the logo on Netflix's ground. */
+    flourish: async () => { (await waitFor('.app[data-key="netflix"]')).click(); await sleep(450); },
+    "netflix-title": async () => { await openApp("netflix"); (await waitFor("#space .sp-tile")).click(); await sleep(800); },
+    "netflix-films": async () => { await openApp("netflix"); [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent === "Films").click(); await sleep(900); },
+    "disney-brand": async () => { await openApp("disney"); (await waitFor(".sp-brand")).click(); await sleep(900); },
+    "disney-dots": async () => { await openApp("disney"); await sleep(6500); note("heroIndex dot=" + [...document.querySelectorAll(".sp-dots i")].findIndex(d => d.classList.contains("on"))); },
+    reconnect: async () => {
+      await openApp("netflix");
+      note("before drop: " + state());
+      window.fakeBaird.drop();
+      await sleep(2500);
+      const spaces = window.fakeBaird.log.filter(m => m.t === "space");
+      note("space requests: " + spaces.map(s => s.key + (s.scope ? "/" + s.scope : "")).join(","));
+      note("after reconnect: " + state());
+    },
+    /** The phone's own back (iOS edge swipe, Android back): one step at a time, title → films → Netflix → Home. */
+    history: async () => {
+      await openApp("netflix");
+      [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent === "Films").click(); await sleep(600);
+      (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      note("0 title over films: " + state() + " pill=" + (document.querySelector(".sp-pills .on") || {}).textContent);
+      for (let i = 1; i <= 3; i++) {
+        history.back(); await sleep(700);
+        note(i + " after history.back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
+      }
+    },
+    back: async () => {
+      await openApp("netflix");
+      note("1 space: " + state());
+      (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      note("2 title: " + state());
+      document.getElementById("back").click(); await sleep(600);
+      note("3 back: " + state());
+      [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent === "Films").click(); await sleep(600);
+      note("4 films: " + state() + " pill=" + (document.querySelector(".sp-pills .on") || {}).textContent);
+      document.querySelector(".sp-back").click(); await sleep(600);
+      note("5 back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
+      document.querySelector(".sp-back").click(); await sleep(600);
+      note("6 back: " + state());
+      await openApp("netflix"); (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      document.getElementById("tab-home").click(); await sleep(600);
+      note("7 home tab from title in space: " + state());
+    },
+  };
+
+  fetch("../../Baird/Resources/phone-remote.html").then(r => r.text()).then(html => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll("script").forEach(s => s.remove());
+    document.body.innerHTML = doc.body.innerHTML + '<pre id="preview-log"></pre>';
+    const s = document.createElement("script");
+    s.src = "../../Baird/Resources/phone-app.js";
+    s.onload = async () => {
+      try {
+        await waitFor("#home .np-sec");
+        const key = screen.split("-")[0];
+        if (screens[screen]) await screens[screen]();
+        else await openApp(key);
+        // ?scroll=<px>: the space (or the page over it) scrolled down that far.
+        if (params.get("scroll")) { const sc = !document.getElementById("show-pane").hidden ? document.getElementById("show-pane") : document.querySelector("#space .sp-scroll"); if (sc) sc.scrollTop = Number(params.get("scroll")); await sleep(300); }
+        note("done " + screen + ": " + state());
+      } catch (e) { note("error: " + e.message); }
+    };
+    document.body.appendChild(s);
+  });
+})();
+</script>
+</body>
+</html>

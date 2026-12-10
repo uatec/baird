@@ -370,3 +370,146 @@ button.set:active { background: #1d1d22; }
   45% { transform: scale(1.06); filter: brightness(1.5); }
   100% { transform: scale(1); filter: brightness(1); }
 }
+
+/* ---- Home's Apps row ---------------------------------------------------------------------------------------------- */
+.apps { display: flex; gap: 12px; overflow-x: auto; margin: 0 -14px; padding: 0 14px 4px; scrollbar-width: none; }
+.apps::-webkit-scrollbar { display: none; }
+.app { flex: 0 0 62px; border: 0; background: none; padding: 0; text-align: center; font-size: 11px; color: #ccc; min-width: 0; }
+.app img {
+  display: block; width: 62px; height: 62px; margin-bottom: 5px; border-radius: 50%; object-fit: cover; background: #1d1d22;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .08);
+}
+.app span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app:active img { transform: scale(.94); }
+
+/* ---- A service's space -------------------------------------------------------------------------------------------- */
+/* Each service in its own phone app's look: the generic parts take the skin's colours (--sp-*); .sp-<key> sections add the rest. */
+#space-pane { position: absolute; inset: 0; z-index: 4; overflow: hidden; background: #000; }
+.sp-root {
+  position: absolute; inset: 0; display: flex; flex-direction: column; color: #fff;
+  background: var(--sp-ground, #000); font-family: var(--sp-font), -apple-system, system-ui, sans-serif;
+  transition: opacity .3s ease-out, transform .3s ease-out;
+}
+.sp-root.sp-radial { background: radial-gradient(120% 60% at 50% 0, var(--sp-ground) 0, var(--sp-ground-end) 80%); }
+#space-pane.sp-opening .sp-root { opacity: 0; transform: translateY(14px); transition: none; }
+.sp-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left));
+}
+.sp-root button { font-family: inherit; color: inherit; }
+.sp-head { display: flex; align-items: center; height: 40px; position: relative; }
+.sp-back { border: 0; background: none; padding: 0 8px 4px 0; font-size: 30px; line-height: 1; }
+.sp-mark { height: 22px; margin-left: 4px; }
+.sp-name { font-size: 20px; font-weight: 700; margin-left: 4px; }
+.sp-search { margin-left: auto; border: 0; background: none; padding: 4px 0 4px 10px; font-size: 22px; line-height: 1; }
+.sp-pills, .sp-cats { display: flex; gap: 7px; margin: 4px -14px 12px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
+.sp-pills::-webkit-scrollbar, .sp-cats::-webkit-scrollbar { display: none; }
+.sp-pills button, .sp-cats button {
+  flex: 0 0 auto; border: 1px solid rgba(255, 255, 255, .44); border-radius: 16px; padding: 5px 11px; background: none;
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+}
+.sp-pills button.on { background: rgba(255, 255, 255, .16); border-color: #fff; }
+.sp-cats button.on { background: var(--sp-accent); border-color: var(--sp-accent); color: var(--sp-ground); font-weight: 700; }
+.sp-title { font-size: 22px; margin: 10px 0 4px; }
+.sp-note { color: rgba(255, 255, 255, .6); text-align: center; margin: 40px 16px; }
+.sp-row { font-weight: 700; font-size: 16px; margin: 18px 0 8px; }
+.sp-strip { display: flex; gap: 8px; overflow-x: auto; margin: 0 -14px; padding: 2px 14px; scrollbar-width: none; }
+.sp-strip::-webkit-scrollbar { display: none; }
+
+/* Tiles: the picture over its title (what shows while it loads, or when there's none). */
+.sp-tile { flex: 0 0 auto; border: 0; background: none; padding: 0; text-align: left; min-width: 0; }
+.sp-art {
+  position: relative; overflow: hidden; border-radius: var(--sp-radius, 6px); background: #232327;
+  display: flex; align-items: center; justify-content: center;
+}
+.sp-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sp-art.logo { background: #1b1b20; }
+.sp-art.logo img { object-fit: contain; padding: 16px 24px; }
+.sp-ph { padding: 6px; color: rgba(255, 255, 255, .45); font-size: 11px; font-weight: 600; text-align: center; line-height: 1.25; }
+.sp-prog {
+  position: absolute; left: 0; bottom: 0; height: 3px; width: calc(100% * var(--p)); background: var(--sp-progress, #fff); z-index: 1;
+}
+.sp-tile.wide .sp-art { width: 150px; height: 86px; }
+.sp-tile.poster .sp-art { width: 100px; height: 150px; }
+.sp-tile b { display: block; width: 150px; margin-top: 5px; font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-tile > span { display: block; width: 150px; color: rgba(255, 255, 255, .6); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Top 10: the number outlined beside the poster. */
+.sp-t10 { display: flex; align-items: flex-end; }
+.sp-tile.sp-t10 b.sp-num {
+  width: auto; margin: 0 -8px 0 0; overflow: visible; font-weight: 700; font-size: 110px; line-height: .8; letter-spacing: -6px;
+  color: var(--sp-ground, #000); -webkit-text-stroke: 2px #8c8c8c; position: relative; z-index: 0;
+}
+.sp-t10 .sp-art { z-index: 1; }
+
+/* Hero: one tall card (full bleed). */
+.sp-hero {
+  position: relative; overflow: hidden; aspect-ratio: 5 / 6; max-height: 66vh; width: 100%; margin: 0 auto; border-radius: 12px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .1); cursor: pointer;
+}
+.sp-hero > .sp-art { position: absolute; inset: 0; border-radius: 0; }
+.sp-hero-grad { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, .85) 85%); }
+.sp-hero-meta { position: absolute; left: 0; right: 0; bottom: 62px; text-align: center; font-size: 12.5px; font-weight: 500; }
+.sp-hero-btns { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; gap: 10px; }
+.sp-hero-btns button { flex: 1; border: 0; border-radius: 5px; padding: 9px 0; font-size: 15px; font-weight: 700; }
+.sp-play { background: #fff; color: #000 !important; }
+.sp-list { background: rgba(109, 109, 110, .7); }
+
+/* Hero: a wide banner whose dots page through the titles. */
+.sp-banner { position: relative; margin: 6px 0 20px; }
+.sp-banner-track {
+  display: flex; overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 8px; scrollbar-width: none;
+}
+.sp-banner-track::-webkit-scrollbar { display: none; }
+.sp-slide { position: relative; flex: 0 0 100%; aspect-ratio: 16 / 9; border: 0; padding: 0; background: none; scroll-snap-align: start; }
+.sp-slide > .sp-art { position: absolute; inset: 0; border-radius: 0; }
+.sp-banner-grad { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4, 7, 20, .8), rgba(0, 0, 0, 0) 60%); }
+.sp-dots { position: absolute; left: 0; right: 0; bottom: -16px; display: flex; justify-content: center; gap: 6px; }
+.sp-dots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .33); transition: width .25s; }
+.sp-dots i.on { width: 16px; background: #fff; }
+
+/* Brand tiles (Disney+). */
+.sp-brands { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 28px 0 6px; }
+.sp-brand {
+  height: 56px; border-radius: 8px; border: 2px solid rgba(255, 255, 255, .13); padding: 0 4px;
+  background: linear-gradient(160deg, #30355a, #171b33); box-shadow: 0 8px 14px rgba(0, 0, 0, .45);
+  font-weight: 700; font-size: 14px; line-height: 1.1;
+}
+
+/* A space's own menu bar (Disney+), above Baird's tabs. */
+.sp-menu {
+  flex: 0 0 48px; display: flex; justify-content: space-around; align-items: center; padding: 0 4px;
+  background: var(--sp-ground-end, #000); border-top: 1px solid rgba(255, 255, 255, .08);
+}
+.sp-menu button { border: 0; background: none; padding: 6px 2px 4px; font-size: 13px; color: #cacaca !important; border-bottom: 2px solid transparent; }
+.sp-menu button.on { color: #fff !important; font-weight: 700; border-bottom-color: #fff; }
+
+/* The opening: the logo on the service's ground, then the space fades up. */
+.sp-flourish { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; transition: opacity .15s; }
+.sp-flourish img { width: 112px; height: 112px; border-radius: 24px; object-fit: contain; animation: sp-logo .7s cubic-bezier(.2, .8, .2, 1) both; }
+.sp-flourish.out { opacity: 0; }
+@keyframes sp-logo { from { transform: scale(.85); opacity: 0; } 55% { opacity: 1; } to { transform: scale(1); opacity: 1; } }
+
+/* ---- Netflix ------------------------------------------------------------------------------------------------------ */
+.sp-root.sp-netflix { background: #000; }
+.sp-netflix .sp-tile.poster .sp-art { border-radius: 4px; }
+.sp-netflix .sp-tile.cw .sp-art { width: 112px; height: 160px; border-radius: 5px; }
+.sp-netflix .sp-tile.cw .sp-prog { left: 6px; bottom: 24px; width: calc((100% - 12px) * var(--p)); }
+.sp-netflix .sp-tile.cw em {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 20px; z-index: 1; padding: 3px 6px; background: #181818;
+  font-style: normal; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sp-netflix .sp-tile.sp-t10 b.sp-num { color: #000; }
+
+/* ---- Disney+ ------------------------------------------------------------------------------------------------------ */
+.sp-root.sp-disney { background: radial-gradient(120% 60% at 50% 0, #1a2a6c 0, #0b1130 45%, #040714 80%); }
+.sp-disney .sp-head { justify-content: center; height: 44px; }
+.sp-disney .sp-mark { height: 34px; margin: 0; }
+.sp-disney .sp-back { position: absolute; left: 0; }
+.sp-disney .sp-search { position: absolute; right: 0; }
+.sp-disney .sp-row { font-size: 15px; margin: 16px 0 8px; }
+.sp-disney .sp-tile.wide .sp-art { border-radius: 6px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .06); }
+.sp-disney .sp-prog { left: 8px; bottom: 6px; border-radius: 2px; width: calc((100% - 16px) * var(--p)); background: #fff; }
+.sp-disney .sp-title { text-align: center; }
+.sp-menu button { font-size: 13px; }
+.sp-disney .sp-menu { background: #040714; }
