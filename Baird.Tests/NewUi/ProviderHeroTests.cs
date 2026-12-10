@@ -46,6 +46,21 @@ namespace Baird.Tests.NewUi
             Assert.Equal(ProviderAssets.TitleFont(key).Name, title.FontFamily.Name);
         }
 
+        /// <summary>Owner, 2026-12-10: no hero offers a request (a Seerr card's included, Prime's too); a request lives on the title's page and its options.</summary>
+        [AvaloniaTheory]
+        [InlineData("netflix")]
+        [InlineData("disney")]
+        [InlineData("iplayer")]
+        [InlineData("itvx")]
+        [InlineData("channel4")]
+        [InlineData("prime")]
+        public void No_hero_has_a_request_pill(string key)
+        {
+            var hero = Hero(key, Series() with { Badge = "get" });
+            Assert.DoesNotContain(All<TextBlock>(hero), t => (t.Text ?? "").Contains("Request", System.StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(ProviderHero.ButtonsOf(hero), b => b.View.GetLogicalDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("equest", System.StringComparison.Ordinal)));
+        }
+
         [AvaloniaFact]
         public void Netflix_hero_has_the_red_N_eyebrow_and_match()
         {

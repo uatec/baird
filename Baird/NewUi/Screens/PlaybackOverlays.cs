@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
@@ -584,12 +585,22 @@ namespace Baird.NewUi.Screens
         public void Destroy() { _done = true; _tick?.Dispose(); }
     }
 
+    /// <summary>What Hold OK on a tile inside a provider space opens (<see cref="ItemActions.ProviderOverlay"/>): the tile, the space, and
+    /// whether it's from the space's Continue watching row.</summary>
+    public sealed record ProviderItem(HomeCard Card, string ProviderKey, bool FromUpNext = false);
+
     /// <summary>
     /// Hold OK on a card (Home, a show's episode, a search result): Resume/Play, Play from the start, Open the page,
-    /// watchlist; for a channel, Watch now and This channel's schedule. A glass panel from the right.
+    /// watchlist; for a channel, Watch now and This channel's schedule. A glass panel from the right. Inside a provider space a
+    /// film or series tile gets the space's options instead (see <see cref="ProviderItem"/>).
     /// </summary>
     public sealed class ItemActions : IScreen
     {
+        /// <summary>The overlay for a tile's options inside a provider space (its params a <see cref="ProviderItem"/>).</summary>
+        public const string ProviderOverlay = "itemactions-provider";
+        /// <summary>What the options say while where the title plays is looked up.</summary>
+        public const string Looking = "Looking for where it plays…";
+
         private readonly NewUiContext _ctx;
         private readonly HomeCard _card;
         private readonly Action<string>? _openSchedule;
@@ -599,24 +610,37 @@ namespace Baird.NewUi.Screens
         private readonly StackPanel _list = new() { Spacing = 8 };
         private readonly List<(string Label, Action Run)> _items = new();
         private int _index;
+        private bool _closed;
 
         public Control View => _root;
         public IReadOnlyList<string> Items => _items.Select(i => i.Label).ToList();
         public (double X, double Y) EnterFrom => (80, 0);
         public Control? LitElement => _list.Children.Count > _index ? _list.Children[_index] as Control : null;
+        /// <summary>Inside a provider: completes once where the title plays is known and the options say so (at once otherwise).</summary>
+        public Task Loaded { get; } = Task.CompletedTask;
 
-        public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false)
+        /// <param name="inside">The provider space the card's tile is in (Hold OK on it there): a film or series gets the space's options
+        /// (see <see cref="InsideOptions"/>); anything else the usual ones, kept inside the space.</param>
+        public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false, Provider? inside = null)
         {
             _ctx = ctx; _card = card; _openSchedule = openSchedule;
-            _preferService = InsideProvider(ctx.Nav.State.Pages.LastOrDefault());
-            var title = Adapters.ShowData.FromCard(card);
-            var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == title.Key;
-            var inWatchlist = ctx.Shows != null && card.Source != "Seerr" ? ctx.Shows.InWatchlist(title) : (bool?)null;
-            // Inside a provider nothing is deleted or discarded (as on its show pages).
-            var actions = Adapters.CardActions.For(card, inWatchlist, _preferService == null ? ctx.Deleter : null, fromUpNext,
-                canFindProgramme: ctx.Search != null && ctx.Shows != null, hasSchedule: openSchedule != null, onItsPage: onItsPage,
-                canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && (ctx.Nav.State.Pages.Count == 0 || ctx.Nav.State.Pages[^1].Name == NewUiContext.ProviderPage));
-            foreach (var a in actions) _items.Add((a.Label, Run(a)));
+            _preferService = inside?.Service ?? InsideProvider(ctx.Nav.State.Pages.LastOrDefault());
+            if (inside != null && ctx.Shows != null && card.Kind is CardKind.Film or CardKind.Series)
+            {
+                Set(InsideOptions(ctx, card, inside, null, fromUpNext));
+                Loaded = LoadInsideAsync(inside, fromUpNext);
+            }
+            else
+            {
+                var title = Adapters.ShowData.FromCard(card);
+                var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == title.Key;
+                var inWatchlist = ctx.Shows != null && card.Source != "Seerr" ? ctx.Shows.InWatchlist(title) : (bool?)null;
+                // Inside a provider nothing is deleted or discarded (as on its show pages).
+                var actions = Adapters.CardActions.For(card, inWatchlist, _preferService == null ? ctx.Deleter : null, fromUpNext,
+                    canFindProgramme: ctx.Search != null && ctx.Shows != null, hasSchedule: openSchedule != null, onItsPage: onItsPage,
+                    canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && (inside != null || ctx.Nav.State.Pages.Count == 0 || ctx.Nav.State.Pages[^1].Name == NewUiContext.ProviderPage));
+                foreach (var a in actions) _items.Add((a.Label, Run(a)));
+            }
             // Dim what's behind, so the panel reads as on top of it.
             _root.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#66000000")), IsHitTestVisible = false });
             _root.Children.Add(new Border
@@ -651,6 +675,97 @@ namespace Baird.NewUi.Screens
             { Params: CatalogueTitle { PreferService: { } service } } => service,
             _ => null,
         };
+
+        /// <summary>
+        /// A film or series tile's options inside a provider space (owner, 2026-12-10), once <paramref name="d"/> (its page's answer, the
+        /// provider's copy first) is known; till then (null) a line saying it's being looked up. In order: play it from each place it
+        /// plays (the provider's copy first, "Play on Netflix"; the others say where), More info (its page inside the space), Add to /
+        /// Remove from watchlist (when there's a copy to add), Request… (when Seerr can take a request: it knows the title, nothing of it
+        /// is in the library or asked for), and, from Continue watching, Forget this.
+        /// </summary>
+        public static List<(string Label, Action Run)> InsideOptions(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, bool fromUpNext)
+        {
+            var items = new List<(string, Action)>();
+            var t = d?.Title ?? Adapters.ShowData.FromCard(card);
+            if (d == null) items.Add((Looking, () => ctx.Toast($"Still looking for where {card.Label} plays…")));
+            else if (t.Kind == TitleKind.Series)
+            {
+                if (d.Next is { } n)
+                    items.Add((PlayOn(n.Label, n.Episode.Source?.Service, p), () => { ctx.Follow(d, t.Name); ctx.Activate(Adapters.ShowActions.EpisodeCard(d, n.Episode)); }));
+            }
+            else
+                foreach (var s in t.Sources)
+                    items.Add((PlayOn(s.Resume > TimeSpan.Zero ? "Resume" : "Play", s.Service, p), () => ctx.Activate(Adapters.ShowActions.FilmCard(t, s))));
+            var page = (d?.Title ?? t) with { PreferService = p.Service };
+            items.Add(("More info", () => ctx.OpenShow(page)));
+            if (ctx.Shows is { } shows && t.Best != null)
+            {
+                var on = shows.InWatchlist(t);
+                items.Add((on ? "Remove from watchlist" : "Add to watchlist", async () =>
+                {
+                    var now = await shows.ToggleWatchlistAsync(t);
+                    ctx.Toast(now ? $"{t.Name} is in your watchlist." : $"{t.Name} is off your watchlist.");
+                }
+                ));
+            }
+            if (d != null && ctx.Shows is { CanRequest: true } seerr && t.Seerr != null && !Adapters.ShowActions.Checking(d) && Adapters.ShowActions.Requestable(d))
+                items.Add(("Request…", () => ShowPage.OpenRequestSheet(ctx, d, null, null, async seasons =>
+                {
+                    try
+                    {
+                        var (ok, message) = await seerr.RequestAsync(d, seasons);
+                        ctx.Toast(message);
+                        if (ok) ctx.RaiseLibraryChanged();
+                    }
+                    catch (Exception ex) { Console.WriteLine($"[ItemActions] Request failed: {ex.Message}"); }
+                })));
+            if (fromUpNext && card.Badge != "playing")
+                items.Add(("Forget this", async () =>
+                {
+                    await ctx.Home.HideFromUpNextAsync(card.Id);
+                    ctx.RaiseUpNextChanged();
+                    ctx.Toast($"{card.Label} is off Continue watching. It comes back if you watch it again.");
+                }
+                ));
+            return items;
+        }
+
+        /// <summary>A play option's words inside a provider: on its own copy, "Play on Netflix"; else where it plays ("Play from your library").</summary>
+        private static string PlayOn(string label, string? service, Provider p) =>
+            service == null || service == p.Service ? $"{label} on {p.Name}" : ShowPage.PlayLabel(label, service, p);
+
+        /// <summary>Looks the title up as its page would be inside the space, then shows its options (on a failure, those it has without).</summary>
+        private async Task LoadInsideAsync(Provider p, bool fromUpNext)
+        {
+            ShowDetails? d = null;
+            try
+            {
+                var found = await _ctx.Shows!.DetailsAsync(Adapters.ShowData.FromCard(_card) with { PreferService = p.Service });
+                d = found with { Title = (found.Title with { PreferService = p.Service }).Preferring() };
+            }
+            catch (Exception ex) { Console.WriteLine($"[ItemActions] looking up {_card.Label} failed: {ex.Message}"); }
+            void Show()
+            {
+                if (_closed) return;
+                var items = InsideOptions(_ctx, _card, p, d, fromUpNext);
+                if (d == null) items.RemoveAll(i => i.Label == Looking);
+                Set(items);
+            }
+            if (Dispatcher.UIThread.CheckAccess()) Show(); else await Dispatcher.UIThread.InvokeAsync(Show);
+        }
+
+        /// <summary>Puts up <paramref name="items"/>, the one lit before lit again where it is (else the same place).</summary>
+        private void Set(List<(string Label, Action Run)> items)
+        {
+            var lit = _index < _items.Count ? _items[_index].Label : null;
+            _items.Clear();
+            _items.AddRange(items);
+            var at = _items.FindIndex(i => i.Label == lit);
+            _index = Math.Clamp(at >= 0 ? at : _index, 0, Math.Max(0, _items.Count - 1));
+            if (_list.Parent != null) Draw();
+        }
+
+        public void Destroy() => _closed = true;
 
         /// <summary>What the watchlist toast calls a card: a channel by its name ("BBC Radio 2", not "702  BBC Radio 2").</summary>
         public static string WatchlistName(HomeCard card) => card.Kind == CardKind.Channel && card.Channel is { } ch ? ch.Name : card.Label;
@@ -773,7 +888,7 @@ namespace Baird.NewUi.Screens
                 case UiAction.Ok:
                     if (_items.Count == 0) return true;
                     var run = _items[_index].Run;
-                    if (_ctx.Nav.State.Overlay?.Name is "itemactions" or "itemactions-upnext") _ctx.Nav.CloseOverlay();
+                    if (_ctx.Nav.State.Overlay?.Name is "itemactions" or "itemactions-upnext" or ProviderOverlay) _ctx.Nav.CloseOverlay();
                     run();
                     return true;
                 case UiAction.Left or UiAction.Right: return true;

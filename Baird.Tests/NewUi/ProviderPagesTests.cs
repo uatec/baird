@@ -179,16 +179,50 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Hold_ok_offers_item_actions_only_on_continue_watching()
+        public async Task Hold_ok_on_any_tile_opens_its_options_inside_the_space()
         {
             var rig = HomeScreenTests.Context();
             var page = await Page(rig.Ctx, new FakeRows(NetflixRows()));
-            page.OnAction(UiAction.Down, false);
+            page.OnAction(UiAction.Down, false); // Trending: a Seerr card, not Continue watching
             Assert.True(page.OnAction(UiAction.HoldOk, false));
+            Assert.Equal(ItemActions.ProviderOverlay, rig.Ctx.Nav.State.Overlay?.Name);
+            var trending = Assert.IsType<ProviderItem>(rig.Ctx.Nav.State.Overlay!.Params);
+            Assert.Equal(("tmdb:tv:1", "netflix", false), (trending.Card.Id, trending.ProviderKey, trending.FromUpNext));
+            rig.Ctx.Nav.CloseOverlay();
+            page.OnAction(UiAction.Up, false); // Continue watching: its options can also forget it
+            Assert.True(page.OnAction(UiAction.HoldOk, false));
+            var upNext = Assert.IsType<ProviderItem>(rig.Ctx.Nav.State.Overlay!.Params);
+            Assert.Equal(("cw1", true), (upNext.Card.Id, upNext.FromUpNext));
+            Assert.Contains("Forget this", new ItemActions(rig.Ctx, upNext.Card, fromUpNext: true, inside: Netflix).Items);
+        }
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_a_brand_tile_opens_nothing()
+        {
+            var rig = HomeScreenTests.Context();
+            var rows = new[] { new ProviderRow("Trending on Disney+", Enumerable.Range(1, 4).Select(Discovered).ToList(), ProviderRowKind.Trending) };
+            var disney = await PageOf(Providers.ByKey("disney")!, rig.Ctx, new BrandTilesSource(), new FakeRows(rows));
+            Assert.Equal(CardKind.Brand, ((Card)disney.LitElement!).Data.Kind);
+            Assert.True(disney.OnAction(UiAction.HoldOk, false));
             Assert.Null(rig.Ctx.Nav.State.Overlay);
-            page.OnAction(UiAction.Up, false);
-            Assert.True(page.OnAction(UiAction.HoldOk, false));
-            Assert.Equal("itemactions-upnext", rig.Ctx.Nav.State.Overlay?.Name);
+        }
+
+        [AvaloniaFact]
+        public async Task Prime_heros_play_opens_the_page_of_a_title_it_cannot_play_and_offers_no_request()
+        {
+            var rig = HomeScreenTests.Context();
+            var rows = new[] { new ProviderRow("Trending on Prime Video", Enumerable.Range(1, 3).Select(Discovered).ToList(), ProviderRowKind.Trending) };
+            var prime = await PageOf(Providers.ByKey("prime")!, rig.Ctx, new FakeRows(rows));
+            prime.OnAction(UiAction.Up, false);
+            var words = new List<string?> { Words(prime.LitElement) };
+            prime.OnAction(UiAction.Right, false);
+            words.Add(Words(prime.LitElement));
+            Assert.Equal(new[] { "▶ Play", "＋ Watchlist" }, words);
+            prime.OnAction(UiAction.Left, false);
+            Assert.True(prime.OnAction(UiAction.Ok, false)); // nothing plays a Prime title yet: Play is More info
+            var title = Assert.IsType<CatalogueTitle>(rig.Ctx.Nav.State.Pages[^1].Params);
+            Assert.Equal(("Show 1", "Prime Video"), (title.Name, title.PreferService));
+            Assert.Empty(rig.Engine.Plays);
         }
 
         [AvaloniaFact]

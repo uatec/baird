@@ -164,7 +164,13 @@ namespace Baird.NewUi.Screens
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
             };
             _browser.Activated += (card, _) => Open(card);
-            _browser.Held += (card, row) => { if (_kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
+            // Hold OK on a tile: its options inside this space (a brand tile or category pill has none); Continue watching's can also forget it.
+            _browser.Held += (card, row) =>
+            {
+                if (card.Kind is CardKind.Brand or CardKind.Category) return;
+                var upNext = _kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching;
+                _ctx.Nav.OpenOverlay(new OverlayRef(ItemActions.ProviderOverlay, new ProviderItem(card, _p.Key, upNext)));
+            };
             _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {

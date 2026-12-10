@@ -90,6 +90,19 @@ namespace Baird.NewUi.Adapters
             return list;
         }
 
+        /// <summary>
+        /// Seerr could still take a request for the title: a film it hasn't got nor been asked for (by its Seerr status, as a film that
+        /// streams somewhere reads as available; and none of it in Jellyfin), a series with a season it hasn't. Whether Seerr is there is
+        /// the caller's to check.
+        /// </summary>
+        public static bool Requestable(ShowDetails d) => d.Title.Kind switch
+        {
+            TitleKind.Series => d.MissingSeasons.Any(),
+            TitleKind.Film => d.Title.Seerr is { Status: not (2 or 3 or 4 or 5) } && d.FilmState != SeasonState.Requested
+                && d.Title.Sources.All(s => s.Service != "Jellyfin"),
+            _ => false,
+        };
+
         /// <summary>The id an episode's card has (what plays it, or its show and code when nothing does): how a playing card is matched to its episode.</summary>
         public static string EpisodeId(ShowDetails d, Episode e) => e.Source?.ItemId ?? $"{d.Title.Key}:{e.Code}";
 
