@@ -35,7 +35,8 @@ namespace Baird.Tests.NewUi
             public Task<bool> ToggleMuteAsync(CancellationToken ct = default) { Calls.Add("mute"); if (Answers) Muted = !Muted; return Task.FromResult(Answers); }
             /// <summary>The speaker's mute, as set by Baird or the viewer.</summary>
             public bool Muted;
-            public Task<bool?> GetMuteAsync(CancellationToken ct = default) { Calls.Add("getmute"); return Task.FromResult<bool?>(Answers ? Muted : null); }
+            public bool MuteReadFails;
+            public Task<bool?> GetMuteAsync(CancellationToken ct = default) { Calls.Add("getmute"); return Task.FromResult<bool?>(Answers && !MuteReadFails ? Muted : null); }
             public Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default) { Calls.Add(muted ? "mute on" : "mute off"); if (Answers) Muted = muted; return Task.FromResult(Answers); }
         }
 
@@ -307,8 +308,17 @@ namespace Baird.Tests.NewUi
             }
             public Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default) => Call($"vol {delta}");
             public Task<bool> ToggleMuteAsync(CancellationToken ct = default) => Call("mute");
-            /// <summary>Answers at once: not muted.</summary>
-            public Task<bool?> GetMuteAsync(CancellationToken ct = default) { Calls.Add("getmute"); return Task.FromResult<bool?>(false); }
+            /// <summary>Set to make the next mute read wait for <see cref="ReportMute"/>; else it answers at once: not muted.</summary>
+            public TaskCompletionSource<bool?>? Mute;
+            public Task<bool?> GetMuteAsync(CancellationToken ct = default) { Calls.Add("getmute"); return Mute?.Task ?? Task.FromResult<bool?>(false); }
+            public void ReportMute(bool? muted)
+            {
+                var t = Mute!; Mute = null;
+                var context = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(null);
+                try { t.SetResult(muted); }
+                finally { SynchronizationContext.SetSynchronizationContext(context); }
+            }
             public Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default) => Call(muted ? "mute on" : "mute off");
         }
 
@@ -388,7 +398,7 @@ namespace Baird.Tests.NewUi
 
             Assert.Equal(AudioOutput.Tv, c.Output);
             Assert.Equal("http://tvh/702", e.Plays.Single().Url);
-            Assert.Equal(new[] { "Playing on the TV" }, notices);
+            Assert.Equal(new[] { SonosWords.NotAnswering }, notices);
         }
 
         [Fact]
@@ -844,6 +854,119 @@ namespace Baird.Tests.NewUi
             c3.TogglePause();
             c3.Stop();
             Assert.False(s3.Muted);
+        }
+
+        // ---- Review fixes ---------------------------------------------------------------------------------------------------
+
+        internal sealed class FakeMemory : ISonosPauseMemory
+        {
+            public SonosPause? Saved;
+            public SonosPause? Load() => Saved;
+            public void Save(SonosPause pause) => Saved = pause;
+            public void Forget() => Saved = null;
+        }
+
+        [Fact]
+        public async Task A_mute_read_that_fails_counts_as_not_muted_so_play_unmutes()
+        {
+            var (c, _, _, s, _, _) = await OnSonos();
+            await c.ToggleSonosMuteAsync();  // the viewer muted once…
+            s.Muted = false;                 // …and unmuted from the Sonos app
+            s.MuteReadFails = true;
+            c.TogglePause();                 // the read fails; the mute itself works
+            Assert.True(c.IsPaused);
+            Assert.True(s.Muted);
+            c.TogglePause();
+            Assert.False(s.Muted);
+            Assert.Equal("mute off", s.Calls.Last());
+        }
+
+        [Fact]
+        public async Task Leaving_before_the_mute_read_answers_decides_the_unmute_when_it_runs()
+        {
+            var (c, _, _, s, _) = await OnSonosSlow();
+            s.Mute = new TaskCompletionSource<bool?>();
+            c.TogglePause();                 // asks whether it's muted…
+            c.ListenOnTv();                  // …and the viewer leaves before the answer
+            s.ReportMute(true);              // it was muted already (the Sonos app): the pause needed nothing
+            s.Answer(true);                  // the stop
+
+            Assert.DoesNotContain("mute on", s.Calls);
+            Assert.DoesNotContain("mute off", s.Calls); // their mute stays
+        }
+
+        [Fact]
+        public async Task Resuming_before_the_mute_read_answers_leaves_the_viewers_mute()
+        {
+            var (c, _, _, s, _) = await OnSonosSlow();
+            s.Mute = new TaskCompletionSource<bool?>();
+            c.TogglePause();
+            c.TogglePause();
+            s.ReportMute(true);
+
+            Assert.DoesNotContain("mute off", s.Calls);
+            Assert.False(c.IsPaused);
+        }
+
+        [Fact]
+        public async Task A_pause_mute_is_remembered_until_it_is_undone()
+        {
+            var (c, _, t, s, _, _) = await OnSonos();
+            var memory = new FakeMemory();
+            c.PauseMemory = memory;
+
+            c.TogglePause();
+            Assert.Equal(new SonosPause(s.LastUri!, Unmute: true), memory.Saved);
+            c.TogglePause();
+            Assert.Null(memory.Saved);
+
+            c.TogglePause();
+            c.ListenOnTv();
+            Assert.Null(memory.Saved);
+
+            var (c2, _, t2, _, _, _) = await OnSonos();
+            var memory2 = new FakeMemory();
+            c2.PauseMemory = memory2;
+            c2.TogglePause();
+            t2.Advance(PlaybackController.SonosPausedStopAfter);
+            Assert.Null(memory2.Saved);
+        }
+
+        [Fact]
+        public void A_speaker_left_paused_by_a_restart_is_stopped_and_unmuted_when_found()
+        {
+            var (c, _, _, _, _, _) = Build(speaker: false);
+            var s = new FakeSpeaker { Muted = true, Reports = (SonosState.Playing, "x-rincon-mp3radio://192.168.1.5:9981/sonos/701") };
+            var memory = new FakeMemory { Saved = new SonosPause("x-rincon-mp3radio://192.168.1.5:9981/sonos/701", Unmute: true) };
+            c.PauseMemory = memory;
+
+            c.Speaker = s;
+
+            Assert.Equal(new[] { "state", "stop", "mute off" }, s.Calls);
+            Assert.False(s.Muted);
+            Assert.Null(memory.Saved);
+
+            // Playing something else now (someone used the Sonos app): not Baird's to stop.
+            var (c2, _, _, _, _, _) = Build(speaker: false);
+            var s2 = new FakeSpeaker { Muted = true, Reports = (SonosState.Playing, "x-sonos-spotify:x") };
+            c2.PauseMemory = new FakeMemory { Saved = new SonosPause("x-rincon-mp3radio://192.168.1.5:9981/sonos/701", Unmute: true) };
+            c2.Speaker = s2;
+            Assert.Equal(new[] { "state" }, s2.Calls);
+            Assert.Null(c2.PauseMemory.Load());
+        }
+
+        [Fact]
+        public void Pausing_the_tv_mid_hand_over_says_it_stays_on_the_tv()
+        {
+            var (c, e, _, s, _, notices) = OnTvSlowToStart();
+            _ = c.ListenOnSonosAsync();
+
+            c.TogglePause();
+
+            Assert.False(c.SonosConnecting);
+            Assert.Equal(new[] { SonosWords.StayingOnTv }, notices);
+            Assert.Contains("pause", e.Calls);
+            Assert.Equal("stop", s.Calls.Last());
         }
     }
 }

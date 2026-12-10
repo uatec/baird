@@ -1052,6 +1052,7 @@
     const name = b.dataset.key;
     b.addEventListener("pointerdown", e => {
       e.preventDefault();
+      if (b.disabled) return; // e.g. play/pause while the Sonos connects (some browsers still send pointer events)
       b._down = true;
       b.classList.add("pressed");
       b._pressedAt = Date.now();
@@ -1258,6 +1259,11 @@
   /** What the TV is playing, from the latest state: Now playing and its strip draw from this. */
   let tv = { title: null, paused: false, bar: null, nowPlaying: null };
 
+  /** The Sonos is starting: nothing to pause yet, so play/pause shows loading. */
+  function connecting() { return !!(tv.nowPlaying && tv.nowPlaying.connecting); }
+  /** Play/pause's face: loading while the Sonos connects, else what pressing it does. */
+  function ppText() { return connecting() ? "…" : tv.paused ? "▶" : "❚❚"; }
+
   function remoteState(m) {
     showInput(m.input);
     const title = $("title");
@@ -1266,7 +1272,8 @@
     $("subtitle").textContent = m.subtitle || "";
     tv = { title: m.title || null, paused: !!m.paused, bar: m.bar || null, nowPlaying: m.nowPlaying || null };
     if (np && np.starting && np.starting.reconnected) { clearTimeout(np.startTimer); np.starting = null; }
-    $("playpause").textContent = !tv.bar ? "⏯" : tv.paused ? "▶" : "❚❚";
+    $("playpause").textContent = !tv.bar ? "⏯" : ppText();
+    $("playpause").disabled = connecting();
     remoteScrub.show(tv.bar);
     renderNowPlaying();
     renderStrip();
@@ -1379,7 +1386,8 @@
     npScrub.show(shown ? tv.bar : null);
     const live = !!shown && shown.kind === "live", canSkip = !!shown && !!tv.bar && tv.bar.lengthS > 0;
     $("np-transport").hidden = !shown;
-    $("np-pp").textContent = tv.paused ? "▶" : "❚❚";
+    $("np-pp").textContent = ppText();
+    $("np-pp").disabled = connecting();
     $("np-back10").hidden = !canSkip;
     $("np-fwd30").hidden = !canSkip || live;
     $("np-live").hidden = !live || !shown.canJumpToLive;
@@ -1563,7 +1571,8 @@
     const from = (n.subtitle || "").split(" · ")[0];
     $("np-strip-sub").textContent = (from ? from + " · " : "") + "on the TV";
     $("np-strip-fill").style.width = (tv.bar ? Math.min(Math.max(tv.bar.fraction, 0), 1) * 100 : 0) + "%";
-    $("np-strip-pp").textContent = tv.paused ? "▶" : "❚❚";
+    $("np-strip-pp").textContent = ppText();
+    $("np-strip-pp").disabled = connecting();
   }
   $("np-strip").addEventListener("click", showNowPlaying);
   $("np-strip").addEventListener("keydown", e => {

@@ -261,8 +261,13 @@ namespace Baird.NewUi
                 _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle,
                 playingOn: playback.Output == AudioOutput.Sonos ? SonosWords.Name : null,
                 hint: playback.CanListenOnTv ? SonosWords.PlayOnTv : playback.CanListenOnSonos ? SonosWords.PlayOnSonos : null,
-                playing: !playback.IsPaused, connecting: playback.SonosConnecting);
+                playing: !playback.IsPaused, connecting: playback.SonosConnecting,
+                // Under every screen: it only animates while it can be seen (and something plays, not a let-go stream).
+                seen: nav.State.AtVideo && nav.State.Overlay == null && !playback.Released);
+            nav.Changed += RefreshRadio;
             playback.Notice += m => _ctx.Toast(m);
+            // A pause-mute outlives a restart on file, so a speaker Baird left paused is stopped and unmuted once it's found again.
+            playback.PauseMemory = new Baird.Services.Sonos.SonosPauseFile();
             // The Sonos, looked for in the background (never holding up startup) until found, and again when a radio station starts:
             // until then no Sonos options show.
             var sonosFinder = new SonosFinder(

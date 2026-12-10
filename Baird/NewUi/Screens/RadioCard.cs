@@ -17,12 +17,13 @@ namespace Baird.NewUi.Screens
     /// What fills the screen for a channel with sound but no picture (radio): its logo on its brand colours, the
     /// channel's number and name, and what's on with its time and progress. Sits over the (empty) video, under every screen.
     /// So a still screen never looks hung (or burns in), it moves a little: an equaliser beside the channel line while the sound
-    /// plays (still when paused), a pulse on the pill while the Sonos connects, and the logo drifting slowly. Style animations
-    /// that run only while their class is set (none while hidden); lite motion keeps just the equaliser.
+    /// plays (still when paused), a pulse on the pill while the Sonos connects, and the logo drifting slowly (a short eased step every
+    /// few seconds, not a per-frame animation). Style animations run only while their class is set, and nothing runs unless the card
+    /// is seen (shown, at the video, nothing over it); lite motion keeps the equaliser and the pulse (opacity), not the drift.
     /// </summary>
     public sealed class RadioCard : Panel
     {
-        private readonly Border _logoBox = new() { Name = "logo", RenderTransform = new TranslateTransform(), Width = 360, Height = 360, CornerRadius = new CornerRadius(T.RPanel), ClipToBounds = true, Background = T.CardBack, VerticalAlignment = VerticalAlignment.Center };
+        private readonly Border _logoBox = new() { Name = "logo", Width = 360, Height = 360, CornerRadius = new CornerRadius(T.RPanel), ClipToBounds = true, Background = T.CardBack, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _channel = new() { FontSize = T.H3, FontWeight = FontWeight.SemiBold, Foreground = T.Text2 };
         private readonly TextBlock _title = new() { FontSize = T.Title, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
         private readonly TextBlock _times = new() { FontSize = T.Body, Foreground = T.Text2 };
@@ -70,11 +71,12 @@ namespace Baird.NewUi.Screens
             Styles.Add(Bar(3, 0.81, 0.85));
             // Opacity only: compositor-cheap.
             Styles.Add(Loop<Border>("pulse", TimeSpan.FromSeconds(1.1), new SineEaseInOut(), (0, Visual.OpacityProperty, 1.0), (1, Visual.OpacityProperty, 0.45)));
-            // A few tens of pixels over minutes, eased there and back.
-            Styles.Add(Loop<Border>("drift", TimeSpan.FromMinutes(3), new SineEaseInOut(),
-                (0, TranslateTransform.XProperty, 0.0), (0, TranslateTransform.YProperty, 0.0),
-                (0.5, TranslateTransform.XProperty, 36.0), (0.5, TranslateTransform.YProperty, -18.0),
-                (1, TranslateTransform.XProperty, 12.0), (1, TranslateTransform.YProperty, 22.0)));
+            _logoBox.Transitions = new Transitions
+            {
+                new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = DriftStepTime, Easing = new SineEaseInOut() },
+            };
+            _driftTimer = new Avalonia.Threading.DispatcherTimer { Interval = DriftEvery };
+            _driftTimer.Tick += (_, _) => StepDrift();
             _text = new StackPanel
             {
                 Spacing = 14,
@@ -149,15 +151,39 @@ namespace Baird.NewUi.Screens
         }
 
         /// <summary>Sets which of the card's animations run, from what shows now (none while hidden).</summary>
-        private void Animate(bool shown, bool playing, bool connecting)
+        private void Animate(bool seen, bool playing, bool connecting)
         {
             _equaliser.IsVisible = !connecting;
+            var shown = seen;
             _equaliser.Classes.Set("playing", shown && playing && !connecting && !_compact);
-            _playingOn.Classes.Set("pulse", shown && connecting && !Lite && !_compact);
-            _logoBox.Classes.Set("drift", shown && !Lite && !_compact);
+            _playingOn.Classes.Set("pulse", shown && connecting && !_compact);
+            var drift = shown && !Lite && !_compact;
+            _logoBox.Classes.Set("drift", drift);
+            if (drift) _driftTimer.Start(); else _driftTimer.Stop();
         }
 
-        private bool _playing = true, _connecting;
+        /// <summary>How often the logo moves on, and how long each move takes.</summary>
+        private static readonly TimeSpan DriftEvery = TimeSpan.FromSeconds(5), DriftStepTime = TimeSpan.FromSeconds(1.2);
+        /// <summary>A loop of a few tens of pixels, visited one step at a time.</summary>
+        private static readonly (double X, double Y)[] DriftPath = { (0, 0), (8, -4), (16, -9), (24, -12), (30, -6), (36, 2), (30, 10), (22, 16), (12, 20), (4, 12) };
+        private readonly Avalonia.Threading.DispatcherTimer _driftTimer;
+        private int _driftAt;
+
+        private bool _playing = true, _connecting, _seen = true;
+
+        /// <summary>The logo's stepped drift is running.</summary>
+        internal bool Drifting => _driftTimer.IsEnabled;
+
+        /// <summary>Where the logo is drifting to now.</summary>
+        internal (double X, double Y) DriftOffset => DriftPath[_driftAt];
+
+        /// <summary>Moves the logo to its next drift point (the drift timer does this every few seconds).</summary>
+        internal void StepDrift()
+        {
+            _driftAt = (_driftAt + 1) % DriftPath.Length;
+            var (x, y) = DriftPath[_driftAt];
+            _logoBox.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse($"translate({x}px, {y}px)");
+        }
 
         /// <summary>Scaled into the guide's small preview frame: just a big logo, centred (the guide names the channel itself).</summary>
         public void SetCompact(bool compact)
@@ -169,7 +195,7 @@ namespace Baird.NewUi.Screens
             _logoBox.Height = compact ? 680 : 360;
             _row.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
             _row.Margin = compact ? new Thickness(0) : new Thickness(T.SafeX + 40, 0, T.SafeX, 0);
-            Animate(IsVisible, _playing, _connecting);
+            Animate(IsVisible && _seen, _playing, _connecting);
         }
 
         /// <summary>Shown while a radio channel plays; null hides it.</summary>
@@ -177,12 +203,13 @@ namespace Baird.NewUi.Screens
         /// <param name="hint">What holding OK offers ("Play on Sonos"), bottom left; null for none.</param>
         /// <param name="playing">The sound plays (false when paused: the equaliser stands still).</param>
         /// <param name="connecting">The Sonos is starting: the pill says so and pulses, and the equaliser makes way.</param>
+        /// <param name="seen">The viewer can see the card (at the video, nothing over it, the stream not let go): else nothing animates.</param>
         public void Update(Channel? channel, Programme? now, DateTimeOffset at, string? song = null, string? playingOn = null, string? hint = null,
-            bool playing = true, bool connecting = false)
+            bool playing = true, bool connecting = false, bool seen = true)
         {
             IsVisible = channel != null;
-            _playing = playing; _connecting = connecting;
-            Animate(IsVisible, playing, connecting);
+            _playing = playing; _connecting = connecting; _seen = seen;
+            Animate(IsVisible && seen, playing, connecting);
             if (channel == null) return;
             _playingOn.IsVisible = playingOn != null || connecting;
             _playingOnText.Inlines = connecting

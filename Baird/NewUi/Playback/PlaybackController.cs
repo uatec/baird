@@ -77,7 +77,13 @@ namespace Baird.NewUi.Playback
         {
             get => _speaker;
             // Found after startup: what's on offer (Play on Sonos) changes, so the screens and phones are told.
-            set { if (ReferenceEquals(_speaker, value)) return; _speaker = value; Changed?.Invoke(); }
+            set
+            {
+                if (ReferenceEquals(_speaker, value)) return;
+                _speaker = value;
+                if (value != null && !OnSonos) RecoverPausedSonos();
+                Changed?.Invoke();
+            }
         }
         private ISonosSpeaker? _speaker;
         /// <summary>Where the sound is playing. On the Sonos, mpv is stopped and the speaker fetches the stream itself.</summary>
@@ -164,6 +170,9 @@ namespace Baird.NewUi.Playback
         /// plays on (no silent gap) until the speaker says PLAYING; on a station change on the Sonos, <see cref="Output"/> is the Sonos.
         /// </summary>
         public bool SonosConnecting { get; private set; }
+
+        /// <summary>Where a pause-mute is remembered across a restart (null: not remembered).</summary>
+        public ISonosPauseMemory? PauseMemory { get; set; }
 
         /// <summary>Play on TV is on offer: the sound is on the Sonos, or on its way there (which it cancels).</summary>
         public bool CanListenOnTv => OnSonos || SonosConnecting;
@@ -424,21 +433,27 @@ namespace Baird.NewUi.Playback
         public Task<bool> ToggleSonosMuteAsync()
         {
             if (!OnSonos) return Task.FromResult(false);
-            if (_pausedByMute) { _viewerMuted = !_viewerMuted; _viewerMuteToggles++; return Task.FromResult(true); }
-            return ToggleSpeakerMuteAsync();
-        }
-
-        private async Task<bool> ToggleSpeakerMuteAsync()
-        {
-            var ok = await Speak(s => s.ToggleMuteAsync(), false, transport: false).ConfigureAwait(false);
-            if (ok) await OnUi(() => { _viewerMuted = !_viewerMuted; _viewerMuteToggles++; }).ConfigureAwait(false);
-            return ok;
+            // In turn, so it counts after a pause's mute read that is still on its way.
+            if (_pausedByMute) return Speak(_ =>
+            {
+                _viewerMuted = !_viewerMuted;
+                if (PauseMemory?.Load() is { } paused) PauseMemory.Save(paused with { Unmute = !_viewerMuted });
+                return Task.FromResult(true);
+            }, true, transport: false);
+            return Speak(async s =>
+            {
+                var ok = await s.ToggleMuteAsync().ConfigureAwait(false);
+                if (ok) _viewerMuted = !_viewerMuted;
+                return ok;
+            }, false, transport: false);
         }
 
         // ---- Pause on the Sonos is mute: its own pause drops a live stream, and Play would then reconnect and buffer ------------
-        /// <summary>The viewer's own mute (their mute key, or found muted when pausing). Baird's pause never changes it.</summary>
-        private bool _viewerMuted;
-        private int _viewerMuteToggles;
+        /// <summary>
+        /// The viewer's own mute (their mute key, or found muted when pausing). Baird's pause never changes it. Read and written only
+        /// by queued speaker commands, so each decision uses what the commands before it found, not a copy taken when it was queued.
+        /// </summary>
+        private volatile bool _viewerMuted;
         /// <summary>Baird's pause holds the speaker muted (whether or not the viewer had muted it too).</summary>
         private bool _pausedByMute;
         /// <summary>Paused so long the speaker was stopped for real; Play reconnects.</summary>
@@ -452,7 +467,48 @@ namespace Baird.NewUi.Playback
             _sonosReleased = false;
             if (!_pausedByMute) return;
             _pausedByMute = false;
-            if (!_viewerMuted) _ = Speak(s => s.SetMuteAsync(false), false, transport: false);
+            _ = Speak(EndPauseMuteAsync, false, transport: false);
+        }
+
+        /// <summary>A queued command: Baird's pause lets go of the speaker's mute, unless the viewer muted it, and forgets it.</summary>
+        private async Task<bool> EndPauseMuteAsync(ISonosSpeaker s)
+        {
+            var ok = _viewerMuted || await s.SetMuteAsync(false).ConfigureAwait(false);
+            if (ok) PauseMemory?.Forget();
+            return ok;
+        }
+
+        /// <summary>A queued command: pause as mute. Already muted (the viewer, or the Sonos app) needs nothing, and play won't unmute
+        /// it; a mute read that fails counts as not muted (so play unmutes).</summary>
+        private async Task<bool> StartPauseMuteAsync(ISonosSpeaker s)
+        {
+            var muted = await s.GetMuteAsync().ConfigureAwait(false);
+            _viewerMuted = muted == true;
+            var ok = _viewerMuted || await s.SetMuteAsync(true).ConfigureAwait(false);
+            if (ok && s.LastUri is { } uri) PauseMemory?.Save(new SonosPause(uri, Unmute: !_viewerMuted));
+            return ok;
+        }
+
+        /// <summary>
+        /// The speaker was just found: if Baird last left it paused (muted, still playing, holding the tuner) and restarted, and it still
+        /// plays that stream, it is stopped and unmuted. Anything else playing on it is someone else's.
+        /// </summary>
+        private void RecoverPausedSonos()
+        {
+            if (PauseMemory is not { } memory || memory.Load() is not { } paused) return;
+            _ = Speak(async s =>
+            {
+                var (state, uri) = await s.GetStateAsync().ConfigureAwait(false);
+                if (state == SonosState.Unknown) return false; // asked again when it's next found
+                if (state == SonosState.Playing && uri != null && System.Net.WebUtility.HtmlDecode(uri) == System.Net.WebUtility.HtmlDecode(paused.Uri))
+                {
+                    Console.WriteLine($"[Playback] {s.Room} was left paused (muted) by an earlier run: stopping it.");
+                    await s.StopAsync().ConfigureAwait(false);
+                    if (paused.Unmute) await s.SetMuteAsync(false).ConfigureAwait(false);
+                }
+                memory.Forget();
+                return true;
+            });
         }
 
         /// <summary>Paused for <see cref="SonosPausedStopAfter"/>: the speaker stops for real; what plays stays (Play reconnects).</summary>
@@ -561,7 +617,7 @@ namespace Baird.NewUi.Playback
                 Output = AudioOutput.Tv;
                 IsAudioOnly = false;
                 Start(Current.Url, null);
-                Notice?.Invoke("Playing on the TV");
+                Notice?.Invoke(SonosWords.NotAnswering);
             });
         }
 
@@ -711,7 +767,13 @@ namespace Baird.NewUi.Playback
                 if (!SonosConnecting) _ = ToggleSonosPauseAsync(); // tuning a station: nothing to pause yet
                 return;
             }
-            if (SonosConnecting) { _generation++; CancelConnecting(); } // pausing the TV mid hand-over keeps it on the TV, paused
+            if (SonosConnecting)
+            {
+                // Pausing the TV mid hand-over keeps it on the TV, paused.
+                _generation++;
+                CancelConnecting();
+                Notice?.Invoke(SonosWords.StayingOnTv);
+            }
             if (IsPaused || _engine.State == PlaybackState.Paused)
             {
                 if (_pausedAt is { } at && Current.Kind == "live") BehindLive += _now() - at;
@@ -746,28 +808,13 @@ namespace Baird.NewUi.Playback
             var pause = !IsPaused;
             IsPaused = pause;
             _pauseToggles++;
-            var toggles = _viewerMuteToggles;
             _pausedStop?.Dispose(); _pausedStop = null;
             if (pause) _pausedStop = _timers.After(SonosPausedStopAfter, () => ReleaseSonos(generation));
-            var viewerMuted = _viewerMuted;
             _pausedByMute = pause;
             Changed?.Invoke();
-            bool ok;
-            bool? wasMuted = null;
-            if (pause)
-            {
-                (ok, wasMuted) = await Speak(async s =>
-                {
-                    // Already muted (by the viewer, or the Sonos app): the pause needs nothing, and play won't unmute it.
-                    var muted = await s.GetMuteAsync().ConfigureAwait(false);
-                    return muted == true ? (true, muted) : (await s.SetMuteAsync(true).ConfigureAwait(false), muted);
-                }, (false, (bool?)null), transport: false).ConfigureAwait(false);
-            }
-            else ok = viewerMuted || await Speak(s => s.SetMuteAsync(false), false, transport: false).ConfigureAwait(false);
+            var ok = await Speak(pause ? StartPauseMuteAsync : EndPauseMuteAsync, false, transport: false).ConfigureAwait(false);
             await OnUi(() =>
             {
-                // What the viewer pressed meanwhile counts on top of what the speaker said.
-                if (wasMuted is { } m) _viewerMuted = m ^ ((_viewerMuteToggles - toggles) % 2 == 1);
                 if (ok || generation != _generation || !OnSonos || IsPaused != pause) return;
                 IsPaused = !pause;
                 _pausedByMute = !pause;

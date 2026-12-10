@@ -112,10 +112,11 @@ namespace Baird.Services.Remote
     /// play from the phone has started. <paramref name="EndsAt"/>: "HH:mm". <paramref name="SubtitlesOn"/> and <paramref name="Audio"/>
     /// (the track's label): null when not offered. <paramref name="Channel"/>: the live channel's name. <paramref name="Autoplay"/>:
     /// on demand, whether Up next plays by itself (Settings' autoplay). <paramref name="ListenOn"/>: the Listen on button's words
-    /// ("Play on Sonos", "Play on TV"); null when not offered.
+    /// ("Play on Sonos", "Play on TV"); null when not offered. <paramref name="Connecting"/>: the Sonos is starting (play/pause shows
+    /// loading, not a live pause).
     /// </summary>
     public sealed record NowPlayingInfo(string Kind, string? Ref, string? Subtitle, string? EndsAt, bool? SubtitlesOn, string? Audio, bool CanStartOver,
-        bool CanJumpToLive, string? Channel, bool Autoplay = false, string? ListenOn = null);
+        bool CanJumpToLive, string? Channel, bool Autoplay = false, string? ListenOn = null, bool Connecting = false);
 
     /// <summary>
     /// What the phone shows: what is playing, its scrub bar (null when nothing is playing), the TV's current input, if any, and Now
@@ -348,6 +349,7 @@ namespace Baird.Services.Remote
                     w.WriteString("channel", n.Channel);
                     w.WriteBoolean("autoplay", n.Autoplay);
                     w.WriteString("listenOn", n.ListenOn);
+                    w.WriteBoolean("connecting", n.Connecting);
                     w.WriteEndObject();
                 }
                 else w.WriteNull("nowPlaying");

@@ -218,6 +218,7 @@ namespace Baird.Tests.NewUi
             var player = new ShellPhonePlayer(rig.Ctx, () => false, run => run().GetAwaiter().GetResult());
             var app = new PhoneApp(world.Search, world.Shows, null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player, new PhoneRefs(), source);
             Assert.Contains(SonosWords.Connecting, app.NowPlayingOf()!.Subtitle);
+            Assert.True(app.NowPlayingOf()!.Connecting);                // the phone's play/pause shows loading, not a live pause
 
             source.Controls.SwitchOutput();
             Assert.False(rig.Ctx.Playback.SonosConnecting);
@@ -225,6 +226,7 @@ namespace Baird.Tests.NewUi
             Assert.False(source.Snapshot!.SonosConnecting);
             Assert.Equal("Play on Sonos", source.Snapshot.ListenOn);
             Assert.DoesNotContain(SonosWords.Connecting, app.NowPlayingOf()!.Subtitle);
+            Assert.False(app.NowPlayingOf()!.Connecting);
         }
     }
 }

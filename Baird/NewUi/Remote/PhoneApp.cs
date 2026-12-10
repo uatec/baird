@@ -401,7 +401,7 @@ namespace Baird.NewUi.Remote
                 if (s.SonosConnecting) line = line == null ? Playback.SonosWords.Connecting : $"{line} · {Playback.SonosWords.Connecting}";
                 return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, line,
                     Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name,
-                    ListenOn: s.ListenOn);
+                    ListenOn: s.ListenOn, Connecting: s.SonosConnecting);
             }
             var now = _now();
             var show = ShowOf(s);
