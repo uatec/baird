@@ -286,6 +286,36 @@ namespace Baird.Tests.Services
             Assert.False(called);
         }
 
+        private CastApi ProviderApi() =>
+            new(_pairings, _ => Task.FromResult(""), () => null, providerAsset: (k, n) => k == "netflix" && n == "logo.png" ? ("image/png", new byte[] { 1, 2 }) : null);
+
+        [Fact]
+        public async Task Provider_asset_route_serves_with_token()
+        {
+            var token = _pairings.Issue();
+            var res = await ProviderApi().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/netflix/logo.png", ""));
+            Assert.Equal(200, res.Status);
+            Assert.Equal("image/png", res.ContentType);
+            Assert.Equal(new byte[] { 1, 2 }, res.Body);
+            Assert.Equal("max-age=604800", res.CacheControl);
+        }
+
+        [Fact]
+        public async Task Provider_asset_route_without_pairing_is_refused()
+        {
+            _pairings.Issue();
+            Assert.Equal(403, (await ProviderApi().HandleAsync(new CastRequest("GET", "/phone/nope/remote/provider/netflix/logo.png", ""))).Status);
+        }
+
+        [Fact]
+        public async Task Provider_asset_route_unknown_is_404()
+        {
+            var token = _pairings.Issue();
+            Assert.Equal(404, (await ProviderApi().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/hbo/logo.png", ""))).Status);
+            Assert.Equal(404, (await ProviderApi().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/netflix", ""))).Status);
+            Assert.Equal(404, (await new CastApi(_pairings, _ => Task.FromResult(""), () => null).HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/netflix/logo.png", ""))).Status);
+        }
+
         [Fact]
         public async Task Remote_page_for_an_unknown_phone_is_403()
         {

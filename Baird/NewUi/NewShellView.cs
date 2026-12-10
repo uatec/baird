@@ -537,7 +537,7 @@ namespace Baird.NewUi
                 _remoteHub = new RemoteHub(cmd => _phoneRemote?.Handle(cmd), (link, r) => _ = phoneApp.HandleAsync(link, r));
                 pairings.Forgotten += _remoteHub.CloseAll;
                 _phones = new CastServer(new CastApi(pairings, link => PlayFromPhoneAsync(link, router), CastApi.FindShortcut, () => config["Baird:ShortcutLink"], _remoteHub,
-                    phoneArt != null ? phoneArt.GetAsync : null), phonePort);
+                    phoneArt != null ? phoneArt.GetAsync : null, PhoneProviderAssets.Read), phonePort);
                 _phones.Start();
             }
 

@@ -46,6 +46,7 @@ namespace Baird.Services.Cast
         private readonly Func<string?> _shortcutPath;
         private readonly Func<string?> _shortcutLink;
         private readonly Func<string, Task<(byte[] Bytes, string ContentType)?>>? _art;
+        private readonly Func<string, string, (string Mime, byte[] Bytes)?>? _providerAsset;
 
         /// <summary>The phones using Baird as a remote, or null when there is no remote.</summary>
         public RemoteHub? Remote { get; }
@@ -58,10 +59,13 @@ namespace Baird.Services.Cast
         /// </param>
         /// <param name="remote">Carries the phone remote's WebSockets; null serves no remote socket.</param>
         /// <param name="art">The picture for a ref (GET remote/art/&lt;ref&gt;), or null when there is none; null serves no artwork.</param>
+        /// <param name="providerAsset">A streaming service's logo/wordmark/font (GET remote/provider/&lt;key&gt;/&lt;name&gt;), or null when there is none; null serves none.</param>
         public CastApi(PhonePairings pairings, Func<CastLink, Task<string>> play, Func<string?> shortcutPath, Func<string?>? shortcutLink = null,
-            RemoteHub? remote = null, Func<string, Task<(byte[] Bytes, string ContentType)?>>? art = null)
+            RemoteHub? remote = null, Func<string, Task<(byte[] Bytes, string ContentType)?>>? art = null,
+            Func<string, string, (string Mime, byte[] Bytes)?>? providerAsset = null)
         {
             _art = art;
+            _providerAsset = providerAsset;
             _pairings = pairings; _play = play; _shortcutPath = shortcutPath; _shortcutLink = shortcutLink ?? (() => null);
             Remote = remote;
         }
@@ -124,6 +128,13 @@ namespace Baird.Services.Cast
                         var picture = _art == null ? null : await _art(Uri.UnescapeDataString(sub["remote/art/".Length..])).ConfigureAwait(false);
                         return picture is { } p
                             ? new CastResponse(200, p.ContentType, p.Bytes, CacheControl: "private, max-age=86400", NoSniff: true)
+                            : CastResponse.Html(404, Page("Not found", "<p>Nothing here.</p>"));
+                    case ("GET", var sub) when sub.StartsWith("remote/provider/", StringComparison.Ordinal):
+                        if (!_pairings.Accept(token)) return CastResponse.Html(403, Page("Not connected", "<p>This phone isn't connected to Baird any more.</p>"));
+                        var parts = sub["remote/provider/".Length..].Split('/');
+                        var asset = _providerAsset != null && parts.Length == 2 ? _providerAsset(Uri.UnescapeDataString(parts[0]), Uri.UnescapeDataString(parts[1])) : null;
+                        return asset is { } a
+                            ? new CastResponse(200, a.Mime, a.Bytes, CacheControl: "max-age=604800", NoSniff: true)
                             : CastResponse.Html(404, Page("Not found", "<p>Nothing here.</p>"));
                 }
             }
