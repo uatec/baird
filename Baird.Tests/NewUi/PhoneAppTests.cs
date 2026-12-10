@@ -582,8 +582,8 @@ namespace Baird.Tests.NewUi
             Assert.False(rig.App.NowPlayingOf()!.Autoplay);
 
             Assert.Null(rig.App.NowPlayingOf()!.ListenOn); // no speaker offered
-            src.ListenOn = "Listen on Living Room";
-            Assert.Equal("Listen on Living Room", rig.App.NowPlayingOf()!.ListenOn);
+            src.ListenOn = "Play on Sonos";
+            Assert.Equal("Play on Sonos", rig.App.NowPlayingOf()!.ListenOn);
             src.ListenOn = null;
 
             var ch4 = CatalogueTests.Channels[1];

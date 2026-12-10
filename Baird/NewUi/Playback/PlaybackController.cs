@@ -76,7 +76,7 @@ namespace Baird.NewUi.Playback
         public ISonosSpeaker? Speaker
         {
             get => _speaker;
-            // Found after startup: what's on offer (Listen on Living Room) changes, so the screens and phones are told.
+            // Found after startup: what's on offer (Play on Sonos) changes, so the screens and phones are told.
             set { if (ReferenceEquals(_speaker, value)) return; _speaker = value; Changed?.Invoke(); }
         }
         private ISonosSpeaker? _speaker;
@@ -283,7 +283,7 @@ namespace Baird.NewUi.Playback
                 if (!ok)
                 {
                     Console.WriteLine($"[Playback] {speaker.Room} didn't take {ch.Name}; staying on the TV.");
-                    Notice?.Invoke($"{speaker.Room} isn't answering");
+                    Notice?.Invoke(SonosWords.NotAnswering);
                     Changed?.Invoke();
                     return;
                 }
@@ -370,7 +370,7 @@ namespace Baird.NewUi.Playback
             Output = AudioOutput.Tv;
             Current = null; IsLoading = false; IsPaused = false; IsAudioOnly = false; StreamTitle = null; Failure = null;
             Changed?.Invoke();
-            Notice?.Invoke($"{Speaker?.Room ?? "The Sonos"} stopped");
+            Notice?.Invoke(SonosWords.Stopped);
             StoppedElsewhere?.Invoke();
         }
 

@@ -53,7 +53,7 @@ namespace Baird.NewUi.Remote
 
         public NowPlayingSnapshot? Snapshot => _snapshot;
 
-        /// <summary>Now playing's Listen on button, as the TV's hold-OK menu: to the Sonos when it's on offer, back to the TV when on it.</summary>
+        /// <summary>Now playing's Play on button, as the TV's hold-OK menu: to the Sonos when it's on offer, back to the TV when on it.</summary>
         private void SwitchOutput()
         {
             var p = _ctx.Playback;
@@ -63,7 +63,7 @@ namespace Baird.NewUi.Remote
 
         /// <summary>The Listen on button's words, as the TV's hold-OK menu has them; null when it doesn't offer one.</summary>
         private static string? ListenOn(Playback.PlaybackController p) =>
-            p.Output == Playback.AudioOutput.Sonos ? "Listen on the TV" : p.CanListenOnSonos ? $"Listen on {p.Speaker!.Room}" : null;
+            p.Output == Playback.AudioOutput.Sonos ? Playback.SonosWords.PlayOnTv : p.CanListenOnSonos ? Playback.SonosWords.PlayOnSonos : null;
         public IReadOnlyList<HomeCard>? HeldUpNext => _ctx.Home.LastUpNext;
         public IReadOnlyList<HomeCard>? HeldWatchlist => _ctx.Home.LastWatchlist;
         public bool Autoplay => _ctx.Autoplay;

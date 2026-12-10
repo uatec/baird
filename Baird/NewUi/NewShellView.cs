@@ -253,12 +253,12 @@ namespace Baird.NewUi
             radio.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Relative);
             Shell.Motion.Animate(radio, Shell.Motion.Med);
             _shell.Stage.Children.Insert(0, radio);
-            // On the Sonos: "Playing on Living Room", and the hint offers the way back; on the TV it offers the Sonos when it can.
+            // On the Sonos: "Playing on Sonos", and the hint offers the way back; on the TV it offers the Sonos when it can.
             void RefreshRadio() => radio.Update(
                 playback.Current is { Kind: "live", Channel: { } rc } && playback.IsAudioOnly && !playback.IsLoading && playback.Failure == null ? rc : null,
                 _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle,
-                playingOn: playback.Output == AudioOutput.Sonos ? playback.Speaker?.Room : null,
-                hint: playback.Output == AudioOutput.Sonos ? "Listen on the TV" : playback.CanListenOnSonos ? $"Listen on {playback.Speaker!.Room}" : null);
+                playingOn: playback.Output == AudioOutput.Sonos ? SonosWords.Name : null,
+                hint: playback.Output == AudioOutput.Sonos ? SonosWords.PlayOnTv : playback.CanListenOnSonos ? SonosWords.PlayOnSonos : null);
             playback.Notice += m => _ctx.Toast(m);
             // The Sonos, looked for in the background (never holding up startup) until found, and again when a radio station starts:
             // until then no Sonos options show.

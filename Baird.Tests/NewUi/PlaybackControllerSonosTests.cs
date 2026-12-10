@@ -97,7 +97,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(AudioOutput.Tv, c.Output);
             Assert.DoesNotContain("stop", e.Calls);
             Assert.Null(c.Failure);
-            Assert.Equal(new[] { "Living Room isn't answering" }, notices);
+            Assert.Equal(new[] { "Sonos isn't answering" }, notices);
         }
 
         [Fact]
@@ -493,7 +493,7 @@ namespace Baird.Tests.NewUi
 
             await c.CheckSonosAsync();
 
-            Assert.Equal(new[] { "Living Room stopped" }, notices);
+            Assert.Equal(new[] { "Sonos stopped" }, notices);
             Assert.Equal(1, told);
         }
 

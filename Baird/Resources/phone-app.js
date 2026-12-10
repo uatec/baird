@@ -1393,7 +1393,7 @@
     audio.hidden = !shown || shown.audio == null;
     audio.querySelector("span").textContent = shown && shown.audio != null ? shown.audio : "";
     $("np-startover").hidden = !shown || !shown.canStartOver;
-    // "Listen on Living Room" / "Listen on the TV", as the TV's hold-OK menu offers it.
+    // "Play on Sonos" / "Play on TV", as the TV's hold-OK menu offers it.
     const output = $("np-output");
     output.hidden = !shown || shown.listenOn == null;
     output.textContent = shown && shown.listenOn != null ? shown.listenOn : "";
