@@ -52,7 +52,8 @@ namespace Baird.NewUi.Screens
         private CatalogueTitle _title;
         /// <summary>
         /// The provider the page was opened inside (<see cref="CatalogueTitle.PreferService"/>), else null: its theme, its copy plays first,
-        /// a button that plays from elsewhere says where, and Seerr's requests and downloads are not offered.
+        /// a button that plays from elsewhere says where, no library or download status is shown, and a request is only offered as the
+        /// way to get a title nothing can play, or as the alternative to playing it (see the buttons' Inside).
         /// </summary>
         private readonly Provider? _provider;
         private bool _warmed;
@@ -678,8 +679,8 @@ namespace Baird.NewUi.Screens
             return ShowDetails.SeriesSummary(d.Seasons.Select(NotOnItsWay).ToList(), "not streaming", none);
         }
 
-        /// <summary>Seerr can take a request for this title from this page (never inside a provider).</summary>
-        private bool CanRequest => _provider == null && _ctx.Shows?.CanRequest == true && _title.Seerr != null;
+        /// <summary>Seerr can take a request for this title from this page.</summary>
+        private bool CanRequest => _ctx.Shows?.CanRequest == true && _title.Seerr != null;
 
         /// <summary>
         /// A play button's label inside a provider: as it is when it plays the provider's copy (or there is no provider), else where it
@@ -699,25 +700,37 @@ namespace Baird.NewUi.Screens
             var canRequest = CanRequest && t.Seerr != null;
             var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
             var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now(), FilmAbout?.TrailerKey);
-            if (_provider != null) actions = Inside(actions, t, _provider);
+            if (_provider != null) actions = Inside(actions, t, _provider, canRequest && !Checking && Adapters.ShowActions.Requestable(d));
             return actions.Select(a => Button(a, d, inWatchlist == true) with { Kind = a.Kind }).ToList();
         }
 
         /// <summary>
-        /// The buttons inside a provider: a play button says where it plays when that isn't the provider; nothing requested, downloading
-        /// or waiting in the library is offered, nor deleting or discarding anything; and when nothing can play, the first button says it isn't on the provider (before a Trailer, as outside).
+        /// The buttons inside a provider (owner, 2026-12-10). A play button says where it plays when that isn't the provider, and stays
+        /// first; when Seerr can take a request (<paramref name="canRequest"/>: it knows the title, and nothing of it is in the library or
+        /// asked for), "Request…" comes right after it as the alternative. When nothing can play it, Request is the only button (after a
+        /// request already made, which says so); with nothing to request either, the first button says it isn't on the provider (before
+        /// a Trailer, as "Not available" is outside). Nothing waiting in the library is offered, nor deleting or discarding anything.
         /// </summary>
-        private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p)
+        private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p, bool canRequest)
         {
             var list = actions
-                .Where(a => a.Kind is not (Adapters.TitleActionKind.Requested or Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard
-                    or Adapters.TitleActionKind.Delete or Adapters.TitleActionKind.NotAvailable))
+                .Where(a => a.Kind is not (Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard or Adapters.TitleActionKind.Delete
+                    or Adapters.TitleActionKind.NotAvailable or Adapters.TitleActionKind.RequestSeasons))
                 .Select(a => a.Kind == Adapters.TitleActionKind.Play
                     ? a with { Label = PlayLabel(a.Label, a.Episode?.Source?.Service ?? a.Card?.Source ?? t.Best?.Service, p) }
                     : a)
                 .ToList();
-            if (!list.Any(a => a.Kind is Adapters.TitleActionKind.Play or Adapters.TitleActionKind.Checking))
-                list.Insert(0, new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0)); // first, as "Not available" is outside
+            if (list.Any(a => a.Kind == Adapters.TitleActionKind.Checking)) return list;
+            var request = new Adapters.TitleAction(Adapters.TitleActionKind.RequestSeasons, "Request…", false);
+            var play = list.FindIndex(a => a.Kind == Adapters.TitleActionKind.Play);
+            if (play >= 0)
+            {
+                if (canRequest) list.Insert(play + 1, request);
+                return list;
+            }
+            var asked = list.FirstOrDefault(a => a.Kind == Adapters.TitleActionKind.Requested);
+            if (canRequest) return asked != null ? new() { asked, request } : new() { request with { Primary = true } };
+            if (asked == null) list.Insert(0, new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0));
             return list;
         }
 
@@ -763,31 +776,38 @@ namespace Baird.NewUi.Screens
         /// <summary>The Request… sheet, scoped to a season (and an episode) when opened from one.</summary>
         public void OpenRequest(int? season, int? episode)
         {
-            var d = _details;
-            if (d == null || _ctx.Shows == null) return;
+            if (_details is { } d && _ctx.Shows != null) OpenRequestSheet(_ctx, d, season, episode, Request);
+        }
+
+        /// <summary>
+        /// The Request… sheet for a title (from its page, or a tile's options inside a provider): the film, or its missing seasons (the
+        /// one asked about first). <paramref name="request"/> sends what was chosen (null seasons: the film).
+        /// </summary>
+        public static void OpenRequestSheet(NewUiContext ctx, ShowDetails d, int? season, int? episode, Action<IReadOnlyList<int>?> request)
+        {
             var t = d.Title;
             var choices = new List<Choice>();
             if (t.Kind != TitleKind.Series)
-                choices.Add(new($"Request {t.Name}", "Downloads to Jellyfin", () => Request(null)));
+                choices.Add(new($"Request {t.Name}", "Downloads to Jellyfin", () => request(null)));
             else
             {
                 var missing = d.MissingSeasons.ToList();
                 var s = season is { } n ? d.Seasons.FirstOrDefault(x => x.Number == n) : null;
                 if (s is { State: SeasonState.Partial } && episode != null)
                 {
-                    _ctx.Toast($"Season {s.Number} is partly in your library. Seerr can't request the rest of a season it already has part of.");
+                    ctx.Toast($"Season {s.Number} is partly in your library. Seerr can't request the rest of a season it already has part of.");
                     return;
                 }
                 if (s is { State: SeasonState.Missing })
                     choices.Add(episode is { } e
-                        ? new($"Season {s.Number}, for episode {e}", $"Seerr requests whole seasons: all {s.EpisodeCount} episodes", () => Request(new[] { s.Number }))
-                        : new($"Season {s.Number}", $"{s.EpisodeCount} episodes", () => Request(new[] { s.Number })));
-                if (missing.Count > 1) choices.Add(new("All missing seasons", ShowDetails.Label(missing), () => Request(missing)));
+                        ? new($"Season {s.Number}, for episode {e}", $"Seerr requests whole seasons: all {s.EpisodeCount} episodes", () => request(new[] { s.Number }))
+                        : new($"Season {s.Number}", $"{s.EpisodeCount} episodes", () => request(new[] { s.Number })));
+                if (missing.Count > 1) choices.Add(new("All missing seasons", ShowDetails.Label(missing), () => request(missing)));
                 foreach (var m in missing.Where(m => m != s?.Number))
-                    choices.Add(new($"Season {m}", $"{d.Seasons.First(x => x.Number == m).EpisodeCount} episodes", () => Request(new[] { m })));
+                    choices.Add(new($"Season {m}", $"{d.Seasons.First(x => x.Number == m).EpisodeCount} episodes", () => request(new[] { m })));
             }
-            if (choices.Count == 0) { _ctx.Toast("Nothing left to request: every season is in the library or on its way."); return; }
-            _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Request {t.Name}", "Seerr downloads it to Jellyfin, then it appears in Up next", choices)));
+            if (choices.Count == 0) { ctx.Toast("Nothing left to request: every season is in the library or on its way."); return; }
+            ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Request {t.Name}", "Seerr downloads it to Jellyfin, then it appears in Up next", choices)));
         }
 
         private async void Request(IReadOnlyList<int>? seasons)
@@ -964,6 +984,9 @@ namespace Baird.NewUi.Screens
                 .Select(e => new Choice(e.Label, e.Hint, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, e.Source)))).ToList();
             if (t.Sources[0].Resume > TimeSpan.Zero)
                 choices.Add(new("Play from the start", null, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, t.Sources[0]) with { Resume = TimeSpan.Zero })));
+            // Inside a provider a request is the alternative to playing it, as on the page's buttons.
+            if (_provider != null && _buttons.Any(b => b.Kind == Adapters.TitleActionKind.RequestSeasons))
+                choices.Add(new("Request…", "Seerr downloads it to Jellyfin", () => OpenRequest(null, null)));
             choices.Add(new("More\u2026", null, () => _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", Adapters.CatalogueSearch.CardOf(t)))));
             _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Play {t.Name} from\u2026", null, choices)));
         }

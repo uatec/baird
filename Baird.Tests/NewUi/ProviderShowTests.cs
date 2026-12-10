@@ -12,6 +12,7 @@ using Baird.NewUi.Controls;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
 using Baird.NewUi.Screens;
+using Baird.NewUi.Theme;
 using Baird.Services;
 using Xunit;
 
@@ -58,8 +59,12 @@ namespace Baird.Tests.NewUi
                 CatalogueTests.Item("nf-s1e1", "Simpsons Roasting on an Open Fire", source: "Netflix", stream: "https://www.netflix.com/watch/s1e1"),
                 CatalogueTests.Item("nf-s1e2", "Bart the Genius", source: "Netflix", stream: "https://www.netflix.com/watch/s1e2"),
             };
+            // Heat: on Netflix only, and Seerr hasn't got it (it can be requested).
+            nf.Items.Add(CatalogueTests.Item("nf-heat", "Heat", source: "Netflix", details: "1995", stream: "https://www.netflix.com/watch/heat"));
             var home = HomeScreenTests.Context();
             var w = CatalogueTests.Build(nf);
+            w.Seerr.Results.Add(new JellyseerrSearchResult { Id = 949, MediaType = "movie", Title = "Heat", ReleaseDate = "1995-12-15", MediaInfoStatus = 1 });
+            w.Seerr.Status[949] = new JellyseerrMediaStatus(1, Array.Empty<JellyseerrSeason>(), Array.Empty<JellyseerrDownload>());
             home.Ctx.Search = w.Search;
             home.Ctx.Shows = w.Shows;
             home.Ctx.Channels = CatalogueTests.Channels;
@@ -215,20 +220,122 @@ namespace Baird.Tests.NewUi
             Assert.Equal("https://www.netflix.com/watch/alien", rig.Home.Engine.Plays.Single().Url);
         }
 
+        /// <summary>Every piece of text on the page but its buttons' words.</summary>
+        private static List<string> TextsBesideButtons(ShowPage page) =>
+            page.View.GetLogicalDescendants().OfType<TextBlock>().Where(t => !t.GetLogicalAncestors().OfType<PillButton>().Any())
+                .Select(t => t.Text ?? "").Where(t => t.Length > 0).ToList();
+
         [AvaloniaFact]
-        public async Task Show_page_inside_netflix_offers_no_requests()
+        public async Task Inside_netflix_a_title_nothing_plays_offers_only_request()
         {
             var rig = Build();
             var severance = await Open(rig, SeerrCard("tmdb:tv:95396", "Severance", CardKind.Series, "get") with { PreferService = "Netflix" });
-            Assert.DoesNotContain("Request…", severance.ButtonLabels);
-            Assert.Equal("Not on Netflix right now", severance.ButtonLabels[^1]);
-            Assert.DoesNotContain(Texts(severance), Status);
+            Assert.Equal(new[] { "Request…" }, severance.ButtonLabels);
+            Assert.DoesNotContain(TextsBesideButtons(severance), Status); // no status words: the line under the title says where it streams
+            Assert.Contains("Not on Netflix right now", Texts(severance));
+            severance.OnAction(UiAction.Ok, false);
+            var sheet = Assert.IsType<ChoiceList>(rig.Ctx.Nav.State.Overlay?.Params);
+            Assert.Equal("Request Severance", sheet.Title);
+            Assert.Contains("All missing seasons", sheet.Choices.Select(c => c.Label));
+        }
 
+        [AvaloniaFact]
+        public async Task Inside_netflix_a_title_already_requested_says_so_and_offers_no_new_request()
+        {
+            var rig = Build();
+            rig.World.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), new[] { new JellyseerrDownload(null, null, 100, 25) });
             var requested = await Open(rig, SeerrCard("tmdb:movie:999", "The Simpsons Movie", CardKind.Film) with { PreferService = "Netflix" });
-            Assert.DoesNotContain(requested.ButtonLabels, l => l.StartsWith("Requested", StringComparison.Ordinal) || l == "In your library");
-            Assert.Equal("Not on Netflix right now", requested.ButtonLabels[^1]);
-            Assert.DoesNotContain(Texts(requested), Status);              // the line under the title says so too, not "Requested"
-            Assert.Equal(2, Texts(requested).Count(x => x == "Not on Netflix right now"));
+            Assert.StartsWith("Requested", requested.ButtonLabels[0]);
+            Assert.DoesNotContain("Request…", requested.ButtonLabels);
+            Assert.DoesNotContain("In your library", requested.ButtonLabels);
+            Assert.DoesNotContain(TextsBesideButtons(requested), Status); // the line under the title: where it streams, not "Requested"
+            Assert.Contains("Not on Netflix right now", TextsBesideButtons(requested));
+        }
+
+        [AvaloniaFact]
+        public async Task Inside_netflix_play_stays_first_and_request_is_the_alternative()
+        {
+            var rig = Build();
+            var heat = await Open(rig, SeerrCard("tmdb:movie:949", "Heat", CardKind.Film) with { PreferService = "Netflix" });
+            Assert.Equal(new[] { "Play", "Request…" }, heat.ButtonLabels.Take(2));
+            // Hold OK on Play: where it plays from (Netflix first), then the request as the alternative.
+            heat.OnAction(UiAction.HoldOk, false);
+            var sheet = Assert.IsType<ChoiceList>(rig.Ctx.Nav.State.Overlay?.Params);
+            Assert.Equal("Netflix", sheet.Choices[0].Label);
+            Assert.Contains("Request…", sheet.Choices.Select(c => c.Label));
+            rig.Ctx.Nav.CloseOverlay();
+            heat.OnAction(UiAction.Ok, false);
+            Assert.Equal("https://www.netflix.com/watch/heat", rig.Home.Engine.Plays.Single().Url);
+
+            // A series that plays and has a season Seerr hasn't got: the same.
+            var simpsons = await Open(rig, SeerrCard("tmdb:tv:456", "The Simpsons", CardKind.Series) with { PreferService = "Netflix" });
+            Assert.StartsWith("Play S1 E1", simpsons.ButtonLabels[0]);
+            Assert.Equal("Request…", simpsons.ButtonLabels[1]);
+
+            // Alien: in the library already, so nothing to request.
+            var alien = await Open(rig, Alien with { PreferService = "Netflix" });
+            Assert.Equal("Play", alien.ButtonLabels[0]);
+            Assert.DoesNotContain("Request…", alien.ButtonLabels);
+        }
+
+        // ------------------------------------------------------------------ a tile's options inside the space
+        private sealed class Rows(params ProviderRow[] rows) : IProviderRowSource
+        {
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) => Task.FromResult<IReadOnlyList<ProviderRow>>(rows);
+        }
+
+        private static async Task<ItemActions> Options(SearchRig rig, HomeCard card, bool fromUpNext = false)
+        {
+            var options = new ItemActions(rig.Ctx, card, fromUpNext: fromUpNext, inside: Providers.ByKey("netflix"));
+            await options.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            return options;
+        }
+
+        private static HomeCard SeerrTile(string id, string name, CardKind kind) => new(kind, id, name, null, null, null, null, "Seerr", PlayVia.None);
+
+        [AvaloniaFact]
+        public async Task Hold_ok_on_a_trending_tile_opens_options_with_request()
+        {
+            var rig = Build();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { new Rows(new ProviderRow("Trending on Netflix", new[] { SeerrTile("tmdb:tv:95396", "Severance", CardKind.Series) }, ProviderRowKind.Trending)) });
+            var page = new ProviderPage(rig.Ctx, Providers.ByKey("netflix")!);
+            new Window { Width = 1920, Height = 1080, Content = page.View }.Show();
+            await page.Loaded;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(page.OnAction(UiAction.HoldOk, false));
+            Assert.Equal(ItemActions.ProviderOverlay, rig.Ctx.Nav.State.Overlay?.Name);
+            var item = Assert.IsType<ProviderItem>(rig.Ctx.Nav.State.Overlay!.Params);
+            var options = await Options(rig, item.Card);
+            // Nothing plays Severance: its page, and the request.
+            Assert.Equal(new[] { "More info", "Request…" }, options.Items);
+            options.OnAction(UiAction.Down, false);
+            options.OnAction(UiAction.Ok, false);
+            var sheet = Assert.IsType<ChoiceList>(rig.Ctx.Nav.State.Overlay?.Params);
+            Assert.Equal("Request Severance", sheet.Title);
+        }
+
+        [AvaloniaFact]
+        public async Task A_tiles_options_inside_netflix_play_it_there_first_then_elsewhere()
+        {
+            var rig = Build();
+            var heat = await Options(rig, SeerrTile("tmdb:movie:949", "Heat", CardKind.Film));
+            Assert.Equal(new[] { "Play on Netflix", "More info", "Add to watchlist", "Request…" }, heat.Items);
+            heat.OnAction(UiAction.Ok, false);
+            Assert.Equal("https://www.netflix.com/watch/heat", rig.Home.Engine.Plays.Single().Url);
+
+            // Alien: Netflix's copy first, then the library's; in the library, so no request.
+            var alien = await Options(rig, SeerrTile("tmdb:movie:348", "Alien", CardKind.Film));
+            Assert.Equal(new[] { "Play on Netflix", "Play from your library", "More info" }, alien.Items.Take(3));
+            Assert.DoesNotContain("Request…", alien.Items);
+            alien.OnAction(UiAction.Down, false);
+            alien.OnAction(UiAction.Down, false);
+            alien.OnAction(UiAction.Ok, false); // More info: its page, inside Netflix
+            var title = Assert.IsType<CatalogueTitle>(rig.Ctx.Nav.State.Pages[^1].Params);
+            Assert.Equal(("Alien", "Netflix"), (title.Name, title.PreferService));
+
+            // From Continue watching: it can be forgotten too.
+            Assert.Equal("Forget this", (await Options(rig, SeerrTile("tmdb:movie:949", "Heat", CardKind.Film), fromUpNext: true)).Items[^1]);
         }
 
         [AvaloniaFact]
@@ -244,7 +351,7 @@ namespace Baird.Tests.NewUi
             Assert.NotEmpty(badges);
             Assert.DoesNotContain(badges, b => b != null && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal)));
             // Nor the line under the title, the season tabs, or a season's Hold-OK sheet: season 3 (downloading) is just not streaming.
-            Assert.DoesNotContain(Texts(page), Status);
+            Assert.DoesNotContain(TextsBesideButtons(page), Status); // (its buttons offer the request: season 4 isn't anywhere)
             Assert.Contains("Not streaming", Texts(page));
             page.SeasonActions(page.Details!.Seasons[2]);
             var sheet = rig.Ctx.Nav.State.Overlay?.Params as ChoiceList;
