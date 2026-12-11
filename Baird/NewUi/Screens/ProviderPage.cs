@@ -89,6 +89,8 @@ namespace Baird.NewUi.Screens
         private bool _skipKeyHeld;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
         private bool _shown;
+        /// <summary>Gone for good (<see cref="Destroy"/>): rows that come after that are never built.</summary>
+        private bool _destroyed;
         private ProviderFocus _focus = ProviderFocus.Rows;
         /// <summary>The lit button (in <see cref="ProviderFocus.Buttons"/>) and menu item (in <see cref="ProviderFocus.Menu"/>).</summary>
         private int _button, _menuAt;
@@ -379,6 +381,7 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private void Show(IReadOnlyList<ProviderRow> rows)
         {
+            if (_destroyed) return; // its rows came after it went: building them would be a long pass on the UI thread for nothing
             _rows = rows;
             var shown = _categoryRows is { } chosen ? rows.Where(r => r.Kind == ProviderRowKind.CategoryPills).Concat(chosen).ToList() : rows;
             _browser.RebuildIfChanged(AsRows(shown), keepLit: _moved);
@@ -473,6 +476,7 @@ namespace Baird.NewUi.Screens
         /// <summary>No rows: the message instead of the hero and rows.</summary>
         private void ShowEmpty()
         {
+            if (_destroyed) return;
             var none = _browser.RowCount == 0;
             _empty.IsVisible = none;
             _browser.View.IsVisible = !none;
@@ -740,6 +744,7 @@ namespace Baird.NewUi.Screens
         /// <summary>Gone for good (popped, or left behind): its sound stops and nothing is left waiting to run.</summary>
         public void Destroy()
         {
+            _destroyed = true;
             _played?.Stop();
             _opening = _played = null;
             _pictureSwap?.Dispose();
