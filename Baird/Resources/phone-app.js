@@ -409,7 +409,15 @@
   }
 
   // ---- Artwork ------------------------------------------------------------------------------------------------------
-  /** A picture by ref (art/<ref>, beside this page), over a placeholder that shows when there is none or it fails to load. */
+  /**
+   * Where a ref's picture is (beside this page): art/<ref>, or for a 16:9 frame art/wide/<ref> (the title's backdrop, as the TV's
+   * wide tiles show; else its poster) so a landscape tile isn't a cropped poster.
+   */
+  function artSrc(ref, wide) {
+    return "art/" + (wide ? "wide/" : "") + encodeURIComponent(ref);
+  }
+
+  /** A picture by ref, over a placeholder that shows when there is none or it fails to load; a "wide" or "hero" shape asks for wide art. */
   function art(shape, ref, has, placeholder) {
     const box = el("div", "art " + shape, placeholder || "");
     if (has !== false && ref) {
@@ -417,7 +425,7 @@
       img.loading = "lazy";
       img.alt = "";
       img.addEventListener("error", () => img.remove());
-      img.src = "art/" + encodeURIComponent(ref);
+      img.src = artSrc(ref, shape === "wide" || shape === "hero");
       box.appendChild(img);
     }
     return box;
@@ -799,7 +807,7 @@
     const s = page.show;
     dressPage(s ? s.provider : page.from);
     const hero = el("div", "hero");
-    if (s && s.art) hero.appendChild(art("", s.ref, true).querySelector("img"));
+    if (s && s.art) hero.appendChild(art("hero", s.ref, true).querySelector("img"));
     hero.appendChild(el("h1", null, s ? s.title : page.title));
     const sub = s ? [s.year, s.service].filter(x => x != null && x !== "").join(" · ") : "";
     if (sub) hero.appendChild(el("div", "sub", sub));
@@ -1347,7 +1355,10 @@
     if (skin) applySkin(skin);
     else if (spaceRoot.dataset.skin) { spaceRoot.classList.remove("sp-" + spaceRoot.dataset.skin); spaceRoot.dataset.skin = ""; }
     const scroller = el("div", "sp-scroll");
-    scroller.appendChild(spaceHead(e, skin));
+    // The header (‹, the mark, ⌕) and the space's menu stay at the top while the page scrolls under them, as the apps' own do.
+    const top = el("div", "sp-top");
+    top.appendChild(spaceHead(e, skin));
+    scroller.appendChild(top);
     const menu = skin ? (skin.menu || []) : [];
     const place = skin ? SPACE_MENU[skin.key] || "pills" : "";
     if (place === "pills" && !e.search) {
@@ -1361,7 +1372,7 @@
           p.addEventListener("click", () => menuTap(e, m));
           pills.appendChild(p);
         }
-        scroller.appendChild(pills);
+        top.appendChild(pills);
       }
     }
     if (place === "text" && menu.length) {
@@ -1374,7 +1385,7 @@
         b.addEventListener("click", () => menuTap(e, m));
         words.appendChild(b);
       }
-      scroller.appendChild(words);
+      top.appendChild(words);
     }
     const rows = (e.rows || []).filter(r => r.items && r.items.length);
     // Category pills (iPlayer's menu) sit above the hero; on a category's page, the row it came from with the chosen one lit.
@@ -1465,8 +1476,8 @@
   }
 
   // ---- A space's tiles ----------------------------------------------------------------------------------------------
-  /** A space's picture: the art by ref, over the title (what shows while it loads, or when there is none). */
-  function spaceArt(item, cls) {
+  /** A space's picture: the art by ref (wide art for a 16:9 frame), over the title (what shows while it loads, or when there is none). */
+  function spaceArt(item, cls, wide) {
     const box = el("div", "sp-art" + (cls ? " " + cls : ""));
     box.appendChild(el("span", "sp-ph", item.title || ""));
     if (item.art !== false && item.ref) {
@@ -1474,7 +1485,7 @@
       img.loading = "lazy";
       img.alt = "";
       img.addEventListener("error", () => img.remove());
-      img.src = "art/" + encodeURIComponent(item.ref);
+      img.src = artSrc(item.ref, wide && item.kind !== "channel");
       box.appendChild(img);
     }
     return box;
@@ -1492,7 +1503,7 @@
     opts = opts || {};
     const t = el("button", "sp-tile " + shape);
     t.type = "button";
-    const pic = spaceArt(item, item.kind === "channel" ? "logo" : null);
+    const pic = spaceArt(item, item.kind === "channel" ? "logo" : null, /\bwide\b/.test(shape));
     spaceProgress(pic, item.progress);
     if (opts.band) pic.appendChild(el("em", null, item.title));
     if (opts.tag) pic.appendChild(el("span", "sp-tag", opts.tag));
@@ -1751,7 +1762,7 @@
       for (const item of items) {
         const slide = el("button", "sp-slide");
         slide.type = "button";
-        slide.appendChild(spaceArt(item));
+        slide.appendChild(spaceArt(item, null, true));
         slide.appendChild(el("div", "sp-banner-grad"));
         slide.addEventListener("click", () => { if (!wasHeld(slide)) openItem(item); });
         holdable(slide, item);
@@ -1797,7 +1808,7 @@
     split: (e, skin) => {
       const item = e.hero[0];
       const box = el("div", "sp-split");
-      const pic = spaceArt(item, "sp-split-pic");
+      const pic = spaceArt(item, "sp-split-pic", true);
       box.appendChild(pic);
       const text = el("div", "sp-split-text");
       const brow = heroEyebrow(skin, item), meta = heroMeta(item);
@@ -2293,7 +2304,7 @@
       box.className = "np-art" + (shown ? " " + shown.kind : "");
       box.replaceChildren();
       if (shown && shown.ref) {
-        const img = art("", shown.ref, true).querySelector("img");
+        const img = art(shown.kind === "live" ? "" : "hero", shown.ref, true).querySelector("img");
         if (img) box.appendChild(img);
       }
       if (shown && shown.kind === "live") box.appendChild(el("span", "badge-live", "LIVE"));

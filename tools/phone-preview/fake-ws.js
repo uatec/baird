@@ -1,8 +1,8 @@
 "use strict";
 // The phone preview's Baird: stands in for WebSocket and answers the phone app's requests from canned messages written by
 // Baird.Tests/NewUi/PhoneSpaceFixtures.cs (BAIRD_PHONE_FIXTURES=tools/phone-preview/fixtures dotnet test --filter PhoneSpaceFixtures).
-// provider/<key>/<name> URLs are pointed at Baird/Assets (as Baird's own route serves them); art/<ref> isn't served, so tiles
-// show their placeholders. window.fakeBaird: the log of requests, and drop() (the socket goes, the app reconnects).
+// provider/<key>/<name> URLs are pointed at Baird/Assets (as Baird's own route serves them); art/<ref> is a stand-in per kind (below)
+// (&art=0: the placeholders). window.fakeBaird: the log of requests, and drop() (the socket goes, the app reconnects).
 (function () {
   const params = new URLSearchParams(location.search);
   const FIXTURES = params.get("fixtures") || "fixtures/";
@@ -132,4 +132,25 @@
   }
   FakeSocket.CONNECTING = 0; FakeSocket.OPEN = 1; FakeSocket.CLOSING = 2; FakeSocket.CLOSED = 3;
   window.WebSocket = FakeSocket;
+
+  // As Baird's art/<ref> and art/wide/<ref> routes, with a stand-in per kind (&art=0: none, the placeholders): a blue 16:9
+  // "BACKDROP" for wide art, an orange 2:3 "POSTER" for the rest, so a poster cropped into a landscape tile shows at once.
+  if (params.get("art") !== "0") {
+    const pic = (w, h, fill, word) => "data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="${fill}"/>` +
+      `<rect x="4" y="4" width="${w - 8}" height="${h - 8}" fill="none" stroke="#fff" stroke-width="4"/>` +
+      `<text x="50%" y="50%" fill="#fff" font-family="sans-serif" font-size="${Math.round(w / 9)}" font-weight="700" text-anchor="middle" dominant-baseline="middle">${word}</text></svg>`);
+    const WIDE = pic(320, 180, "#1f5fbf", "BACKDROP"), POSTER = pic(200, 300, "#c46a12", "POSTER");
+    const swap = img => {
+      const src = img.getAttribute("src") || "";
+      if (src.startsWith("art/wide/")) img.src = WIDE;
+      else if (src.startsWith("art/")) img.src = POSTER;
+    };
+    new MutationObserver(list => {
+      for (const m of list) {
+        if (m.type === "attributes") swap(m.target);
+        else m.addedNodes.forEach(n => { if (n.nodeType !== 1) return; if (n.tagName === "IMG") swap(n); else n.querySelectorAll("img").forEach(swap); });
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+  }
 })();

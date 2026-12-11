@@ -394,8 +394,15 @@ button.set:active { background: #1d1d22; }
 #space-pane.sp-opening .sp-root { opacity: 0; transform: translateY(14px); transition: none; }
 .sp-scroll {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-  padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left));
+  padding: 0 max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left));
 }
+/* The header and menu, pinned: ‹ and the mark are always a tap away however far down she is. */
+.sp-top {
+  position: sticky; top: 0; z-index: 3; margin: 0 calc(-1 * max(14px, env(safe-area-inset-right))) 0 calc(-1 * max(14px, env(safe-area-inset-left)));
+  padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  background: var(--sp-top-bg, var(--sp-ground, #000));
+}
+.sp-top .sp-pills, .sp-top .sp-words { margin-bottom: 0; padding-bottom: 8px; }
 .sp-root button { font-family: inherit; color: inherit; }
 .sp-head { display: flex; align-items: center; height: 40px; position: relative; }
 .sp-back { border: 0; background: none; padding: 0 8px 4px 0; font-size: 30px; line-height: 1; }
@@ -603,7 +610,7 @@ button.set:active { background: #1d1d22; }
 }
 
 /* ---- Netflix ------------------------------------------------------------------------------------------------------ */
-.sp-root.sp-netflix { background: #000; }
+.sp-root.sp-netflix { background: #000; --sp-top-bg: #000; }
 .sp-netflix .sp-tile.poster .sp-art { border-radius: 4px; }
 .sp-netflix .sp-tile.cw .sp-art { width: 112px; height: 160px; border-radius: 5px; }
 .sp-netflix .sp-tile.cw .sp-prog { left: 6px; bottom: 24px; width: calc((100% - 12px) * var(--p)); }
