@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Baird.NewUi.Remote
 {
@@ -25,7 +26,8 @@ namespace Baird.NewUi.Remote
         /// <summary>
         /// A new ref (16 random hex characters) for <paramref name="target"/>. With a <paramref name="key"/> (what the target is, e.g. a
         /// title's identity), the same thing keeps its ref as results update, so the phone's list and artwork stay put; the ref then
-        /// stands for the newest target.
+        /// stands for the newest target. A keyed ref is made from its key, so it is the same after Baird restarts (an update) and the
+        /// phone's cached pictures (<c>art/&lt;ref&gt;</c>) still serve; only a ref this set has handed out is ever known.
         /// </summary>
         public string Add(object target, string? key = null)
         {
@@ -37,9 +39,8 @@ namespace Baird.NewUi.Remote
                     _byId[known] = _order.AddFirst(node.Value with { Target = target });
                     return known;
                 }
-                string id;
-                do id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-                while (_byId.ContainsKey(id));
+                string id = key != null ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("phone-ref:" + key)), 0, 8).ToLowerInvariant() : "";
+                while (id.Length == 0 || _byId.ContainsKey(id)) id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
                 _byId[id] = _order.AddFirst(new Entry(id, key, target));
                 if (key != null) _byKey[key] = id;
                 while (_byId.Count > _capacity && _order.Last is { } oldest)

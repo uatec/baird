@@ -268,6 +268,17 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Wide_art_is_asked_for_by_its_path()
+        {
+            var token = _pairings.Issue();
+            string? asked = null;
+            var api = ArtApi(r => { asked = r; return Task.FromResult<(byte[], string)?>((new byte[] { 1, 2, 3 }, "image/jpeg")); });
+            var res = await api.HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/art/wide/abc123", ""));
+            Assert.Equal(200, res.Status);
+            Assert.Equal("wide/abc123", asked);
+        }
+
+        [Fact]
         public async Task Art_for_unknown_ref_is_404()
         {
             var token = _pairings.Issue();

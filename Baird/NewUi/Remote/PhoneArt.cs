@@ -12,7 +12,8 @@ namespace Baird.NewUi.Remote
 {
     /// <summary>
     /// Artwork for the phone app, by ref: from Baird's disk image cache, else fetched once and kept there. The phone is never given an
-    /// image URL (they can carry tokens); it asks Baird for <c>art/&lt;ref&gt;</c> and Baird looks the URL up here.
+    /// image URL (they can carry tokens); it asks Baird for <c>art/&lt;ref&gt;</c> and Baird looks the URL up here. A landscape tile
+    /// asks for <c>art/wide/&lt;ref&gt;</c>: the card's backdrop, as the TV's wide tiles show (<see cref="Card"/>), else the same picture.
     /// </summary>
     public sealed class PhoneArt
     {
@@ -59,7 +60,9 @@ namespace Baird.NewUi.Remote
         /// </summary>
         public async Task<(byte[] Bytes, string ContentType)?> GetAsync(string @ref)
         {
-            foreach (var url in ImageUrlsOf(@ref).Where(u => !string.IsNullOrEmpty(u)).Distinct())
+            var wide = @ref.StartsWith(WidePrefix, StringComparison.Ordinal);
+            if (wide) @ref = @ref[WidePrefix.Length..];
+            foreach (var url in ImageUrlsOf(@ref, wide).Where(u => !string.IsNullOrEmpty(u)).Distinct())
             {
                 try
                 {
@@ -90,11 +93,15 @@ namespace Baird.NewUi.Remote
             finally { _inFlight.TryRemove(url, out _); }
         }
 
-        /// <summary>The pictures to try for a ref, best first.</summary>
-        private string?[] ImageUrlsOf(string @ref)
+        private const string WidePrefix = "wide/";
+
+        /// <summary>The pictures to try for a ref, best first; <paramref name="wide"/>: a 16:9 one first where the card has one.</summary>
+        private string?[] ImageUrlsOf(string @ref, bool wide)
         {
-            if (_refs.TryGet<PhoneApp.TitleRef>(@ref, out var t)) return new[] { t.Title.ImageUrl, t.Card.ImageUrl };
-            if (_refs.TryGet<PhoneApp.EpisodeRef>(@ref, out var e)) return new[] { e.Card.ImageUrl, e.Show.Title.ImageUrl };
+            if (_refs.TryGet<PhoneApp.TitleRef>(@ref, out var t))
+                return wide ? new[] { t.Card.BackdropUrl, t.Title.ImageUrl, t.Card.ImageUrl } : new[] { t.Title.ImageUrl, t.Card.ImageUrl };
+            if (_refs.TryGet<PhoneApp.EpisodeRef>(@ref, out var e))
+                return wide ? new[] { e.Card.BackdropUrl, e.Card.ImageUrl, e.Show.Title.ImageUrl } : new[] { e.Card.ImageUrl, e.Show.Title.ImageUrl };
             if (_refs.TryGet<PhoneApp.ListingRef>(@ref, out var l)) return new[] { l.Programme.ImageUrl, l.Channel.LogoUrl };
             if (_refs.TryGet<Channel>(@ref, out var c)) return new[] { c.LogoUrl };
             return Array.Empty<string?>();

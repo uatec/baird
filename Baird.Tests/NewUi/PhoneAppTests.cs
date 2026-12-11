@@ -994,6 +994,17 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void A_keyed_ref_is_the_same_after_a_restart_so_the_phone_keeps_its_cached_pictures()
+        {
+            var before = new PhoneRefs().Add("heat", "title:tmdb:movie:949");
+            var after = new PhoneRefs(); // Baird restarted (an update): a new set of refs
+            Assert.Equal(before, after.Add("heat again", "title:tmdb:movie:949"));
+            Assert.Matches("^[0-9a-f]{16}$", before);
+            Assert.NotEqual(before, after.Add("ronin", "title:tmdb:movie:8195"));
+            Assert.NotEqual(new PhoneRefs().Add("x"), new PhoneRefs().Add("x")); // unkeyed: fresh each time
+        }
+
+        [Fact]
         public void Refs_are_opaque_and_the_oldest_go_beyond_the_bound()
         {
             var refs = new PhoneRefs(capacity: 3);
