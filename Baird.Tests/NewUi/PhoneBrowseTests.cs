@@ -83,7 +83,8 @@ namespace Baird.Tests.NewUi
             };
             var session = new NetflixSession(browser, new NetflixCredentials("viewer@example.com", "secret"))
             {
-                PollInterval = TimeSpan.FromMilliseconds(1), SettleDelay = TimeSpan.FromMilliseconds(1),
+                PollInterval = TimeSpan.FromMilliseconds(1),
+                SettleDelay = TimeSpan.FromMilliseconds(1),
             };
             var model = new SettingsModel(1, _ => { });
             var rig = Build(new PhoneBrowse(Settings: () => model, OnUi: work => Task.FromResult(work())), session);

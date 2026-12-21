@@ -32,7 +32,9 @@ namespace Baird.NewUi.Remote
 
         private static string Observed(bool? signedIn) => signedIn switch
         {
-            true => "signedIn", false => "signedOut", null => "unknown",
+            true => "signedIn",
+            false => "signedOut",
+            null => "unknown",
         };
 
         public async Task<string> SignInAsync(SignInRequest request)

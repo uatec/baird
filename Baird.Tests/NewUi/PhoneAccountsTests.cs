@@ -100,7 +100,7 @@ namespace Baird.Tests.NewUi
         public async Task Jellyfin_renews_the_token_without_sending_the_old_token_to_login()
         {
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-                { ["JELLYFIN_USER"] = "viewer", ["JELLYFIN_PASS"] = "dummy-test-password" }).Build();
+            { ["JELLYFIN_USER"] = "viewer", ["JELLYFIN_PASS"] = "dummy-test-password" }).Build();
             var http = new JellyfinHandler();
             var service = new JellyfinService(config, http, "test-device");
             var accounts = new PhoneAccounts(jellyfin: service);
