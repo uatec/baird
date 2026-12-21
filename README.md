@@ -2,6 +2,20 @@
 
 An Avalonia UI application for Linux Framebuffer (Raspberry Pi).
 
+## Sign in to streaming services from a phone
+
+Open **Settings → Sources** on the paired web remote and tap a provider. Settings shows the last known state. If a session has expired but still says **Signed in**, choose **Check sign-in again**. Stop browser playback before using another service in the shared browser.
+
+| Provider | How sign-in works |
+| --- | --- |
+| Netflix | Uses `NETFLIX_USER` and `NETFLIX_PASS`. If prompted, paste or type the six-digit code and tap **Verify**. Reopen the row to finish a pending request. **Start a new sign-in** may trigger another code. |
+| Disney+ | Checks the browser session and signs in with `DISNEY_USER` and `DISNEY_PASS` if needed. |
+| ITVX | Uses `ITVX_USER` and `ITVX_PASS` and selects the password option if ITVX emails a code. After a password refusal, check the credentials and restart Baird. |
+| Channel 4 | Tap **Open sign-in on TV**, then use a keyboard connected to the Pi. Press Escape to cancel. The phone reports the result. |
+| Jellyfin | Renews the access token using `JELLYFIN_USER` and `JELLYFIN_PASS` at the configured Jellyfin server. |
+
+Saved credentials come from `~/.baird/config.ini` on the Pi. Restart Baird after changing them. The phone never needs your password. The Netflix verification code travels over the remote's WebSocket, which is unencrypted when the remote is opened over HTTP. Only use this feature on a trusted network.
+
 ## Prerequisites
 - [.NET 9 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/9.0)
 ## Development

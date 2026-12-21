@@ -537,7 +537,8 @@ namespace Baird.NewUi
                     Settings: () => settings.Value,
                     OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask(),
                     SpaceRows: _ctx.Providers is { } providers ? providers.RowsAsync : null);
-                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse);
+                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse,
+                    new PhoneAccounts(services.Netflix, services.Disney, services.Itvx, services.Channel4, services.Jellyfin));
                 _phoneNowPlaying = (nowPlaying, phoneApp);
                 // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.
                 var phoneArt = Controls.BoundedImageLoader.Current?.Disk is { } disk ? new PhoneArt(disk, PhoneArt.HttpFetchAsync, refs) : null;

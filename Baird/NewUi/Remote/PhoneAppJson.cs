@@ -277,10 +277,24 @@ namespace Baird.NewUi.Remote
             Actions(w, h.Actions);
         });
 
-        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows) => Write(w =>
+        public static string SignIn(int id, string provider, string status) => Write(w =>
+        {
+            w.WriteString("t", "signIn");
+            w.WriteString("provider", provider);
+            w.WriteNumber("id", id);
+            w.WriteString("status", status);
+        });
+
+        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows, IReadOnlyDictionary<string, string>? accounts = null) => Write(w =>
         {
             w.WriteString("t", "settings");
             w.WriteNumber("id", id);
+            if (accounts != null)
+            {
+                w.WriteStartObject("accounts");
+                foreach (var (provider, status) in accounts) w.WriteString(provider, status);
+                w.WriteEndObject();
+            }
             w.WriteStartArray("rows");
             foreach (var r in rows)
             {

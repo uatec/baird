@@ -139,7 +139,7 @@ namespace Baird.NewUi.Remote
         {
             SearchScreen s => new InputEcho("search", s.Query, null),
             NumberPanel n => new InputEcho("channel", n.Text, n.Error ?? n.Match?.Name, n.Error != null),
-            CodeEntry c => new InputEcho("code", c.Code, CodeEntry.Length.ToString()),
+            CodeEntry c => new InputEcho("code", new string('•', c.Code.Length), CodeEntry.Length.ToString()),
             _ => null,
         };
 

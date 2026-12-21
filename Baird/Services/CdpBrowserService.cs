@@ -742,6 +742,7 @@ namespace Baird.Services
         {
             var escapedPin = JsonEncodedText.Encode(pin).ToString();
             var script = $@"(function(pin) {{
+                if (location.origin !== 'https://www.netflix.com') return false;
                 const input = document.querySelector('input[data-uia*=""pin""], input[name*=""code""], input[name*=""pin""], input[autocomplete=""one-time-code""]') ||
                               document.querySelector('input[type=""tel""], input[type=""number""], input[type=""text""]');
                 if (input) {{

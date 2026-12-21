@@ -241,6 +241,7 @@ namespace Baird.Services
                 last = state;
 
                 // Baird does not sign in (Channel 4 refuses automated sign-ins); the failure screen offers the viewer the sign-in page.
+                if (state.NeedsSignIn || state.Authenticated == true) _service.SignedIn = !state.NeedsSignIn;
                 if (state.NeedsSignIn) return Channel4Service.NotSignedInMessage;
 
                 // The page does not always start by itself: press its Play button (at most 3 times, 5 s apart).

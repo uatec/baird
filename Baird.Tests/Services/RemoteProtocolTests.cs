@@ -8,6 +8,20 @@ namespace Baird.Tests.Services
 {
     public class RemoteProtocolTests
     {
+        [Fact]
+        public void Netflix_codes_require_six_ascii_digits_and_are_redacted()
+        {
+            RemoteCommand? Parse(string code) => RemoteProtocol.Parse($$"""{"t":"signIn","provider":"Netflix","id":1,"op":"verify","code":"{{code}}"}""");
+            var request = Assert.IsType<SignInRequest>(Parse("012345"));
+            Assert.True(RemoteProtocol.IsAppRequest(request));
+            Assert.Equal("012345", request.Code);
+            Assert.DoesNotContain("012345", request.ToString());
+            Assert.Null(Parse("12345"));
+            Assert.Null(Parse("1234567"));
+            Assert.Null(Parse("12345a"));
+            Assert.Null(Parse("１２３４５６"));
+        }
+
         [Theory]
         [InlineData("up", RemoteKey.Up)]
         [InlineData("down", RemoteKey.Down)]

@@ -98,6 +98,11 @@ namespace Baird.Services.Remote
     /// <summary>What holding a result, tile or row offers (the TV's hold-OK menu for the same thing).</summary>
     public sealed record HoldRequest(int Id, string Ref) : RemoteCommand;
 
+    public sealed record SignInRequest(int Id, string Provider, string? Code = null, bool Restart = false) : RemoteCommand
+    {
+        public override string ToString() => $"SignInRequest({Id})";
+    }
+
     /// <summary>Settings' rows, as the TV's Settings page has them.</summary>
     public sealed record SettingsRequest(int Id, bool Refresh) : RemoteCommand;
 
@@ -172,7 +177,7 @@ namespace Baird.Services.Remote
         /// <summary>The phone app's requests (answered by the app, not pressed on the TV).</summary>
         public static bool IsAppRequest(RemoteCommand c) =>
             c is SearchRequest or ShowRequest or PlayRequest or ActionRequest or SeasonRequest or NowPlayingRequest or HomeRequest or GuideRequest
-                or ScheduleRequest or RecentRequest or RememberCommand or HoldRequest or SettingsRequest or SettingCommand or SpaceRequest;
+                or ScheduleRequest or RecentRequest or RememberCommand or HoldRequest or SignInRequest or SettingsRequest or SettingCommand or SpaceRequest;
 
         /// <summary>Reads one message from the phone; anything malformed or unknown is null (the hub just ignores it).</summary>
         public static RemoteCommand? Parse(string json)
@@ -235,6 +240,15 @@ namespace Baird.Services.Remote
                         return TryString(root, "q", MaxTextLength, out var rq) && rq.Trim().Length > 0 ? new RememberCommand(rq.Trim()) : null;
                     case "hold":
                         return TryId(root, out var hoid) && TryRef(root, out var horef) ? new HoldRequest(hoid, horef) : null;
+                    case "signIn":
+                        if (!TryId(root, out var signId) || !TryString(root, "op", 8, out var operation)
+                            || !TryString(root, "provider", 16, out var provider)
+                            || provider is not ("Netflix" or "Disney+" or "Channel 4" or "ITVX" or "Jellyfin")) return null;
+                        if (operation == "start" && !root.TryGetProperty("code", out _)) return new SignInRequest(signId, provider);
+                        if (provider != "Netflix") return null;
+                        if (operation == "restart") return new SignInRequest(signId, provider, Restart: true);
+                        return operation == "verify" && TryString(root, "code", 6, out var code) && code.Length == 6 && code.All(char.IsAsciiDigit)
+                            ? new SignInRequest(signId, provider, code) : null;
                     case "settings":
                         return TryId(root, out var stid) ? new SettingsRequest(stid, root.TryGetProperty("refresh", out var rf) && rf.ValueKind == JsonValueKind.True) : null;
                     case "space":

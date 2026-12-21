@@ -8,7 +8,10 @@ using Baird.NewUi.Adapters;
 using Baird.NewUi.Model;
 using Baird.NewUi.Remote;
 using Baird.NewUi.Screens;
+using Baird.Services;
 using Baird.Services.Remote;
+using Baird.Tests.Services;
+using Baird.Tests.ViewModels;
 using Xunit;
 
 namespace Baird.Tests.NewUi
@@ -41,7 +44,7 @@ namespace Baird.Tests.NewUi
         private static readonly HomeCard Episode = new(CardKind.Episode, "s1e2", "Bart the Genius", "S1 E2", null, 0.4, null, "Jellyfin", PlayVia.Mpv, "http://jf/s1e2",
             TimeSpan.FromMinutes(5));
 
-        private static Rig Build(PhoneBrowse? browse = null)
+        private static Rig Build(PhoneBrowse? browse = null, NetflixSession? netflix = null)
         {
             var w = CatalogueTests.Build();
             var player = new Player();
@@ -64,11 +67,57 @@ namespace Baird.Tests.NewUi
             });
             browse ??= new PhoneBrowse(() => Task.FromResult<IReadOnlyList<(string, IReadOnlyList<HomeCard>)>>(rows), _ => Task.FromResult(guide));
             var app = new PhoneApp(w.Search, w.Shows, new Deletion(w.Data, w.Seerr, w.Search), () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player,
-                new PhoneRefs(), null, browse);
+                new PhoneRefs(), null, browse, new PhoneAccounts(netflix));
             return new Rig(app, new Link(), player, w);
         }
 
         private static IEnumerable<string> Ids(JsonElement e) => e.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("id").GetString()!);
+
+        [Fact]
+        public async Task Netflix_sign_in_resumes_the_same_challenge_and_never_echoes_secrets()
+        {
+            var browser = new MockCdpBrowserService
+            {
+                SessionSequence = NetflixSessionTests.SignedOut,
+                AuthStatusToReturn = NetflixSessionTests.VerifyPage(),
+            };
+            var session = new NetflixSession(browser, new NetflixCredentials("viewer@example.com", "secret"))
+            {
+                PollInterval = TimeSpan.FromMilliseconds(1), SettleDelay = TimeSpan.FromMilliseconds(1),
+            };
+            var model = new SettingsModel(1, _ => { });
+            var rig = Build(new PhoneBrowse(Settings: () => model, OnUi: work => Task.FromResult(work())), session);
+            async Task<string?> Submit(int id, string? code = null)
+            {
+                await rig.App.HandleAsync(rig.Link, new SignInRequest(id, "Netflix", code));
+                return rig.Link.Last("signIn", id).GetProperty("status").GetString();
+            }
+
+            session.IsPlaybackActive = true;
+            Assert.Equal("busy", await Submit(1));
+            Assert.False(browser.LaunchCalled);
+            session.IsPlaybackActive = false;
+            Assert.Equal("code", await Submit(2));
+            Assert.Equal("code", await Submit(3));
+            await rig.App.HandleAsync(rig.Link, new SettingsRequest(4, false));
+            Assert.Equal("code", rig.Link.Last("settings", 4).GetProperty("accounts").GetProperty("Netflix").GetString());
+            Assert.Equal("refused", await Submit(5, "000000"));
+            session.Hub.PageOwner = "Disney+";
+            Assert.Equal("expired", await Submit(6, "012345"));
+            Assert.Equal("000000", browser.LastSubmittedPin);
+            Assert.Equal("code", await Submit(7));
+            Assert.Equal(2, browser.SubmitCredentialsCalls);
+
+            browser.AuthStatusToReturn = new AuthPageStatus(NetflixSession.BrowseUrl, "Netflix", false, false, false, 0);
+            browser.SessionSequence = NetflixSessionTests.Member;
+            Assert.Equal("signedIn", await Submit(8, "012345"));
+            Assert.Equal("012345", browser.LastSubmittedPin);
+            Assert.True(session.IsSignedIn);
+            Assert.Equal("expired", await Submit(9, "999999"));
+            Assert.Equal("012345", browser.LastSubmittedPin);
+            Assert.DoesNotContain(rig.Link.Sent, s => s.Contains("012345") || s.Contains("secret") || s.Contains("viewer@example.com"));
+            Assert.Empty(rig.Player.Played);
+        }
 
         [Fact]
         public async Task Home_lists_the_TVs_rows_without_Apps_or_empty_rows()

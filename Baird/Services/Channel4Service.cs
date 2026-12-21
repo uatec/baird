@@ -17,6 +17,7 @@ namespace Baird.Services
     public sealed class Channel4Service
     {
         public const string Owner = "Channel 4";
+        private const string SignInOwner = "Channel 4 sign-in";
         public const string IdleUrl = "https://www.channel4.com/robots.txt";
         /// <summary>Channel 4's sign-in page (channel4_signin.sh opens it for the viewer).</summary>
         public const string SignInUrl = "https://www.channel4.com/sign-in-or-register";
@@ -38,6 +39,7 @@ namespace Baird.Services
         public ICdpBrowserService Browser => _hub.Browser;
         public ICdpPageDriver PageDriver => (ICdpPageDriver)_hub.Browser;
         public Channel4Catalogue Catalogue { get; }
+        internal bool? SignedIn { get; set; }
 
         public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
         /// <summary>How long the sign-in page stays on screen for the viewer before Baird gives up and comes back.</summary>
@@ -56,11 +58,14 @@ namespace Baird.Services
         /// Opens (or attaches to) the browser and takes the tab for Channel 4, marking Channel 4 as playing before the shared gate is
         /// released (so another service's warm-up cannot take the tab in between). Returns null when ready, else the reason.
         /// </summary>
-        public async Task<string?> BeginPlaybackAsync(CancellationToken ct)
+        public Task<string?> BeginPlaybackAsync(CancellationToken ct) => TakeTabAsync(ct, signingIn: false);
+
+        private async Task<string?> TakeTabAsync(CancellationToken ct, bool signingIn)
         {
             await _hub.Gate.WaitAsync(ct);
             try
             {
+                if (signingIn && _hub.ActivePlayback != null) return Channel4SignInOutcome.Busy.Message;
                 if (_hub.BlockedFor(Owner) is { } blocked) return blocked;
                 if (!Browser.IsRunning)
                 {
@@ -69,7 +74,7 @@ namespace Baird.Services
                     if (launchFailure != null) return launchFailure;
                 }
                 _hub.PageOwner = Owner;
-                IsPlaybackActive = true;
+                _hub.ActivePlayback = signingIn ? SignInOwner : Owner;
                 return null;
             }
             finally { _hub.Gate.Release(); }
@@ -88,7 +93,11 @@ namespace Baird.Services
                 }
             }
             catch (Exception ex) { Log?.Invoke($"Could not return the browser to the idle page: {ex.Message}"); }
-            finally { IsPlaybackActive = false; }
+            finally
+            {
+                if (_hub.ActivePlayback == SignInOwner) _hub.ActivePlayback = null;
+                else IsPlaybackActive = false;
+            }
         }
 
         /// <summary>
@@ -99,7 +108,7 @@ namespace Baird.Services
         /// </summary>
         public async Task<Channel4SignInOutcome> SignInByHandAsync(string returnUrl, CancellationToken ct)
         {
-            var failure = await BeginPlaybackAsync(ct); // the tab is Channel 4's until the viewer is done
+            var failure = await TakeTabAsync(ct, signingIn: true); // the tab is Channel 4's until the viewer is done
             if (failure != null) return Channel4SignInOutcome.Failed(failure);
             try
             {
@@ -115,6 +124,7 @@ namespace Baird.Services
                     if (await Channel4PlayerControl.WatchSignInAsync(PageDriver, ct) is not { } seen) continue;
                     // The page's own close (X) sends the browser back to the programme page, still signed out: the viewer gave up too.
                     var closed = seen.State.Authenticated == false && !seen.State.Url.Contains("/sign-in", StringComparison.Ordinal);
+                    if (closed) SignedIn = false;
                     if (seen.Cancelled || closed)
                     {
                         Log?.Invoke(closed ? "The viewer closed Channel 4's sign-in page." : "The viewer pressed Back on Channel 4's sign-in page.");
@@ -123,6 +133,7 @@ namespace Baird.Services
                     if (seen.State.Authenticated == true)
                     {
                         Log?.Invoke($"The viewer signed in to Channel 4 ({sw.Elapsed.TotalSeconds:F0} s).");
+                        SignedIn = true;
                         return Channel4SignInOutcome.SignedIn;
                     }
                 }
@@ -138,6 +149,7 @@ namespace Baird.Services
     /// <summary>How a sign-in by hand ended; <see cref="Message"/> is for the viewer (null when signed in).</summary>
     public sealed record Channel4SignInOutcome(bool IsSignedIn, string? Message)
     {
+        public static readonly Channel4SignInOutcome Busy = new(false, "Stop browser playback before signing in to Channel 4.");
         public static readonly Channel4SignInOutcome SignedIn = new(true, null);
         public static readonly Channel4SignInOutcome Cancelled = new(false, "Channel 4 sign-in cancelled.");
         public static readonly Channel4SignInOutcome TimedOut = new(false, "Channel 4 sign-in took too long, so Baird came back.");

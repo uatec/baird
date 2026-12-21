@@ -34,6 +34,7 @@
     s.onclose = e => {
       if (ws !== s) return;
       letGo(false); // Baird let go of this phone's keys when the socket dropped; re-sending a held OK could land twice
+      if ($("sign-in-progress")) signInSheet($("sign-in-progress").dataset.provider, "disconnected");
       showInput(null);
       $("offline").textContent = "Reconnecting…";
       setOnline(false);
@@ -87,6 +88,7 @@
       case "recent": onRecent(m); break;
       case "hold": onHold(m); break;
       case "settings": onSettings(m); break;
+      case "signIn": onSignIn(m); break;
       case "space": onSpace(m); break;
     }
   }
@@ -1892,7 +1894,13 @@
   function onSettings(m) {
     requests.delete(m.id);
     if (m.id < settingsId) return; // an older read
+    accounts = m.accounts || {};
     settingsRows = m.rows || [];
+    // Some providers have no TV status row. Add them to the phone's Sources group.
+    for (const label of Object.keys(accounts)) {
+      const id = "source:" + label;
+      if (!settingsRows.some(row => row.id === id)) settingsRows.push({ id, label });
+    }
     settingsError = "";
     renderSettings();
   }
@@ -1908,6 +1916,72 @@
     restart: "Restart Baird? The TV shows nothing for a few seconds.",
     phones: "Forget every connected phone? This one too — you'll need to connect it again from the TV.",
   };
+  let accounts = {};
+  const accountLabels = {
+    signedIn: "Signed in", signedOut: "Sign in", unknown: "Check sign-in",
+    manual: "Sign in on TV", locked: "Check password", code: "Enter code", pending: "Signing in…", unconfigured: "Set up on Pi",
+  };
+
+  function signInSheet(provider, status) {
+    const title = el("h2", null, provider);
+    const close = button("Close", null, closeSheet);
+    const manual = provider === "Channel 4";
+    const prefix = provider === "Disney+" ? "DISNEY" : provider.toUpperCase();
+    const messages = {
+      signedIn: provider + " is signed in on the Pi.",
+      unconfigured: "Set " + prefix + "_USER and " + prefix + "_PASS in ~/.baird/config.ini on the Pi and restart Baird.",
+      manual: "Channel 4 requires you to sign in on the TV. Use a keyboard connected to the Pi. Press Escape on the TV to cancel.",
+      cancelled: "Sign-in cancelled on the TV.",
+      busy: "Stop playback on the TV before signing in.",
+      pending: "A sign-in is already in progress. Check Settings for updates.",
+      expired: "The verification page is no longer open. Start a new sign-in.",
+      failed: manual ? "Couldn’t open Channel 4 on the TV. Try again." : "Sign-in failed. Check the saved details on the Pi.",
+      locked: "ITVX didn’t accept the last sign-in. Check ITVX_USER and ITVX_PASS on the Pi and restart Baird before trying again.",
+      timeout: provider + " took too long to respond. Try again.",
+      disconnected: "Connection lost. Check Settings after reconnecting before trying again.",
+    };
+    function submit(op, code) {
+      // Keep the code out of the request history. Never replay it on reconnect.
+      const id = nextId++;
+      if (!send({ t: "signIn", id, provider, op, code })) return signInSheet(provider, "disconnected");
+      const progress = el("p", null, manual ? "Finish signing in on the TV. Press Escape there to cancel." : code ? "Checking code…" : "Signing in on the Pi…");
+      progress.id = "sign-in-progress";
+      progress.dataset.provider = provider;
+      progress.dataset.request = String(id);
+      progress.setAttribute("role", "status");
+      openSheet(title, progress, close);
+    }
+    if (status === "code" || status === "refused") {
+      const input = el("input", "netflix-code");
+      input.inputMode = "numeric";
+      input.autocomplete = "one-time-code";
+      input.setAttribute("aria-label", "Six-digit Netflix code");
+      input.enterKeyHint = "done";
+      const verify = button("Verify", "primary", () => submit("verify", input.value));
+      verify.disabled = true;
+      input.oninput = () => {
+        input.value = input.value.replace(/[^0-9]/g, "");
+        verify.disabled = input.value.length !== 6;
+      };
+      input.onkeydown = e => { if (e.key === "Enter") verify.click(); };
+      const hint = status === "refused" ? "Netflix didn’t accept that code. Try again." : "Enter the six-digit code Netflix sent you.";
+      openSheet(title, el("p", null, hint), input, verify, button("Start a new sign-in", null, () => submit("restart")), close);
+      input.focus();
+      return;
+    }
+    const instructions = "Use the " + provider + " account saved on the Pi." +
+      (provider === "Netflix" ? " Netflix may send you a verification code." : "");
+    const message = el("p", null, messages[status] || instructions);
+    if (["unconfigured", "busy", "pending", "disconnected", "locked"].includes(status)) return openSheet(title, message, close);
+    const label = manual ? "Open sign-in on TV" : status === "signedIn" ? "Check sign-in again" : "Sign in to " + provider;
+    openSheet(title, message, button(label, status === "signedIn" ? null : "primary", () => submit("start")), close);
+  }
+
+  function onSignIn(m) {
+    if ($("sign-in-progress")?.dataset.request === String(m.id)) signInSheet(m.provider, m.status);
+    if (tab === "settings") loadSettings(true);
+  }
+
   function renderSettings() {
     const root = $("settings");
     $("settings-status").textContent = settingsRows ? "" : settingsError || "Loading…";
@@ -1920,10 +1994,12 @@
         card = el("div", "set-card");
         root.appendChild(card);
       }
-      const isButton = r.kind === "button";
+      const account = r.id === "source:" + r.label && accounts[r.label];
+      const isButton = account || r.kind === "button";
       const row = el(isButton ? "button" : "div", "set");
       if (isButton) row.type = "button";
-      if (r.dot) row.appendChild(el("span", "dot " + r.dot));
+      const dot = account ? (account === "signedIn" ? "ok" : ["code", "signedOut", "locked"].includes(account) ? "warning" : "off") : r.dot;
+      if (dot) row.appendChild(el("span", "dot " + dot));
       row.appendChild(el("span", "label", r.label));
       if (r.kind === "choice") {
         const step = el("div", "stepper");
@@ -1936,11 +2012,12 @@
         step.append(prev, el("span", null, r.value), next);
         row.appendChild(step);
       } else {
-        let value = phoneWords(r.value);
+        let value = account ? accountLabels[account] + " ›" : phoneWords(r.value);
         if (r.id === "phone") value = "Tap to show the codes on the TV";
         row.appendChild(el("span", "value", value));
       }
       if (isButton) row.addEventListener("click", () => {
+        if (account) return signInSheet(r.label, account);
         const ask = ASK_FIRST[r.id];
         if (ask && !(r.id === "phones" && /^None/.test(r.value))) {
           openSheet(el("p", null, ask), button(r.label, "danger", () => { closeSheet(); useSetting(r, "ok"); }), button("Cancel", null, closeSheet));

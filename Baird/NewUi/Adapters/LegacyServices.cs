@@ -23,6 +23,8 @@ namespace Baird.NewUi.Adapters
         public bool DisneyConfigured => Disney != null;
         /// <summary>Disney+ when it's set up (its credentials are in config.ini).</summary>
         public DisneyService? Disney { get; }
+        public ItvxService Itvx { get; }
+        public Channel4Service Channel4 { get; }
         public ICecService Cec { get; }
         public ScreensaverService Screensaver { get; } = new();
         public IReadOnlyDictionary<string, string> MpvOverrides { get; }
@@ -61,12 +63,12 @@ namespace Baird.NewUi.Adapters
                 engines.Add(new DisneyPlaybackEngine(disney, () => new DisneyPlaybackFlow(disney) { UseBairdHud = true }));
             }
 
-            var channel4 = new Channel4Service(netflix.Hub, new Channel4Catalogue());
+            var channel4 = Channel4 = new Channel4Service(netflix.Hub, new Channel4Catalogue());
             channel4.Log += m => Console.WriteLine($"[Channel4Service] {m}");
             providers.Add(new Channel4Provider(channel4.Catalogue));
             engines.Add(new Channel4PlaybackEngine(channel4) { SkipAdverts = !string.Equals(config["Baird:Channel4SkipAdverts"], "false", StringComparison.OrdinalIgnoreCase) });
 
-            var itvx = new ItvxService(netflix.Hub, new ItvxCatalogue(), ItvxCredentials.FromConfiguration(config));
+            var itvx = Itvx = new ItvxService(netflix.Hub, new ItvxCatalogue(), ItvxCredentials.FromConfiguration(config));
             itvx.Log += m => Console.WriteLine($"[ItvxService] {m}");
             providers.Add(new ItvxProvider(itvx.Catalogue, itvx));
             engines.Add(new ItvxPlaybackEngine(itvx) { SkipAdverts = !string.Equals(config["Baird:ItvxSkipAdverts"], "false", StringComparison.OrdinalIgnoreCase) });

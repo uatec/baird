@@ -41,6 +41,10 @@ h1 { font-size: 24px; margin: 4px 2px 10px; }
 #sheet-panel h2 { font-size: 17px; margin: 0 0 12px; }
 #sheet-panel p { margin: 0 0 14px; line-height: 1.4; color: #c8c8d0; }
 .choice { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-bottom: 1px solid #222; font-size: 15px; }
+.netflix-code {
+  width: 100%; background: #0a0a0c; color: inherit; border: 1px solid #55555e; border-radius: 12px;
+  padding: 12px; font: 600 26px monospace; letter-spacing: .35em; text-align: center; user-select: text; -webkit-user-select: text;
+}
 .choice input { width: 20px; height: 20px; accent-color: #f4f4f6; }
 
 /* Buttons on the search side (the remote has its own, below). */

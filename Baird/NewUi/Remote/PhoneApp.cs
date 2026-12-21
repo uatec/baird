@@ -76,14 +76,16 @@ namespace Baird.NewUi.Remote
         private readonly IPhonePlayer _player;
         private readonly PhoneRefs _refs;
         private readonly INowPlayingSource? _nowPlaying;
+        private readonly PhoneAccounts? _accounts;
         private readonly PhoneBrowse? _browse;
         private readonly ConditionalWeakTable<IPhoneLink, LinkState> _links = new();
 
         public PhoneApp(CatalogueSearch search, ShowData shows, Deletion? deleter, Func<IReadOnlyList<Channel>> channels, Func<DateTimeOffset> now,
-            IPhonePlayer player, PhoneRefs refs, INowPlayingSource? nowPlaying = null, PhoneBrowse? browse = null)
+            IPhonePlayer player, PhoneRefs refs, INowPlayingSource? nowPlaying = null, PhoneBrowse? browse = null, PhoneAccounts? accounts = null)
         {
             _search = search; _shows = shows; _deleter = deleter; _channels = channels; _now = now; _player = player; _refs = refs; _nowPlaying = nowPlaying;
             _browse = browse;
+            _accounts = accounts;
         }
 
         /// <summary>Answers one request from a phone (from any thread). Never throws: a failure is a <c>done</c> with ok false.</summary>
@@ -105,6 +107,10 @@ namespace Baird.NewUi.Remote
                     case RecentRequest rr: await RecentAsync(link, rr).ConfigureAwait(false); break;
                     case RememberCommand rc: _search.Remember(rc.Query); break;
                     case HoldRequest hr: await HoldAsync(link, hr).ConfigureAwait(false); break;
+                    case SignInRequest n:
+                        var status = _accounts == null ? "unconfigured" : await _accounts.SignInAsync(n).ConfigureAwait(false);
+                        link.Send(PhoneAppJson.SignIn(n.Id, n.Provider, status));
+                        break;
                     case SettingsRequest st: await SettingsAsync(link, st.Id, st.Refresh).ConfigureAwait(false); break;
                     case SettingCommand sg: await SettingAsync(link, sg).ConfigureAwait(false); break;
                     case SpaceRequest sp: await SpaceAsync(link, sp).ConfigureAwait(false); break;
@@ -131,6 +137,7 @@ namespace Baird.NewUi.Remote
             ScheduleRequest sc => sc.Id,
             RecentRequest rr => rr.Id,
             HoldRequest hr => hr.Id,
+            SignInRequest n => n.Id,
             SettingsRequest st => st.Id,
             SettingCommand sg => sg.Id,
             SpaceRequest sp => sp.Id,

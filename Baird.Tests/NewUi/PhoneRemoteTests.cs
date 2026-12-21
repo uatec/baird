@@ -360,7 +360,7 @@ namespace Baird.Tests.NewUi
         {
             var code = new CodeEntry(() => null, _ => System.Threading.Tasks.Task.CompletedTask, () => { });
             code.OnAction(UiAction.Digit4, false);
-            Assert.Equal(new InputEcho("code", "4", "6"), PhoneRemote.InputOf(code));
+            Assert.Equal(new InputEcho("code", "•", "6"), PhoneRemote.InputOf(code));
             Assert.Null(PhoneRemote.InputOf(new PlainScreen()));
             Assert.Null(PhoneRemote.InputOf(null));
         }
