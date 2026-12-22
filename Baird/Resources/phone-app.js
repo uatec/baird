@@ -239,12 +239,13 @@
 
   /** Opens the bottom sheet with these contents; a tap outside it closes it. */
   function openSheet(...children) {
+    if (stopChannel4) stopChannel4();
     dropHoldShow(); // another sheet replaces a Request… still reading its series' page: that request is off
     dressSheet();
     $("sheet-panel").replaceChildren(...children);
     $("sheet").hidden = false;
   }
-  function closeSheet() { dropHoldShow(); $("sheet").hidden = true; $("sheet-panel").replaceChildren(); undress($("sheet-panel")); }
+  function closeSheet() { if (stopChannel4) stopChannel4(); dropHoldShow(); $("sheet").hidden = true; $("sheet-panel").replaceChildren(); undress($("sheet-panel")); }
 
   /** Inside a space (its pages, or a title page opened there) the sheet wears the service's look too. */
   function dressSheet() {
@@ -1895,6 +1896,11 @@
     requests.delete(m.id);
     if (m.id < settingsId) return; // an older read
     accounts = m.accounts || {};
+    secureOrigin = /^https:\/\/[a-z0-9.-]+\.ts\.net$/.test(m.secureOrigin) ? m.secureOrigin : "";
+    if (location.hash === "#channel4" && accounts["Channel 4"]) {
+      history.replaceState(null, "", location.pathname);
+      channel4Sheet(accounts["Channel 4"]);
+    }
     settingsRows = m.rows || [];
     // Some providers have no TV status row. Add them to the phone's Sources group.
     for (const label of Object.keys(accounts)) {
@@ -1919,23 +1925,141 @@
   let accounts = {};
   const accountLabels = {
     signedIn: "Signed in", signedOut: "Sign in", unknown: "Check sign-in",
-    manual: "Sign in on TV", locked: "Check password", code: "Enter code", pending: "Signing in…", unconfigured: "Set up on Pi",
+    manual: "Sign in", locked: "Check password", code: "Enter code", pending: "Signing in…", unconfigured: "Set up on Pi",
   };
 
+  let secureOrigin = "", stopChannel4 = null;
+
+  function channel4Sheet(status) {
+    const title = el("h2", null, "Channel 4");
+    const close = button("Close", null, closeSheet);
+    const messages = {
+      signedIn: "Channel 4 is signed in on the Pi.",
+      busy: "Stop playback before signing in.",
+      pending: "A sign-in is already in progress. Check Settings for updates.",
+      timeout: "Sign-in timed out. Open a new session to try again.",
+      cancelled: "Sign-in cancelled.",
+      failed: "Channel 4 couldn’t complete sign-in. Try opening a new session.",
+      disconnected: secureOrigin ? "The private connection closed. Check Tailscale and try again." : "Connection closed. Connect to the Pi on your home network and try again.",
+    };
+    const hint = el("p", null, messages[status] || "Control Channel 4’s sign-in page on the Pi from this phone. Baird won’t save your password.");
+    if (status === "busy" || status === "pending") return openSheet(title, hint, close);
+    if (!secureOrigin) {
+      const warning = el("p", null, "HTTP sends your email, password and the page image to or from the Pi without encryption. Only continue on a trusted home network.");
+      return openSheet(title, hint, warning, button("Continue over HTTP", "primary", startChannel4), close);
+    }
+    if (location.origin !== secureOrigin || !window.isSecureContext) {
+      return openSheet(title, hint, el("p", null, "Connect to Tailscale, then open the private remote at " + new URL(secureOrigin).host + "."),
+        button("Open secure remote", "primary", () => location.assign(secureOrigin + location.pathname + "#channel4")), close);
+    }
+    openSheet(title, hint, button(status === "signedIn" ? "Check sign-in again" : "Sign in on this phone", "primary", startChannel4), close);
+  }
+
+  function startChannel4() {
+    if (secureOrigin && (location.origin !== secureOrigin || !window.isSecureContext || !wsUrl.startsWith("wss:"))) return;
+    if (!secureOrigin && location.protocol !== "http:") return;
+    const view = el("div", "c4-view");
+    const bar = el("div", "c4-bar");
+    bar.append(el("strong", null, "Channel 4"), button("Cancel", null, closeSheet));
+    const hint = el("p", null, "Opening Channel 4 on the Pi…");
+    hint.setAttribute("role", "status");
+    const screen = el("img", "c4-screen");
+    screen.alt = "Channel 4 sign-in page. Tap the page to interact.";
+    screen.draggable = false;
+    const controls = el("div", "c4-bar");
+    const entry = el("div", "c4-bar");
+    const input = el("input");
+    input.autocapitalize = "none";
+    input.spellcheck = false;
+    const fill = button("Fill", "primary", () => {
+      if (!input.value || !act({ op: "fill", field, value: input.value })) return;
+      input.value = "";
+      input.blur();
+      hint.textContent = "Tap the button on the Channel 4 page to continue.";
+    });
+    input.onkeydown = e => { if (e.key === "Enter") fill.click(); };
+    entry.append(input, fill);
+    entry.hidden = controls.hidden = screen.hidden = true;
+    controls.append(button("Scroll up", null, () => act({ op: "up" })), button("Scroll down", null, () => act({ op: "down" })));
+    view.append(bar, hint, screen, entry, controls);
+    openSheet(view);
+
+    // Separate, non-reconnecting socket. One request per picture, no replay or persistent storage.
+    const socket = new WebSocket(wsUrl + "?channel4");
+    let timer, watchdog, field = "", ready = false;
+    function finish(status) {
+      if (stopChannel4 !== stop) return;
+      stop();
+      channel4Sheet(status);
+      loadSettings(false);
+    }
+    function stop() {
+      stopChannel4 = null;
+      clearTimeout(timer);
+      clearTimeout(watchdog);
+      input.value = "";
+      screen.removeAttribute("src");
+      socket.close();
+    }
+    stopChannel4 = stop;
+    function watch() {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => finish("timeout"), 45000);
+    }
+    function act(message) {
+      if (!ready || socket.readyState !== WebSocket.OPEN) {
+        if (message.op !== "refresh") hint.textContent = "Page updating. Try again in a moment.";
+        return false;
+      }
+      clearTimeout(timer);
+      ready = false;
+      socket.send(JSON.stringify(message));
+      watch();
+      return true;
+    }
+    screen.onclick = e => {
+      const rect = screen.getBoundingClientRect();
+      act({ op: "tap", x: Math.floor((e.clientX - rect.left) * 400 / rect.width), y: Math.floor((e.clientY - rect.top) * 560 / rect.height) });
+    };
+    socket.onclose = () => finish("disconnected");
+    socket.onmessage = e => {
+      if (stopChannel4 !== stop) return;
+      const m = JSON.parse(e.data);
+      if (m.status) return finish(m.status);
+      clearTimeout(watchdog);
+      if (!m.image || !["", "email", "password", "code"].includes(m.field)) return finish("failed");
+      screen.src = "data:image/jpeg;base64," + m.image;
+      screen.hidden = controls.hidden = false;
+      if (field !== m.field || !field) {
+        field = m.field;
+        entry.hidden = !field;
+        input.value = "";
+        input.type = field === "code" ? "text" : field || "text";
+        input.autocomplete = field === "password" ? "current-password" : field === "code" ? "one-time-code" : "username";
+        input.placeholder = field === "email" ? "Email address" : field === "password" ? "Password" : "Verification code";
+        input.setAttribute("aria-label", input.placeholder);
+        hint.textContent = field ? "Enter your " + input.placeholder.toLowerCase() + " below, tap Fill, then tap the button on the page." : "Tap the Channel 4 page to continue.";
+      }
+      ready = true;
+      timer = setTimeout(() => act({ op: "refresh" }), 2500);
+    };
+    watch();
+  }
+  window.addEventListener("pagehide", () => { if (stopChannel4) closeSheet(); });
+
   function signInSheet(provider, status) {
+    if (provider === "Channel 4") return channel4Sheet(status);
     const title = el("h2", null, provider);
     const close = button("Close", null, closeSheet);
-    const manual = provider === "Channel 4";
     const prefix = provider === "Disney+" ? "DISNEY" : provider.toUpperCase();
     const messages = {
       signedIn: provider + " is signed in on the Pi.",
       unconfigured: "Set " + prefix + "_USER and " + prefix + "_PASS in ~/.baird/config.ini on the Pi and restart Baird.",
-      manual: "Channel 4 requires you to sign in on the TV. Use a keyboard connected to the Pi. Press Escape on the TV to cancel.",
       cancelled: "Sign-in cancelled on the TV.",
       busy: "Stop playback on the TV before signing in.",
       pending: "A sign-in is already in progress. Check Settings for updates.",
       expired: "The verification page is no longer open. Start a new sign-in.",
-      failed: manual ? "Couldn’t open Channel 4 on the TV. Try again." : "Sign-in failed. Check the saved details on the Pi.",
+      failed: "Sign-in failed. Check the saved details on the Pi.",
       locked: "ITVX didn’t accept the last sign-in. Check ITVX_USER and ITVX_PASS on the Pi and restart Baird before trying again.",
       timeout: provider + " took too long to respond. Try again.",
       disconnected: "Connection lost. Check Settings after reconnecting before trying again.",
@@ -1944,7 +2068,7 @@
       // Keep the code out of the request history. Never replay it on reconnect.
       const id = nextId++;
       if (!send({ t: "signIn", id, provider, op, code })) return signInSheet(provider, "disconnected");
-      const progress = el("p", null, manual ? "Finish signing in on the TV. Press Escape there to cancel." : code ? "Checking code…" : "Signing in on the Pi…");
+      const progress = el("p", null, code ? "Checking code…" : "Signing in on the Pi…");
       progress.id = "sign-in-progress";
       progress.dataset.provider = provider;
       progress.dataset.request = String(id);
@@ -1973,7 +2097,7 @@
       (provider === "Netflix" ? " Netflix may send you a verification code." : "");
     const message = el("p", null, messages[status] || instructions);
     if (["unconfigured", "busy", "pending", "disconnected", "locked"].includes(status)) return openSheet(title, message, close);
-    const label = manual ? "Open sign-in on TV" : status === "signedIn" ? "Check sign-in again" : "Sign in to " + provider;
+    const label = status === "signedIn" ? "Check sign-in again" : "Sign in to " + provider;
     openSheet(title, message, button(label, status === "signedIn" ? null : "primary", () => submit("start")), close);
   }
 
@@ -2684,5 +2808,5 @@
   let startTab = "home";
   try { startTab = localStorage.getItem("bairdTab") || "home"; } catch (_) {}
   connect();
-  openTab(startTab);
+  openTab(location.hash === "#channel4" ? "settings" : startTab);
 })();

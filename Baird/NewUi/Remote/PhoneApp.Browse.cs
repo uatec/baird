@@ -285,7 +285,7 @@ namespace Baird.NewUi.Remote
                 if (refresh) model.Refresh();
                 return model.Rows;
             }).ConfigureAwait(false))!;
-            link.Send(PhoneAppJson.Settings(id, rows, _accounts?.Snapshot()));
+            link.Send(PhoneAppJson.Settings(id, rows, _accounts?.Snapshot(), _accounts?.SecureOrigin));
         }
 
         private async Task SettingAsync(IPhoneLink link, SettingCommand c)

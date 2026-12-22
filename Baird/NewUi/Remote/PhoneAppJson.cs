@@ -285,10 +285,11 @@ namespace Baird.NewUi.Remote
             w.WriteString("status", status);
         });
 
-        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows, IReadOnlyDictionary<string, string>? accounts = null) => Write(w =>
+        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows, IReadOnlyDictionary<string, string>? accounts = null, string? secureOrigin = null) => Write(w =>
         {
             w.WriteString("t", "settings");
             w.WriteNumber("id", id);
+            if (secureOrigin != null) w.WriteString("secureOrigin", secureOrigin);
             if (accounts != null)
             {
                 w.WriteStartObject("accounts");

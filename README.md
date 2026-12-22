@@ -11,10 +11,16 @@ Open **Settings → Sources** on the paired web remote and tap a provider. Setti
 | Netflix | Uses `NETFLIX_USER` and `NETFLIX_PASS`. If prompted, paste or type the six-digit code and tap **Verify**. Reopen the row to finish a pending request. **Start a new sign-in** may trigger another code. |
 | Disney+ | Checks the browser session and signs in with `DISNEY_USER` and `DISNEY_PASS` if needed. |
 | ITVX | Uses `ITVX_USER` and `ITVX_PASS` and selects the password option if ITVX emails a code. After a password refusal, check the credentials and restart Baird. |
-| Channel 4 | Tap **Open sign-in on TV**, then use a keyboard connected to the Pi. Press Escape to cancel. The phone reports the result. |
+| Channel 4 | On a trusted home network choose **Continue over HTTP**, or use **Open secure remote** if configured. Enter each field, tap **Fill**, then tap the corresponding button in the live page. |
 | Jellyfin | Renews the access token using `JELLYFIN_USER` and `JELLYFIN_PASS` at the configured Jellyfin server. |
 
-Saved credentials come from `~/.baird/config.ini` on the Pi. Restart Baird after changing them. The phone never needs your password. The Netflix verification code travels over the remote's WebSocket, which is unencrypted when the remote is opened over HTTP. Only use this feature on a trusted network.
+Saved credentials come from `~/.baird/config.ini` on the Pi. Restart Baird after changing them. Channel 4 uses a dedicated connection to control the Pi’s browser. On HTTP the password and page images travel unencrypted between phone and Pi. Baird does not store the password. The other services use saved credentials. The Netflix verification code travels over the remote's WebSocket, which is unencrypted when the remote is opened over HTTP. Only use this feature on a trusted network.
+
+### Optional private HTTPS for Channel 4
+
+Use Tailscale Serve to proxy HTTPS on the Pi to the local Baird listener, for example `tailscale serve --bg http://127.0.0.1:8099`. Configure the Baird user service with `Environment=BAIRD_PHONE_HTTPS_HOST=baird.example.ts.net` in a `[Service]` drop-in, substituting the Pi’s full Tailscale DNS name without a trailing dot. Reload the user manager and restart Baird. Keep the endpoint private to the tailnet.
+
+Once configured, only a paired phone using that HTTPS origin can open the interactive view. The session ends when you close it, disconnect, or reach the ten-minute limit. Channel 4 may still reject a sign-in or ask for further verification. Sign-in on the TV remains available from the playback screen.
 
 ## Prerequisites
 - [.NET 9 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/9.0)

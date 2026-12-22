@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Baird.Services;
 using Baird.Services.Remote;
+using Baird.Services.Cast;
+using System.Net.WebSockets;
 
 namespace Baird.NewUi.Remote
 {
@@ -12,6 +14,15 @@ namespace Baird.NewUi.Remote
         ItvxService? itvx = null, Channel4Service? channel4 = null, JellyfinService? jellyfin = null)
     {
         private string? _pending;
+        public string? SecureOrigin { get; init; }
+
+        internal async Task RunChannel4Async(WebSocket socket, CancellationToken ct)
+        {
+            if (channel4?.Browser is not IPhonePage browser) return;
+            var phone = new Channel4Phone(socket, browser);
+            var status = await SignInAsync(new SignInRequest(0, "Channel 4"), phone, ct);
+            await phone.FinishAsync(status, ct);
+        }
 
         public Dictionary<string, string> Snapshot()
         {
@@ -37,12 +48,15 @@ namespace Baird.NewUi.Remote
             null => "unknown",
         };
 
-        public async Task<string> SignInAsync(SignInRequest request)
+        public Task<string> SignInAsync(SignInRequest request) => SignInAsync(request, null, CancellationToken.None);
+
+        private async Task<string> SignInAsync(SignInRequest request, Channel4Phone? phone, CancellationToken cancel)
         {
             if (Interlocked.CompareExchange(ref _pending, request.Provider, null) != null) return "pending";
             try
             {
-                using var timeout = new CancellationTokenSource(request.Provider == "Channel 4" && channel4 != null
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                timeout.CancelAfter(request.Provider == "Channel 4" && channel4 != null
                     ? channel4.HandSignInTimeout + TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(2));
                 var ct = timeout.Token;
                 switch (request.Provider)
@@ -56,7 +70,7 @@ namespace Baird.NewUi.Remote
                     case "Jellyfin" when jellyfin != null:
                         return await jellyfin.SignInFromPhoneAsync(ct);
                     case "Channel 4" when channel4 != null:
-                        var result = await channel4.SignInByHandAsync(Channel4Catalogue.SiteUrl + "/", ct);
+                        var result = await channel4.SignInByHandAsync(Channel4Catalogue.SiteUrl + "/", ct, phone);
                         if (result.IsSignedIn) return "signedIn";
                         if (result == Channel4SignInOutcome.Cancelled) return "cancelled";
                         if (result == Channel4SignInOutcome.TimedOut) return "timeout";

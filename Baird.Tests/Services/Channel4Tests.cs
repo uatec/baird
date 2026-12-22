@@ -229,7 +229,7 @@ namespace Baird.Tests.Services
     }
 
     /// <summary>A shared browser showing Channel 4: page states in order, then the last one for ever.</summary>
-    internal sealed class FakeChannel4Browser : Baird.Tests.ViewModels.MockCdpBrowserService, ICdpPageDriver
+    internal sealed class FakeChannel4Browser : Baird.Tests.ViewModels.MockCdpBrowserService, Baird.Services.Cast.IPhonePage
     {
         public Queue<JsonObject> States { get; } = new();
         public JsonObject LastState { get; set; } = State("https://www.channel4.com/robots.txt");
@@ -261,13 +261,25 @@ namespace Baird.Tests.Services
                 ["text"] = text,
             };
 
+        public int Document { get; set; } = 1;
+        public List<string> Commands { get; } = new();
+        public Task<JsonElement> SendPageCommandAsync(string method, JsonObject args, CancellationToken ct)
+        {
+            Commands.Add(method);
+            if (method == "Input.insertText") Typed.Add(args["text"]!.GetValue<string>());
+            return Task.FromResult(JsonDocument.Parse("""{"data":"picture"}""").RootElement.Clone());
+        }
+
         public Task<JsonElement?> EvaluateAsync(string script, CancellationToken ct = default)
         {
             string json;
-            if (script.Contains("signInPrompt:"))
+            if (script.Contains("signInPrompt:") || script.Contains("window.__PARAMS__?.initialData?.isUserAuthenticated"))
             {
                 json = (States.Count > 0 ? States.Dequeue() : LastState).ToJsonString();
             }
+            else if (script.Contains("document.activeElement === e")) json = "true";
+            else if (script.Contains("performance.timeOrigin"))
+                json = new JsonObject { ["url"] = Channel4Service.SignInUrl, ["doc"] = Document, ["field"] = "password" }.ToJsonString();
             else if (script.Contains("__bairdChannel4Style")) { StyleApplied = true; json = "true"; }
             else if (script.Contains("b.click(); return 'clicked'")) { OnScript?.Invoke(script); json = "\"clicked\""; }
             else { ControlScripts.Add(script); json = "\"video\""; }

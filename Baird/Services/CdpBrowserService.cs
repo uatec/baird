@@ -114,7 +114,7 @@ namespace Baird.Services
         Task<CapturedRequest?> NavigateAndCaptureAsync(string url, Func<CapturedRequest, bool> match, TimeSpan timeout, CancellationToken ct = default);
     }
 
-    public class CdpBrowserService : ICdpBrowserService, ICdpPageDriver
+    public class CdpBrowserService : ICdpBrowserService, Cast.IPhonePage
     {
         private Process? _browserProcess;
         // CDP events (messages without an id) from the page socket go here while something is listening.
@@ -1243,6 +1243,9 @@ namespace Baird.Services
 
             return result;
         }
+
+        Task<JsonElement> Cast.IPhonePage.SendPageCommandAsync(string method, JsonObject args, CancellationToken ct) =>
+            SendPageCommandAsync(method, args, ct);
 
         private async Task<JsonElement> SendPageCommandAsync(string method, JsonObject @params, CancellationToken ct)
         {

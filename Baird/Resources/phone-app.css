@@ -41,6 +41,13 @@ h1 { font-size: 24px; margin: 4px 2px 10px; }
 #sheet-panel h2 { font-size: 17px; margin: 0 0 12px; }
 #sheet-panel p { margin: 0 0 14px; line-height: 1.4; color: #c8c8d0; }
 .choice { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-bottom: 1px solid #222; font-size: 15px; }
+#sheet-panel:has(.c4-view) { max-height: 100%; padding-top: max(12px, env(safe-area-inset-top)); }
+.c4-view { max-width: 440px; margin: auto; }
+.c4-bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.c4-bar .btn { flex: 1; margin: 0; padding: 10px; }
+.c4-bar strong { flex: 3; font-size: 18px; }
+.c4-bar input { flex: 3; min-width: 0; padding: 11px; border-radius: 10px; border: 1px solid #777; background: #111; color: white; font-size: 16px; user-select: text; -webkit-user-select: text; }
+.c4-screen { display: block; width: min(100%, 44dvh); aspect-ratio: 5/7; margin: auto; border-radius: 6px; touch-action: manipulation; }
 .netflix-code {
   width: 100%; background: #0a0a0c; color: inherit; border: 1px solid #55555e; border-radius: 12px;
   padding: 12px; font: 600 26px monospace; letter-spacing: .35em; text-align: center; user-select: text; -webkit-user-select: text;

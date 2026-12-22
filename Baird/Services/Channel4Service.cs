@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using Baird.Services.Cast;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,7 +10,7 @@ namespace Baird.Services
     /// Channel 4 on Baird's shared browser (<see cref="BrowserHub"/>), for playing: the twin of <see cref="DisneyService"/>, but
     /// smaller, because search and episode lists do not need the browser (<see cref="Channel4Catalogue"/>). It takes the tab and
     /// returns it to <see cref="IdleUrl"/>, a page on Channel 4's origin with no video.
-    /// <para>It never signs in itself: Channel 4's sign-in refuses automated browsers (reCAPTCHA Enterprise answers
+    /// <para>A viewer signs in by hand on a paired phone or on the TV: Channel 4's sign-in refuses automated browsers (reCAPTCHA Enterprise answers
     /// <c>E_RECAPTCHA_THRESHOLD</c>; on the Pi an Akamai block page). The viewer signs in by hand, once, in Baird's browser profile:
     /// on the TV (<see cref="SignInByHandAsync"/> shows the sign-in page and waits), or from a computer with <c>channel4_signin.sh</c>.
     /// Baird then plays with that session.</para>
@@ -106,22 +107,46 @@ namespace Baird.Services
         /// passes. Channel 4 sends the browser to <paramref name="returnUrl"/> (a programme page, which says whether the viewer is signed
         /// in) when it is done. Then Baird is put back on top and the tab returns to its idle page.
         /// </summary>
-        public async Task<Channel4SignInOutcome> SignInByHandAsync(string returnUrl, CancellationToken ct)
+        public Task<Channel4SignInOutcome> SignInByHandAsync(string returnUrl, CancellationToken ct) =>
+            SignInByHandAsync(returnUrl, ct, null);
+
+        internal async Task<Channel4SignInOutcome> SignInByHandAsync(string returnUrl, CancellationToken ct, Channel4Phone? phone)
         {
             var failure = await TakeTabAsync(ct, signingIn: true); // the tab is Channel 4's until the viewer is done
             if (failure != null) return Channel4SignInOutcome.Failed(failure);
             try
             {
+                if (phone != null) await phone.ResizeAsync(true, ct);
                 if (!await Browser.NavigateAsync($"{SignInUrl}?redirectUrl={Uri.EscapeDataString(returnUrl)}", ct))
                     return Channel4SignInOutcome.Failed("The browser did not open Channel 4's sign-in page.");
-                await Browser.RevealWindowAsync(ct);
-                Log?.Invoke("Channel 4's sign-in page is on the screen for the viewer.");
+                if (phone == null)
+                {
+                    await Browser.RevealWindowAsync(ct);
+                    Log?.Invoke("Channel 4's sign-in page is on the screen for the viewer.");
+                }
 
                 var sw = Stopwatch.StartNew();
+                TimeSpan? landing = null;
                 while (sw.Elapsed < HandSignInTimeout)
                 {
                     await Task.Delay(PollInterval, ct);
-                    if (await Channel4PlayerControl.WatchSignInAsync(PageDriver, ct) is not { } seen) continue;
+                    if (await Channel4PlayerControl.WatchSignInAsync(PageDriver, ct, phone != null) is not { } seen) continue;
+                    if (phone != null)
+                    {
+                        if (Channel4Phone.LoginPage(seen.State.Url))
+                        {
+                            landing = null;
+                            if (!await phone.ExchangeAsync(ct)) return Channel4SignInOutcome.Cancelled;
+                            continue;
+                        }
+                        // No pictures or input on other pages, including the signed-in landing page.
+                        if (seen.State.Url == IdleUrl || seen.State.Url == "about:blank") continue;
+                        if (!seen.State.Url.StartsWith(Channel4Catalogue.SiteUrl + "/", StringComparison.Ordinal))
+                            return Channel4SignInOutcome.Cancelled;
+                        landing ??= sw.Elapsed;
+                        if (seen.State.Authenticated == null && sw.Elapsed - landing.Value > TimeSpan.FromSeconds(15))
+                            return Channel4SignInOutcome.Failed("Unrecognised sign-in page.");
+                    }
                     // The page's own close (X) sends the browser back to the programme page, still signed out: the viewer gave up too.
                     var closed = seen.State.Authenticated == false && !seen.State.Url.Contains("/sign-in", StringComparison.Ordinal);
                     if (closed) SignedIn = false;
@@ -142,7 +167,16 @@ namespace Baird.Services
             }
             catch (OperationCanceledException) { return Channel4SignInOutcome.Cancelled; }
             catch (Exception ex) { return Channel4SignInOutcome.Failed($"Channel 4's sign-in page failed: {ex.Message}"); }
-            finally { await EndPlaybackAsync(); } // Baird back on top (the window was raised), the tab on the idle page
+            finally
+            {
+                if (phone != null)
+                {
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    try { await phone.ResizeAsync(false, cleanup.Token); }
+                    catch (Exception) { Log?.Invoke("Channel 4 could not restore the browser size."); }
+                }
+                await EndPlaybackAsync();
+            }
         }
     }
 

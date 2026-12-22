@@ -50,6 +50,7 @@ namespace Baird.Services.Cast
 
         /// <summary>The phones using Baird as a remote, or null when there is no remote.</summary>
         public RemoteHub? Remote { get; }
+        internal PhonePairings Pairings => _pairings;
 
         /// <param name="play">Plays the link on the TV; returns what to tell the phone ("Playing “…” on Baird").</param>
         /// <param name="shortcutPath">Where the signed Shortcut is, or null when this build has none.</param>

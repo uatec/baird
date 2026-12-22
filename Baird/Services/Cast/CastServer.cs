@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,6 +26,12 @@ namespace Baird.Services.Cast
         private readonly CancellationTokenSource _stop = new();
 
         public int Port { get; }
+        internal string? SecureOrigin { get; init; }
+        internal Func<WebSocket, CancellationToken, Task>? Channel4Session { get; init; }
+
+        internal static string? PhoneOrigin(string? host) =>
+            host != null && Uri.CheckHostName(host) == UriHostNameType.Dns && host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)
+                ? "https://" + host.ToLowerInvariant() : null;
 
         public CastServer(CastApi api, int port)
         {
@@ -128,6 +135,30 @@ namespace Baird.Services.Cast
                         ctx.Response.StatusCode = 403;
                         return;
                     }
+                    if (req.Url?.Query == "?channel4")
+                    {
+                        var origin = req.Headers["Origin"];
+                        var peer = req.RemoteEndPoint.Address;
+                        var local = req.Headers["X-Forwarded-For"] == null && req.Headers["X-Forwarded-Proto"] == null
+                            && Channel4Phone.LocalRemote(peer, origin, req.Url, SecureOrigin);
+                        if (Channel4Session == null || (!local && !Channel4Phone.TrustedProxy(peer, origin, req.Headers["X-Forwarded-Proto"], SecureOrigin)))
+                        {
+                            ctx.Response.StatusCode = 403;
+                            return;
+                        }
+                        using var session = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        void Revoke() => session.Cancel();
+                        _api.Pairings.Forgotten += Revoke;
+                        try
+                        {
+                            if (remote.Generation != admittedAt) { ctx.Response.StatusCode = 403; return; }
+                            using var socket = (await ctx.AcceptWebSocketAsync(null)).WebSocket;
+                            await Channel4Session(socket, session.Token);
+                        }
+                        catch (Exception) { /* Never log sign-in frames or input. */ }
+                        finally { _api.Pairings.Forgotten -= Revoke; }
+                        return;
+                    }
                     var ws = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
                     await remote.RunAsync(ws.WebSocket, _stop.Token, admittedAt).ConfigureAwait(false);
                     return;
@@ -143,6 +174,8 @@ namespace Baird.Services.Cast
                 }
                 var res = await _api.HandleAsync(new CastRequest(req.HttpMethod, req.Url?.AbsolutePath ?? "/", body)).ConfigureAwait(false);
                 ctx.Response.StatusCode = res.Status;
+                ctx.Response.AddHeader("Referrer-Policy", "no-referrer");
+                ctx.Response.AddHeader("X-Frame-Options", "DENY");
                 ctx.Response.ContentType = res.ContentType;
                 if (res.CacheControl != null) ctx.Response.AddHeader("Cache-Control", res.CacheControl);
                 if (res.NoSniff) ctx.Response.AddHeader("X-Content-Type-Options", "nosniff");

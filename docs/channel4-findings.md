@@ -23,7 +23,9 @@ transparent window (`IBrowserPlaybackEngine`).
 No config keys: Channel 4 is always in search (its search is public). To play, Baird's browser profile on the Pi must be signed in
 to a (free) channel4.com account. **Channel 4's sign-in refuses automated browsers**, so Baird never signs in itself; the viewer does.
 
-**On the TV (the usual way).** Playing a Channel 4 programme while signed out shows "Channel 4 is not signed in on this Baird. Press OK to
+**From a phone.** A paired viewer on the home LAN or private HTTPS remote can open **Settings → Sources → Channel 4**. The phone displays the Pi’s Chromium page and forwards taps and field entries on a separate WebSocket. Only the viewer submits the form. See the README for Tailscale Serve setup.
+
+**On the TV.** Playing a Channel 4 programme while signed out shows "Channel 4 is not signed in on this Baird. Press OK to
 sign in to Channel 4, or Back to return." OK raises the shared browser above Baird on Channel 4's sign-in page (window focused, so keys
 and the remote's pointer go to it; a keyboard is needed for the email and password). Baird only watches the page: when a page says
 the viewer is signed in (`isUserAuthenticated`, after Channel 4 sends the browser back to the programme page), Baird comes back on top

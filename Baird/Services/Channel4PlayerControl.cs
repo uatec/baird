@@ -99,10 +99,12 @@ namespace Baird.Services
         })()";
 
         /// <summary>The page state and whether the viewer gave up (Back), or null when the page did not answer (it is navigating).</summary>
-        public static async Task<(Channel4PageState State, bool Cancelled)?> WatchSignInAsync(ICdpPageDriver page, CancellationToken ct = default)
+        public static async Task<(Channel4PageState State, bool Cancelled)?> WatchSignInAsync(ICdpPageDriver page, CancellationToken ct = default, bool phone = false)
         {
             JsonElement? result;
-            try { result = await page.EvaluateAsync(SignInWatchScript, ct); }
+            // The phone viewer controls cookie choices. Do not click the banner or read form text.
+            const string phoneState = "({url: location.href, authenticated: window.__PARAMS__?.initialData?.isUserAuthenticated})";
+            try { result = await page.EvaluateAsync(phone ? phoneState : SignInWatchScript, ct); }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { return null; }
             if (ParseState(result) is not { } state) return null;
