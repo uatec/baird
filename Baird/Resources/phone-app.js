@@ -1945,8 +1945,9 @@
     const hint = el("p", null, messages[status] || "Control Channel 4’s sign-in page on the Pi from this phone. Baird won’t save your password.");
     if (status === "busy" || status === "pending") return openSheet(title, hint, close);
     if (!secureOrigin) {
-      const warning = el("p", null, "HTTP sends your email, password and the page image to or from the Pi without encryption. Only continue on a trusted home network.");
-      return openSheet(title, hint, warning, button("Continue over HTTP", "primary", startChannel4), close);
+      if (status === "manual") return startChannel4();
+      const label = status === "signedIn" ? "Check sign-in again" : "Try again";
+      return openSheet(title, hint, button(label, null, startChannel4), close);
     }
     if (location.origin !== secureOrigin || !window.isSecureContext) {
       return openSheet(title, hint, el("p", null, "Connect to Tailscale, then open the private remote at " + new URL(secureOrigin).host + "."),
@@ -1956,8 +1957,9 @@
   }
 
   function startChannel4() {
-    if (secureOrigin && (location.origin !== secureOrigin || !window.isSecureContext || !wsUrl.startsWith("wss:"))) return;
-    if (!secureOrigin && location.protocol !== "http:") return;
+    if (secureOrigin ? location.origin !== secureOrigin || !window.isSecureContext : location.protocol !== "http:") {
+      return channel4Sheet("disconnected");
+    }
     const view = el("div", "c4-view");
     const bar = el("div", "c4-bar");
     bar.append(el("strong", null, "Channel 4"), button("Cancel", null, closeSheet));
@@ -1981,11 +1983,15 @@
     entry.append(input, fill);
     entry.hidden = controls.hidden = screen.hidden = true;
     controls.append(button("Scroll up", null, () => act({ op: "up" })), button("Scroll down", null, () => act({ op: "down" })));
-    view.append(bar, hint, screen, entry, controls);
+    view.append(bar, hint, screen);
+    if (!secureOrigin) view.append(el("small", null, "HTTP sends your password and page images unencrypted. Use a trusted home network."));
+    view.append(entry, controls);
     openSheet(view);
 
     // Separate, non-reconnecting socket. One request per picture, no replay or persistent storage.
-    const socket = new WebSocket(wsUrl + "?channel4");
+    let socket;
+    try { socket = new WebSocket(wsUrl + "?channel4"); }
+    catch (_) { return channel4Sheet("disconnected"); }
     let timer, watchdog, field = "", ready = false;
     function finish(status) {
       if (stopChannel4 !== stop) return;
@@ -2021,10 +2027,12 @@
       const rect = screen.getBoundingClientRect();
       act({ op: "tap", x: Math.floor((e.clientX - rect.left) * 400 / rect.width), y: Math.floor((e.clientY - rect.top) * 560 / rect.height) });
     };
-    socket.onclose = () => finish("disconnected");
+    socket.onerror = socket.onclose = () => finish("disconnected");
     socket.onmessage = e => {
       if (stopChannel4 !== stop) return;
-      const m = JSON.parse(e.data);
+      let m;
+      try { m = JSON.parse(e.data); } catch (_) { return finish("failed"); }
+      if (!m) return finish("failed");
       if (m.status) return finish(m.status);
       clearTimeout(watchdog);
       if (!m.image || !["", "email", "password", "code"].includes(m.field)) return finish("failed");
