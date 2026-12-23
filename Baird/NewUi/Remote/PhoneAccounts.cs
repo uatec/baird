@@ -76,7 +76,9 @@ namespace Baird.NewUi.Remote
                     case "Jellyfin" when jellyfin != null:
                         return await jellyfin.SignInFromPhoneAsync(ct);
                     case "Channel 4" when channel4 != null:
-                        var result = await channel4.SignInByHandAsync(Channel4Catalogue.SiteUrl + "/", ct, phone);
+                        // The home page lacks the authentication flag. A programme overview
+                        // reports it without starting a video, both before and after login.
+                        var result = await channel4.SignInByHandAsync(Channel4Catalogue.SiteUrl + "/programmes/channel-4-news", ct, phone);
                         if (result.IsSignedIn) return "signedIn";
                         if (result == Channel4SignInOutcome.Cancelled) return "cancelled";
                         if (result == Channel4SignInOutcome.TimedOut) return "timeout";
