@@ -140,7 +140,7 @@ namespace Baird.Services.Cast
                         var origin = req.Headers["Origin"];
                         var peer = req.RemoteEndPoint.Address;
                         var local = req.Headers["X-Forwarded-For"] == null && req.Headers["X-Forwarded-Proto"] == null
-                            && Channel4Phone.LocalRemote(peer, origin, req.Url, SecureOrigin);
+                            && Channel4Phone.LocalRemote(peer, origin, req.Url, SecureOrigin, () => Channel4Phone.OnTailnet(req.LocalEndPoint.Address));
                         if (Channel4Session == null || (!local && !Channel4Phone.TrustedProxy(peer, origin, req.Headers["X-Forwarded-Proto"], SecureOrigin)))
                         {
                             ctx.Response.StatusCode = 403;

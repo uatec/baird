@@ -24,6 +24,12 @@ namespace Baird.NewUi.Remote
             await phone.FinishAsync(status, ct);
         }
 
+        internal async Task<Dictionary<string, string>> SnapshotAsync()
+        {
+            if (itvx != null) await itvx.ObserveSessionAsync();
+            return Snapshot();
+        }
+
         public Dictionary<string, string> Snapshot()
         {
             var states = new Dictionary<string, string>

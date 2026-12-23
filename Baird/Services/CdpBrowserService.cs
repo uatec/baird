@@ -75,6 +75,8 @@ namespace Baird.Services
         Task<string?> PostNetflixGraphQlAsync(string requestBody, CancellationToken ct = default);
         /// <summary>The browser's netflix.com cookies as a Cookie header (so Baird can call Netflix's API itself), or null.</summary>
         Task<string?> GetNetflixCookieHeaderAsync(CancellationToken ct = default) => Task.FromResult<string?>(null);
+        /// <summary>Presence only. Null if Chromium is not ready to answer.</summary>
+        Task<bool?> HasItvxSessionAsync(CancellationToken ct) => Task.FromResult<bool?>(null);
         Task<string?> CaptureNetflixSearchRequestAsync(string searchTerm, CancellationToken ct = default);
         Task<string?> SelectNetflixProfileAsync(string? preferredName, CancellationToken ct = default);
         Task<SignInSubmitResult> SubmitCredentialsAsync(string user, string password, CancellationToken ct = default);
@@ -556,6 +558,16 @@ namespace Baird.Services
             })()";
             var r = await EvaluateInPageAsync(script, ct);
             return r is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+        }
+
+        public async Task<bool?> HasItvxSessionAsync(CancellationToken ct)
+        {
+            if (_pageWs?.State != WebSocketState.Open) return null;
+            var result = await SendPageCommandAsync("Network.getCookies", new JsonObject { ["urls"] = new JsonArray("https://www.itv.com/watch") }, ct);
+            if (!result.TryGetProperty("cookies", out var cookies) || cookies.ValueKind != JsonValueKind.Array) return null;
+            foreach (var cookie in cookies.EnumerateArray())
+                if (cookie.TryGetProperty("name", out var name) && name.ValueEquals("Itv.Session")) return true;
+            return false;
         }
 
         public async Task<string?> GetNetflixCookieHeaderAsync(CancellationToken ct = default)

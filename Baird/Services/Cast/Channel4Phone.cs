@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -24,14 +25,24 @@ namespace Baird.Services.Cast
             expected != null && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address)
             && forwarded == "https" && origin == expected;
 
-        // Only allow a direct same-origin LAN connection when no HTTPS origin is configured.
-        internal static bool LocalRemote(IPAddress address, string? origin, Uri? target, string? secureOrigin)
+        // A home-screen shortcut to "baird" can resolve through MagicDNS. 100.64/10
+        // is also used by ISPs, so require the destination to belong to tailscale0.
+        internal static bool OnTailnet(IPAddress destination)
+        {
+            if (destination.IsIPv4MappedToIPv6) destination = destination.MapToIPv4();
+            return NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name == "tailscale0"
+                && n.GetIPProperties().UnicastAddresses.Any(a => a.Address.Equals(destination)));
+        }
+
+        // Direct same-origin access only when no HTTPS origin is configured.
+        internal static bool LocalRemote(IPAddress address, string? origin, Uri? target, string? secureOrigin, Func<bool>? onTailnet = null)
         {
             if (secureOrigin != null || target == null || target.Scheme != "http"
                 || !string.Equals(origin, target.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)) return false;
             if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal) return true;
-            return address.GetAddressBytes() is [10, _, _, _] or [192, 168, _, _] or [172, >= 16 and <= 31, _, _];
+            if (address.GetAddressBytes() is [100, >= 64 and <= 127, _, _]) return onTailnet?.Invoke() == true;
+            return address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && CastServer.IsHomeNetwork(address);
         }
 
         internal static bool LoginPage(string url) =>

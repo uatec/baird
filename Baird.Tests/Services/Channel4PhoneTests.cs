@@ -41,6 +41,21 @@ namespace Baird.Tests.Services
             Assert.False(Channel4Phone.LocalRemote(IPAddress.Parse("203.0.113.4"), local, url, null));
         }
 
+        [Fact]
+        public void MagicDns_shortcut_must_reach_the_Pis_Tailscale_interface()
+        {
+            const string origin = "http://baird:8099";
+            var url = new Uri(origin + "/phone/test/remote/ws?channel4");
+            var peer = IPAddress.Parse("100.70.1.2");
+            Assert.True(Channel4Phone.LocalRemote(peer, origin, url, null, () => true));
+            Assert.True(Channel4Phone.LocalRemote(peer.MapToIPv6(), origin, url, null, () => true));
+            Assert.False(Channel4Phone.LocalRemote(peer, origin, url, null, () => false));
+            Assert.False(Channel4Phone.LocalRemote(peer, origin, url, Origin, () => true));
+            Assert.False(Channel4Phone.LocalRemote(peer, "http://other:8099", url, null, () => true));
+            Assert.False(Channel4Phone.LocalRemote(IPAddress.Parse("100.128.0.1"), origin, url, null, () => true));
+            Assert.False(Channel4Phone.LocalRemote(IPAddress.Parse("100.63.255.255"), origin, url, null, () => true));
+        }
+
         [Theory]
         [InlineData("https://www.channel4.com/sign-in-or-register?redirectUrl=x", true)]
         [InlineData("https://www.channel4.com/sign-in/password", true)]

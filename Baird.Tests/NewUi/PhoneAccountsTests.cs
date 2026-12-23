@@ -49,6 +49,29 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Settings_recovers_itvx_after_restart_without_navigating_or_submitting_credentials()
+        {
+            var (browser, service, _) = ItvxPlaybackEngineTests.Engine();
+            var accounts = new PhoneAccounts(itvx: service);
+            service.Hub.ActivePlayback = "Netflix";
+            Assert.Equal("unknown", (await accounts.SnapshotAsync())["ITVX"]);
+            Assert.Equal(0, browser.ItvxChecks);
+            service.Hub.ActivePlayback = null;
+            service.Hub.PageOwner = "Disney+";
+            Assert.Equal("unknown", (await accounts.SnapshotAsync())["ITVX"]);
+            browser.ItvxSession = true;
+            Assert.Equal("signedIn", (await accounts.SnapshotAsync())["ITVX"]);
+            Assert.Equal("signedIn", (await accounts.SnapshotAsync())["ITVX"]);
+            Assert.Equal(2, browser.ItvxChecks);
+            browser.ProcessId++;
+            browser.ItvxSession = false;
+            Assert.Equal("signedOut", (await accounts.SnapshotAsync())["ITVX"]);
+            Assert.Equal("Disney+", service.Hub.PageOwner);
+            Assert.Empty(browser.NavigatedUrls);
+            Assert.Empty(browser.Typed);
+        }
+
+        [Fact]
         public async Task Itvx_signs_in_with_saved_details_and_returns_to_idle()
         {
             var (browser, service, _) = ItvxPlaybackEngineTests.Engine();

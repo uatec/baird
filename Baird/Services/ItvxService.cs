@@ -28,7 +28,33 @@ namespace Baird.Services
         private readonly BrowserHub _hub;
         private readonly ConcurrentDictionary<string, (DateTime At, ItvxProgramme Programme)> _programmes = new();
         private string? _signInRefused;
-        internal bool? SignedIn { get; set; }
+        private int _observedPid;
+        private bool? _signedIn;
+        internal bool? SignedIn
+        {
+            get => Browser.IsRunning && _observedPid == Browser.ProcessId ? _signedIn : null;
+            set { _observedPid = Browser.ProcessId; _signedIn = value; }
+        }
+
+        // A restart forgets the in-memory observation, but Chromium keeps the profile.
+        // Use the same session indicator as ItvxPlayerControl without opening a page,
+        // attempting a login, or disturbing a service that already owns the tab.
+        internal async Task ObserveSessionAsync()
+        {
+            if (Credentials == null || Refused || SignedIn != null || !Browser.IsRunning || _hub.ActivePlayback != null) return;
+            if (!await _hub.Gate.WaitAsync(TimeSpan.FromMilliseconds(80))) return;
+            try
+            {
+                if (SignedIn != null || !Browser.IsRunning || _hub.ActivePlayback != null) return;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                var pid = Browser.ProcessId;
+                var observed = await Browser.HasItvxSessionAsync(timeout.Token);
+                if (observed.HasValue && Browser.IsRunning && Browser.ProcessId == pid) SignedIn = observed;
+            }
+            catch (Exception) { /* Chromium may still be connecting. Retry on the next Settings poll. */ }
+            finally { _hub.Gate.Release(); }
+        }
+
         internal bool Refused => _signInRefused != null;
 
         internal async Task<string> SignInFromPhoneAsync(CancellationToken ct)

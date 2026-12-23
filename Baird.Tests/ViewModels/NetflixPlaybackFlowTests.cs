@@ -55,6 +55,14 @@ namespace Baird.Tests.ViewModels
 
         public Func<NetflixSessionState?>? SessionSequence { get; set; }
         public Func<string, string?>? GraphQlReply { get; set; }
+        public bool? ItvxSession { get; set; }
+        public int ItvxChecks { get; private set; }
+        public Task<bool?> HasItvxSessionAsync(CancellationToken ct)
+        {
+            ItvxChecks++;
+            return Task.FromResult(ItvxSession);
+        }
+
         public string? CookieHeader { get; set; }
         public Task<string?> GetNetflixCookieHeaderAsync(CancellationToken ct = default) => Task.FromResult(CookieHeader);
         public List<string> GraphQlBodies { get; } = new();
