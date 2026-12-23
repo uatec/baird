@@ -116,6 +116,21 @@ namespace Baird.Services
             if (failure != null) return Channel4SignInOutcome.Failed(failure);
             try
             {
+                // A previous login may have completed even if the phone disconnected.
+                // Check the landing page before asking for credentials again.
+                if (phone != null && await Browser.NavigateAsync(returnUrl, ct))
+                {
+                    var check = Stopwatch.StartNew();
+                    while (check.Elapsed < TimeSpan.FromSeconds(4))
+                    {
+                        await Task.Delay(PollInterval, ct);
+                        var current = await Channel4PlayerControl.WatchSignInAsync(PageDriver, ct, phone: true);
+                        if (current is not { } page || page.State.Url != returnUrl || page.State.Authenticated == null) continue;
+                        SignedIn = page.State.Authenticated;
+                        if (SignedIn == true) return Channel4SignInOutcome.SignedIn;
+                        break;
+                    }
+                }
                 if (phone != null) await phone.ResizeAsync(true, ct);
                 if (!await Browser.NavigateAsync($"{SignInUrl}?redirectUrl={Uri.EscapeDataString(returnUrl)}", ct))
                     return Channel4SignInOutcome.Failed("The browser did not open Channel 4's sign-in page.");
@@ -127,14 +142,16 @@ namespace Baird.Services
 
                 var sw = Stopwatch.StartNew();
                 TimeSpan? landing = null;
+                bool sawLogin = false;
                 while (sw.Elapsed < HandSignInTimeout)
                 {
                     await Task.Delay(PollInterval, ct);
                     if (await Channel4PlayerControl.WatchSignInAsync(PageDriver, ct, phone != null) is not { } seen) continue;
                     if (phone != null)
                     {
-                        if (Channel4Phone.LoginPage(seen.State.Url))
+                        if (Channel4Phone.LoginPage(seen.State.Url) && seen.State.Authenticated != true)
                         {
+                            sawLogin = true;
                             landing = null;
                             if (!await phone.ExchangeAsync(ct)) return Channel4SignInOutcome.Cancelled;
                             continue;
@@ -143,6 +160,8 @@ namespace Baird.Services
                         if (seen.State.Url == IdleUrl || seen.State.Url == "about:blank") continue;
                         if (!seen.State.Url.StartsWith(Channel4Catalogue.SiteUrl + "/", StringComparison.Ordinal))
                             return Channel4SignInOutcome.Cancelled;
+                        // Page.navigate can return before the old signed-out page is replaced.
+                        if (!sawLogin && seen.State.Authenticated == false && sw.Elapsed < TimeSpan.FromSeconds(3)) continue;
                         landing ??= sw.Elapsed;
                         if (seen.State.Authenticated == null && sw.Elapsed - landing.Value > TimeSpan.FromSeconds(15))
                             return Channel4SignInOutcome.Failed("Unrecognised sign-in page.");

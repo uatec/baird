@@ -15,6 +15,21 @@ namespace Baird.Tests.Services
         private const string Origin = "https://" + Host;
 
         [Fact]
+        public async Task Existing_session_finishes_without_opening_or_streaming_the_form()
+        {
+            var (browser, service, _) = Channel4PlaybackEngineTests.Engine();
+            var landing = Channel4Catalogue.SiteUrl + "/";
+            browser.LastState = FakeChannel4Browser.State(landing, auth: true);
+            using var socket = new ClientWebSocket();
+            var result = await service.SignInByHandAsync(landing, CancellationToken.None, new Channel4Phone(socket, browser));
+            Assert.True(result.IsSignedIn);
+            Assert.True(service.SignedIn);
+            Assert.DoesNotContain("Page.captureScreenshot", browser.Commands);
+            Assert.DoesNotContain(browser.NavigatedUrls, url => url.StartsWith(Channel4Service.SignInUrl));
+            Assert.Null(service.Hub.ActivePlayback);
+        }
+
+        [Fact]
         public void Private_proxy_requires_local_forwarding_https_and_the_exact_origin()
         {
             Assert.Equal(Origin, CastServer.PhoneOrigin(Host));
@@ -72,6 +87,7 @@ namespace Baird.Tests.Services
         public async Task Sign_in_is_private_stale_input_is_dropped_and_the_viewport_is_restored(bool https)
         {
             var (browser, service, _) = Channel4PlaybackEngineTests.Engine();
+            browser.States.Enqueue(FakeChannel4Browser.State(Channel4Catalogue.SiteUrl + "/", auth: false));
             browser.LastState = FakeChannel4Browser.State(Channel4Service.SignInUrl, password: true);
             var accounts = new PhoneAccounts(channel4: service);
             var pairings = new PhonePairings(null, () => DateTimeOffset.Now);
@@ -115,7 +131,7 @@ namespace Baird.Tests.Services
             var frame = await Receive();
             Assert.DoesNotContain("dummy-secret", frame);
             Assert.Equal("dummy-secret", Assert.Single(browser.Typed));
-            browser.LastState = FakeChannel4Browser.State(Channel4Catalogue.SiteUrl + "/", auth: true);
+            browser.LastState = FakeChannel4Browser.State(https ? Channel4Catalogue.SiteUrl + "/" : Channel4Service.SignInUrl, auth: true);
             await Send("""{"op":"tap","x":125,"y":230}""");
             Assert.Contains("signedIn", await Receive());
             Assert.Equal(2, browser.Commands.Count(c => c == "Input.dispatchMouseEvent"));

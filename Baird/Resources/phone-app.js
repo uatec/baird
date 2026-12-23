@@ -1962,7 +1962,7 @@
     }
     const view = el("div", "c4-view");
     const bar = el("div", "c4-bar");
-    bar.append(el("strong", null, "Channel 4"), button("Cancel", null, closeSheet));
+    bar.append(el("strong", null, "Channel 4"), button("Close", null, closeSheet));
     const hint = el("p", null, "Opening Channel 4 on the Pi…");
     hint.setAttribute("role", "status");
     const screen = el("img", "c4-screen");
@@ -1995,8 +1995,13 @@
     let timer, watchdog, field = "", ready = false;
     function finish(status) {
       if (stopChannel4 !== stop) return;
-      stop();
-      channel4Sheet(status);
+      if (status === "signedIn" || status === "cancelled") {
+        closeSheet();
+        if (status === "signedIn") toast("Signed in to Channel 4");
+      } else {
+        stop();
+        channel4Sheet(status);
+      }
       loadSettings(false);
     }
     function stop() {
