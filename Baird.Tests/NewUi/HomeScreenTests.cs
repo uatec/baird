@@ -190,6 +190,26 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_discover_tile_stops_saying_Request_once_its_page_finds_it_streaming()
+        {
+            var seerr = new HomeDataTests.Seerr { Trending = new() { ShowDataCacheTests.RayGunn } };
+            var rig = Context(seerr);
+            var world = ShowDataCacheTests.RayGunnWorld();
+            rig.Ctx.Shows = world.Shows;
+            var home = new HomeScreen(rig.Ctx);
+            await home.LoadAsync();
+            var win = new Window { Width = 1920, Height = 1080, Content = home.View };
+            win.Show();
+            Dispatcher.UIThread.RunJobs();
+            HomeCard Tile() => home.CurrentRows().Single(r => r.Title == "Discover").Cards.Single();
+            Assert.Equal("get", Tile().Badge);
+            await world.Shows.DetailsAsync(Baird.NewUi.Adapters.ShowData.FromCard(Tile())); // the page is opened (or warmed)
+            await Wait(100);
+            Assert.Null(Tile().Badge);
+            Assert.Null(Cards(home.View).Single(c => c.Data.Id == Tile().Id).Data.Badge);
+        }
+
+        [AvaloniaFact]
         public async Task A_lit_poster_is_wholly_on_screen()
         {
             var (home, _, w) = await Shown();

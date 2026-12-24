@@ -47,6 +47,12 @@ namespace Baird.NewUi.Screens
             _ctx.UpNextChanged += () => _ = RefreshUpNextAsync();
             _ctx.Home.WatchlistChanged += () => _ = RefreshWatchlistAsync();
             _ctx.LibraryChanged += () => { _downloadsAt = DateTime.MinValue; _ = RefreshDownloadsAsync(); };
+            // A page or the warming learnt where a title streams: its tiles say so too (a Discover film found on Netflix isn't "Request").
+            if (_ctx.Shows is { } shows) shows.Learnt += key => Dispatcher.UIThread.Post(() =>
+            {
+                if (CurrentRows().Any(r => r.Cards.Any(c => c.Kind is CardKind.Film or CardKind.Series && ShowData.FromCard(c).Key == key)))
+                    RebuildIfChanged(CurrentRows());
+            });
             // Keep On now (programmes change all day) and Downloads (progress, new requests) current while Home is up.
             var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
             refresh.Tick += (_, _) => { if (View.IsEffectivelyVisible && View.GetVisualRoot() != null) RefreshInBackground(); };
@@ -165,7 +171,7 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private bool RebuildIfChanged(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
-            var rebuilt = _browser.RebuildIfChanged(WithNowPlaying(rows));
+            var rebuilt = _browser.RebuildIfChanged(WithNowPlaying(Learnt(rows)));
             if (rebuilt) Unsettled();
             return rebuilt;
         }
@@ -173,9 +179,13 @@ namespace Baird.NewUi.Screens
         /// <summary>Shows these rows, with what's playing first, keeping the lit card lit.</summary>
         public void Build(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
-            _browser.Build(WithNowPlaying(rows));
+            _browser.Build(WithNowPlaying(Learnt(rows)));
             Unsettled();
         }
+
+        /// <summary>Each card as what its title's page has learnt says (<see cref="ShowData.Known"/>), so a tile never contradicts its page.</summary>
+        private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> Learnt(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows) =>
+            _ctx.Shows is not { } shows ? rows : rows.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(shows.Known).ToList()));
 
         /// <summary>Over the video, the hero says what's playing (until a key moves the lit card).</summary>
         private HeroContent? NowPlayingHero()

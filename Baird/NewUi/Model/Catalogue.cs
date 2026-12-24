@@ -44,6 +44,20 @@ namespace Baird.NewUi.Model
 
         public TitleSource? Best => Sources.Count > 0 ? Sources[0] : null;
 
+        /// <summary>
+        /// The title with its best copy resuming from the furthest point any unfinished copy reached: a film you stopped half-way through
+        /// on Netflix resumes there when its page plays it from Jellyfin. Itself when the best copy is already the furthest.
+        /// </summary>
+        public CatalogueTitle Resumed()
+        {
+            if (Best is not { } b) return this;
+            var furthest = Sources.Where(s => s.Resume > b.Resume).OrderByDescending(s => s.Resume).FirstOrDefault();
+            if (furthest == null) return this;
+            var sources = Sources.ToList();
+            sources[0] = b with { Resume = furthest.Resume, Progress = furthest.Progress };
+            return this with { Sources = sources };
+        }
+
         /// <summary>Where it can be watched, in a few words: "On Jellyfin · also on BBC iPlayer", "Not in your library".</summary>
         public string Where
         {
