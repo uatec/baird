@@ -25,7 +25,7 @@
 
     const mark = () => {
         const vids = [...document.querySelectorAll('video')];
-        const live = vids.filter((v) => v.readyState > 0 && v.currentSrc && !v.ended);
+        const live = vids.filter((v) => v.readyState > 0 && v.currentSrc && !v.ended && !window.__bairdChannel4Ads?.skipping(v));
         const shown = live.find((v) => !v.paused) || live[0] || null;
         vids.forEach((v) => v.classList.toggle('baird-c4-video', v === shown));
     };

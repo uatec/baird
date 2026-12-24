@@ -235,6 +235,7 @@ namespace Baird.Tests.Services
         public JsonObject LastState { get; set; } = State("https://www.channel4.com/robots.txt");
         public List<string> Typed { get; } = new();
         public int Enters { get; private set; }
+        public List<string> StateScripts { get; } = new();
         public List<string> ControlScripts { get; } = new();
         public bool StyleApplied { get; private set; }
         /// <summary>Called with every script that is not a state read (e.g. to react to the Play button being pressed).</summary>
@@ -275,6 +276,7 @@ namespace Baird.Tests.Services
             string json;
             if (script.Contains("signInPrompt:") || script.Contains("window.__PARAMS__?.initialData?.isUserAuthenticated"))
             {
+                StateScripts.Add(script);
                 json = (States.Count > 0 ? States.Dequeue() : LastState).ToJsonString();
             }
             else if (script.Contains("document.activeElement === e")) json = "true";
@@ -483,14 +485,16 @@ namespace Baird.Tests.Services
                 b.States.Enqueue(FakeChannel4Browser.State(Episode, auth: true, video: true, t: 0, duration: 2089.9, paused: true, otherVideo: true, advertTime: 0.3));
                 b.LastState = FakeChannel4Browser.State(Episode, auth: true, video: true, t: 0, duration: 2089.9, paused: true, otherVideo: true, advertTime: 2.3);
                 await engine.PlayAsync(Episode);
-                b.ControlScripts.Clear();
+                Assert.NotEmpty(b.StateScripts);
+                Assert.All(b.StateScripts, c => Assert.Equal(skip, c.Contains("__bairdChannel4Ads")));
                 await engine.PollOnceAsync();
-                Assert.Equal(skip, b.ControlScripts.Any(c => c.Contains("ad.currentTime = ad.duration")));
+                Assert.Equal(skip, b.StateScripts.Last().Contains("__bairdChannel4Ads"));
+                Assert.Empty(b.ControlScripts); // no extra round trip after reading the page
             }
         }
 
         [Fact]
-        public async Task An_advert_that_plays_again_is_jumped_only_a_few_times_not_on_every_poll()
+        public async Task Startup_and_later_polls_share_the_same_page_skipper_and_retry_settings()
         {
             var (b, _, engine) = Engine();
             b.States.Enqueue(FakeChannel4Browser.State(Episode, auth: true, video: true, t: 0, duration: 2089.9, paused: true, otherVideo: true, advertTime: 0.3));
@@ -498,7 +502,10 @@ namespace Baird.Tests.Services
             engine.SkipRetry = TimeSpan.FromHours(1);
             await engine.PlayAsync(Episode);
             for (var i = 0; i < 6; i++) await engine.PollOnceAsync();
-            Assert.Single(b.ControlScripts, c => c.Contains("ad.currentTime = ad.duration"));
+            var script = Assert.Single(b.StateScripts.Distinct());
+            Assert.Contains("window.__bairdChannel4Ads ??=", script);
+            Assert.Contains("3600000, 3", script);
+            Assert.Empty(b.ControlScripts);
         }
 
         [Fact]

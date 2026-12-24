@@ -123,9 +123,9 @@ namespace Baird.Services
                 Bool(r, "ended"), Bool(r, "otherVideoPlaying"), Str(r, "text") ?? "", Num(r, "advertTime"), Bool(r, "playButton"));
         }
 
-        public static async Task<Channel4PageState?> ReadStateAsync(ICdpPageDriver page, CancellationToken ct = default)
+        public static async Task<Channel4PageState?> ReadStateAsync(ICdpPageDriver page, CancellationToken ct = default, string? script = null)
         {
-            try { return ParseState(await page.EvaluateAsync(StateScript, ct)); }
+            try { return ParseState(await page.EvaluateAsync(script ?? StateScript, ct)); }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { return null; } // the page is navigating (sign-in redirects): no answer this time
         }
@@ -138,8 +138,27 @@ namespace Baird.Services
             state.OtherVideoPlaying ||
             (programmeSeconds > 0 && state.Duration > 0 && state.Duration < Math.Min(AdvertMaxSeconds, programmeSeconds * 0.5));
 
-        /// <summary>JS that jumps a playing advert (the video that is not the programme) to its end. Returns "skipped" or null.</summary>
-        public const string SkipAdvertScript = "(function() { " + FindVideos + @" if (ad && isFinite(ad.duration) && ad.duration > 0 && ad.currentTime < ad.duration - 0.5) { ad.currentTime = ad.duration - 0.1; return 'skipped'; } return null; })()";
+        // Install once per document, including after a reload. The normal state poll is a fallback
+        // for missed events, with the same retry budget as the event handlers.
+        internal static string PlaybackScript(TimeSpan retry, int limit)
+        {
+            using var stream = typeof(Channel4PlayerControl).Assembly.GetManifestResourceStream("Baird.Resources.channel4-adverts.js");
+            if (stream == null) return StateScript;
+            using var reader = new System.IO.StreamReader(stream);
+            return $$"""
+                (() => {
+                    if (location.origin === 'https://www.channel4.com' && location.pathname.includes('/on-demand/')) {
+                        try {
+                            window.__bairdChannel4Ads ??= ({{reader.ReadToEnd()}})(
+                                () => { {{FindVideos}} return { v, ad }; },
+                                {{retry.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)}}, {{limit}});
+                            window.__bairdChannel4Ads.check();
+                        } catch (_) { /* Keep reporting playback even if a media element disappears. */ }
+                    }
+                    return {{StateScript}};
+                })()
+                """;
+        }
 
         /// <summary>
         /// JS that presses the page's Play button (an on-demand page does not always start the video by itself; measured on the Pi:
