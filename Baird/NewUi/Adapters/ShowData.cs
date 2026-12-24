@@ -93,6 +93,7 @@ namespace Baird.NewUi.Adapters
         private sealed class Entry
         {
             public Task<ShowDetails> Task = null!;
+            public bool DiscoverAlternatives;
             public readonly CancellationTokenSource Cts = new();
             public ShowDetails? Latest;
             public long Seq;                              // reports so far: Latest is report Seq (0 = the kept record, or nothing)
@@ -240,10 +241,14 @@ namespace Baird.NewUi.Adapters
         /// known, never an error: the record itself (still checking) when nothing live was reported.
         /// </summary>
         public async Task<ShowDetails> DetailsAsync(CatalogueTitle title, Action<ShowDetails>? progress = null, CancellationToken ct = default, bool fresh = false) =>
-            (await DetailsCoreAsync(title, progress, ct, fresh).ConfigureAwait(false)).Details;
+            (await DetailsCoreAsync(title, progress, ct, fresh, discover: true).ConfigureAwait(false)).Details;
+
+        // A background card must not drive other providers' browsers outside their warming lane.
+        internal async Task<ShowDetails> PrefetchAsync(CatalogueTitle title, CancellationToken ct) =>
+            (await DetailsCoreAsync(title, null, ct, false).ConfigureAwait(false)).Details;
 
         /// <summary><see cref="DetailsAsync"/>, and whether every piece answered (false: a timeout, a failure, or the budget ran out).</summary>
-        private async Task<(ShowDetails Details, bool Sure)> DetailsCoreAsync(CatalogueTitle title, Action<ShowDetails>? progress, CancellationToken ct, bool fresh)
+        private async Task<(ShowDetails Details, bool Sure)> DetailsCoreAsync(CatalogueTitle title, Action<ShowDetails>? progress, CancellationToken ct, bool fresh, bool discover = false)
         {
             var stored = Kept(title);
             var fromStore = stored == null ? null : FromStore(title, stored, _clock());
@@ -255,7 +260,7 @@ namespace Baird.NewUi.Adapters
             long latestSeq;
             lock (_cache)
             {
-                e = Join(title, fresh, stored, renew: fresh);
+                e = Join(title, fresh, stored, renew: fresh, discover: discover);
                 if (!fresh && fromStore != null && e.Latest == null && !e.Task.IsCompleted) e.Latest = fromStore;
                 e.Waiters++;
                 if (deliver != null) e.Progress += deliver;
@@ -422,14 +427,16 @@ namespace Baird.NewUi.Adapters
         private static IReadOnlyList<string> Stills(StoredSeason s) => s.Episodes.Select(e => e.ImageUrl).OfType<string>().Where(u => u.Length > 0).ToList();
 
         /// <summary>The title's entry, started when there's none (or it failed) or <paramref name="renew"/> asks. Caller holds the lock.</summary>
-        private Entry Join(CatalogueTitle title, bool fresh, StoredShow? stored, bool renew)
+        private Entry Join(CatalogueTitle title, bool fresh, StoredShow? stored, bool renew, bool discover = false)
         {
             var now = DateTimeOffset.UtcNow;
             foreach (var k in _cache.Where(x => x.Value.Task.IsCompleted && now - x.Value.At > Keep).Select(x => x.Key).ToList()) _cache.Remove(k);
             // A compute that failed somewhere is not shared once done (as a failed availability answer isn't cached): the next ask tries again.
             var key = CacheKey(title);
-            if (!renew && _cache.TryGetValue(key, out var e) && !e.Task.IsCanceled && !e.Task.IsFaulted && !(e.Task.IsCompleted && e.Outcome.Failed)) return e;
-            var entry = new Entry();
+            var alternatives = discover && title.Sources.Count > 0 && OtherProviders(title).Any();
+            if (!renew && _cache.TryGetValue(key, out var e) && (!alternatives || e.DiscoverAlternatives)
+                && !e.Task.IsCanceled && !e.Task.IsFaulted && !(e.Task.IsCompleted && e.Outcome.Failed)) return e;
+            var entry = new Entry { DiscoverAlternatives = alternatives };
             void Report(ShowDetails d)
             {
                 d = Fill(d, stored);
@@ -474,7 +481,7 @@ namespace Baird.NewUi.Adapters
         private async Task<ShowDetails> RunAsync(CatalogueTitle title, Action<ShowDetails> report, bool fresh, StoredShow? stored, Entry entry)
         {
             var outcome = entry.Outcome;
-            var d = Fill(await ComputeAsync(title, report, fresh, entry.Cts.Token, outcome).ConfigureAwait(false), stored);
+            var d = Fill(await ComputeAsync(title, report, fresh, entry.Cts.Token, outcome, discover: entry.DiscoverAlternatives).ConfigureAwait(false), stored);
             if (Warmer.OpeningSeason(d) is >= 0 and var open && !d.Seasons[open].Pending) lock (_opening) _opening[title.Key] = d.Seasons[open].Number; // the season to list first next time
             if (stored != null && outcome.Failed)
             {
@@ -774,21 +781,27 @@ namespace Baird.NewUi.Adapters
             return t.Kind == TitleKind.Series && t.Sources.Where(src => LaneOf(src.Service) == lane).Any(src => !Known(_seasonCache, KeyOf(src)));
         }
 
+        // A card from a provider or a partial search only establishes where we already found it.
+        // Never match a YouTube upload by name, or treat a live channel as an on-demand provider.
+        private IEnumerable<string> OtherProviders(CatalogueTitle title) =>
+            title.Kind == TitleKind.Episode || CatalogueSearch.OnYouTube(title) ? Array.Empty<string>() :
+            _data.Providers.Select(p => p.Name).Where(name => name != YouTubeService.SourceName && name != "TvHeadend"
+                && !title.Sources.Any(s => s.Service == name));
+
         /// <param name="searchUnknown">False (a recheck): providers with no kept answer for the title are not searched now.</param>
-        private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null, bool searchUnknown = true)
+        private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null, bool searchUnknown = true, bool discover = true)
         {
             // Opened inside a provider: its sources first, here and again whenever sources are added, so Best, the season each source
             // wins (LibrarySeasonsAsync: the first source wins) and Merge's service all follow the provider.
             var t = title.Preferring();
-            var searching = t.Sources.Count == 0 && t.Kind != TitleKind.Episode;
+            var searching = t.Sources.Count == 0 || discover;
             // What the warming (or an earlier page) found is used at once, stale or not (a stale answer is refreshed in the background);
             // only a lane never searched is searched now, so a page doesn't wait on the browser's providers when they were asked already.
             var missing = new List<string>();
             if (searching)
             {
-                var kept = new List<TitleSource>();
-                // Never YouTube: an upload under the same name is no evidence the title is there (CatalogueSearch.OnYouTube).
-                foreach (var name in _data.Providers.Select(p => p.Name).Where(n => n != YouTubeService.SourceName))
+                var kept = t.Sources.ToList();
+                foreach (var name in OtherProviders(t))
                 {
                     var key = FoundKey(t, name);
                     if (!fresh && _foundCache.TryGet(key, out var f, out var stale))
@@ -802,7 +815,7 @@ namespace Baird.NewUi.Adapters
                     }
                     else if (searchUnknown) missing.Add(name);
                 }
-                if (kept.Count > 0) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).OrderBy(x => CatalogueSearch.ServiceRank(x.Service)).ToList() }).Preferring();
+                if (kept.Count > t.Sources.Count) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).OrderBy(x => CatalogueSearch.ServiceRank(x.Service)).ToList() }).Preferring();
             }
             var sources = missing.Count > 0
                 ? _search.SearchSources(t.Name, ct, missing.Contains)

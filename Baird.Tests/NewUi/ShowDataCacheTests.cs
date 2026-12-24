@@ -25,6 +25,56 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task A_prefetched_film_still_checks_other_services_when_opened()
+        {
+            var w = CatalogueTests.Build();
+            var film = new CatalogueTitle("alien-card", TitleKind.Film, "Alien", 1979, null, null,
+                new[] { new TitleSource("BBC iPlayer", "bbc-alien", PlayVia.Mpv, "bbc") });
+            await w.Shows.PrefetchAsync(film, CancellationToken.None);
+            Assert.Equal(0, w.Jellyfin.SearchCalls);
+            var details = await w.Shows.DetailsAsync(film);
+            Assert.Equal("On Jellyfin · also on BBC iPlayer", details.Summary);
+            Assert.Equal(0, w.IPlayer.SearchCalls);
+            var inside = await w.Shows.DetailsAsync(film with { PreferService = "BBC iPlayer" });
+            Assert.Equal("On BBC iPlayer · also on Jellyfin", inside.Summary);
+            Assert.Equal(1, w.Jellyfin.SearchCalls);
+        }
+
+        [Fact]
+        public async Task A_single_service_series_can_gain_seasons_from_other_providers()
+        {
+            var (_, shows, title, _, _) = await Setup();
+            var partial = title with { Sources = title.Sources.Where(s => s.Service == "BBC iPlayer").ToList() };
+            var details = await shows.DetailsAsync(partial);
+            Assert.Contains(details.Title.Sources, s => s.Service == "BBC iPlayer");
+            Assert.Contains(details.Seasons, s => s.Service == "Jellyfin" && s.Number == 1);
+        }
+
+        [Fact]
+        public async Task A_failed_alternative_does_not_lose_the_original_or_prevent_a_retry()
+        {
+            var w = CatalogueTests.Build();
+            var film = new CatalogueTitle("alien-card", TitleKind.Film, "Alien", 1979, null, null,
+                new[] { new TitleSource("BBC iPlayer", "bbc-alien", PlayVia.Mpv, "bbc") });
+            w.Jellyfin.ThrowSearch = true;
+            Assert.Equal("On BBC iPlayer", (await w.Shows.DetailsAsync(film)).Summary);
+            w.Jellyfin.ThrowSearch = false;
+            Assert.Equal("On Jellyfin · also on BBC iPlayer", (await w.Shows.DetailsAsync(film)).Summary);
+        }
+
+        [Fact]
+        public async Task Alternatives_exclude_other_releases_and_YouTube_uploads()
+        {
+            var youtube = new CatalogueTests.Library("YouTube");
+            youtube.Items.Add(CatalogueTests.Item("upload", "Alien", "YouTube", details: "2024"));
+            var w = CatalogueTests.Build(youtube);
+            var film = new CatalogueTitle("another-alien", TitleKind.Film, "Alien", 2024, null, null,
+                new[] { new TitleSource("BBC iPlayer", "bbc-alien", PlayVia.Mpv, "bbc") });
+            Assert.Equal("On BBC iPlayer", (await w.Shows.DetailsAsync(film)).Summary);
+            Assert.Equal(0, youtube.SearchCalls);
+        }
+
+        [Fact]
         public void Availability_stays_fresh_for_half_an_hour()
         {
             Assert.Equal(TimeSpan.FromMinutes(30), ShowData.AvailabilityFresh);

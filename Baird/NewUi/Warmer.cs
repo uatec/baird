@@ -252,7 +252,7 @@ namespace Baird.NewUi
                     await _shows.WarmAvailabilityAsync(t, ShowData.WarmLane.Cheap, both.Token).ConfigureAwait(false);
                     d = _shows.Stored(t);
                 }
-                else d = await _shows.DetailsAsync(t, null, both.Token).ConfigureAwait(false);
+                else d = await _shows.PrefetchAsync(t, both.Token).ConfigureAwait(false);
                 if (d != null) await WarmAsync(UrlsFor(d), both.Token, decode: true).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (both.IsCancellationRequested) { }
