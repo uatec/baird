@@ -224,9 +224,44 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public void Live_lists_follow_what_the_tv_learnt_since_the_guide_was_loaded()
+        {
+            var rig = new Rig();
+            var now = DateTimeOffset.UtcNow;
+            var (ch1, ch4) = (CatalogueTests.Channels[0], CatalogueTests.Channels[1]);
+            Baird.Models.EpgProgram P(string ch, string id, string title, int from, int to) => new()
+            {
+                Id = id,
+                ChannelId = ch,
+                Title = title,
+                StartUnix = now.AddMinutes(from).ToUnixTimeSeconds(),
+                StopUnix = now.AddMinutes(to).ToUnixTimeSeconds(),
+            };
+            // The guide was loaded before the match overran (and before Channel 4's schedule came in at all).
+            rig.Guide = new GuideModel(now.AddHours(-1), now.AddHours(2), new[]
+            {
+                new GuideChannel(ch1, new[] { new Programme("g1", "ch1", "Football", null, null, now.AddMinutes(-80), now.AddMinutes(-5)), new Programme("g2", "ch1", "News", null, null, now.AddMinutes(-5), now.AddMinutes(25)) }),
+                new GuideChannel(ch4, new[] { new Programme("g3", "ch4", GuideData.NoInfoTitle, null, null, now.AddHours(-1), now.AddHours(2), NoInfo: true) }),
+            });
+            // Since then the TV has asked what's on (Home's On now, tuning): the schedules it holds now.
+            rig.Epg.MockSchedules["ch1"] = new() { P("ch1", "f", "Football (extra time)", -80, 10), P("ch1", "n", "News", 10, 40) };
+            rig.Epg.MockSchedules["ch4"] = new() { P("ch4", "a", "Countdown", -5, 10), P("ch4", "b", "Hollyoaks", 10, 40) };
+            rig.Ctx.PlayLive(ch4);
+            rig.Ctx.Programme = HomeData.Map(rig.Epg.MockSchedules["ch4"][0]);
+            rig.Source.Capture();
+            var s = rig.Source.Snapshot!;
+            Assert.Equal(new[] { "Hollyoaks" }, s.NextOnChannel.Select(p => p.Title));     // not nothing, from a guide with no information
+            var (channel, programme) = Assert.Single(s.OnNowElsewhere);
+            Assert.Equal(("ch1", "Football (extra time)"), (channel.Id, programme.Title)); // not the News the old guide expected
+        }
+
+        [Fact]
         public void Live_lists_come_from_the_held_guide_else_homes_on_now()
         {
             var rig = new Rig();
+            // The guide service holds nothing for BBC One yet (what it holds would come first: see the test above).
+            var held1 = rig.Epg.MockSchedules["ch1"];
+            rig.Epg.MockSchedules.Remove("ch1");
             var now = DateTimeOffset.UtcNow;
             var (ch1, ch4) = (CatalogueTests.Channels[0], CatalogueTests.Channels[1]);
             var on4 = new Programme("a", "ch4", "Countdown", null, null, now.AddMinutes(-5), now.AddMinutes(10));
@@ -257,6 +292,7 @@ namespace Baird.Tests.NewUi
 
             // Without the guide, Home's On now row as it was last loaded (what is still on).
             rig.Guide = null;
+            rig.Epg.MockSchedules["ch1"] = held1;
             _ = rig.Home.OnNowAsync(now).Result;
             rig.Source.Capture();
             Assert.Equal(new[] { "ch1" }, rig.Source.Snapshot!.OnNowElsewhere.Select(x => x.Channel.Id));

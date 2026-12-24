@@ -332,6 +332,16 @@ namespace Baird.Tests.NewUi
             Assert.Equal("News at Six", (await home.CurrentProgrammeAsync("ch1"))?.Title);
         }
 
+        [Fact]
+        public async Task A_providers_live_row_leaves_homes_on_now_as_it_was()
+        {
+            var (home, _, _, _) = Build();
+            var now = DateTimeOffset.UtcNow;
+            var all = await home.OnNowAsync(now);
+            Assert.Single(await home.OnNowAsync(now, c => c.Id == "ch1")); // iPlayer's page: BBC channels only
+            Assert.Equal(all.Select(c => c.Id), home.LastOnNow!.Select(c => c.Id));
+        }
+
         private static JellyseerrRequest Req(int tmdb, string type, string title, DateTime created, int mediaStatus, double? progress = null, DateTime? updated = null) => new()
         {
             Id = tmdb * 10,

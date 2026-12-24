@@ -223,12 +223,15 @@ namespace Baird.NewUi.Adapters
         {
             var channels = (await ChannelsAsync().ConfigureAwait(false)).Where(c => which == null || which(c)).ToList();
             var programmes = await WithArtAsync(await Task.WhenAll(channels.Select(c => CurrentProgrammeAsync(c.Id))).ConfigureAwait(false)).ConfigureAwait(false);
-            return LastOnNow = channels.Select((c, k) =>
+            var cards = channels.Select((c, k) =>
             {
                 var p = programmes[k];
                 return new HomeCard(CardKind.Channel, c.Id, c.Label, p?.Title ?? (c.IsRadio ? "Radio" : null), c.LogoUrl, p?.ProgressAt(now), c.IsRadio ? "radio" : "live",
                     "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
             }).ToList();
+            // Only every channel's row is Home's On now: a provider's live row (BBC channels alone) mustn't stand in for it on the phone.
+            if (which == null) LastOnNow = cards;
+            return cards;
         }
 
         /// <summary>Live channels that have a number (not 0) and a stream, in channel-number order (On now and the guide).</summary>

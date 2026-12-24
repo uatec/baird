@@ -112,7 +112,7 @@ namespace Baird.NewUi.Remote
             if (key == _heldKey) return _held;
             _heldKey = key;
             return _held = cur.Channel is { } channel && cur.Kind == "live"
-                ? new Held(null, NextOn(key.Guide, _ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, channel, now))
+                ? new Held(null, NextOn(key.Guide, _ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, _ctx.Home, channel, now))
                 : new Held(ShowOf(key.Details, card), Array.Empty<Programme>(), Array.Empty<(Channel, Programme)>());
         }
 
@@ -120,22 +120,31 @@ namespace Baird.NewUi.Remote
         private static ShowDetails? ShowOf(ShowDetails? details, HomeCard card) =>
             details != null && details.Seasons.Any(s => s.Episodes.Any(e => ShowActions.EpisodeId(details, e) == card.Id)) ? details : null;
 
-        /// <summary>What follows on the channel: from the guide when it's been loaded, else what the guide service holds from asking what's on now.</summary>
+        /// <summary>
+        /// What follows on the channel: first from what the guide service holds (every ask writes it, the guide's load included, so it's
+        /// never older than the guide: an overrun the TV has heard of shows here too), else from the guide when it's been loaded.
+        /// </summary>
         private static IReadOnlyList<Programme> NextOn(GuideModel? guide, HomeData home, Channel channel, Programme? programme, DateTimeOffset now)
         {
             var after = programme?.End ?? now;
-            var schedule = guide?.Channels.FirstOrDefault(c => c.Channel.Id == channel.Id)?.Schedule ?? home.HeldSchedule(channel.Id);
-            return schedule.Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
+            IReadOnlyList<Programme> Following(IEnumerable<Programme> schedule) => schedule.Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
+            var held = Following(home.HeldSchedule(channel.Id));
+            return held.Count > 0 ? held : Following(guide?.Channels.FirstOrDefault(c => c.Channel.Id == channel.Id)?.Schedule ?? Array.Empty<Programme>());
         }
 
-        /// <summary>What's on now on the other channels: from the guide when it's been loaded, else Home's On now row (what's still on).</summary>
-        private static IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere(GuideModel? guide, IReadOnlyList<HomeCard>? onNow, Channel channel,
+        /// <summary>
+        /// What's on now on the other channels (the guide's channels when it's been loaded, else Home's On now row's): each from what the
+        /// guide service holds now, as <see cref="NextOn"/>, else from the guide or the row. Only what is still on.
+        /// </summary>
+        private static IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere(GuideModel? guide, IReadOnlyList<HomeCard>? onNow, HomeData home, Channel channel,
             DateTimeOffset now)
         {
             var all = guide != null
                 ? guide.Channels.Select(c => (c.Channel, Programme: c.Schedule.FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now))))
                 : (onNow ?? Array.Empty<HomeCard>()).Where(c => c.Channel != null).Select(c => (Channel: c.Channel!, c.Programme));
-            return all.Where(x => x.Channel.Id != channel.Id && x.Programme is { NoInfo: false } p && p.IsOnAt(now))
+            return all.Where(x => x.Channel.Id != channel.Id)
+                .Select(x => (x.Channel, Programme: home.HeldSchedule(x.Channel.Id).FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now)) ?? x.Programme))
+                .Where(x => x.Programme is { NoInfo: false } p && p.IsOnAt(now))
                 .Select(x => (x.Channel, x.Programme!)).Take(MaxElsewhere).ToList();
         }
     }

@@ -262,7 +262,10 @@ namespace Baird.NewUi.Screens
             return true;
         }
 
-        /// <summary>What's on changes through the day: refresh On now in place (the lit card stays lit).</summary>
+        /// <summary>
+        /// What's on changes through the day: refresh On now in place (the lit card stays lit). A row that was never there (the tuner
+        /// hadn't answered at start-up) is added where it belongs, and the channels everything else uses are taken from it.
+        /// </summary>
         public async Task RefreshOnNowAsync()
         {
             IReadOnlyList<HomeCard> cards;
@@ -271,13 +274,14 @@ namespace Baird.NewUi.Screens
             if (cards.Count == 0) return;
             void Apply()
             {
+                if (_browser.RowCount == 0) return; // still loading: the first load reads On now itself
                 var rows = CurrentRows();
                 var i = rows.FindIndex(r => r.Title == "On now");
-                if (i < 0) return;
-                if (!cards.Select(c => c.Id).SequenceEqual(rows[i].Cards.Select(c => c.Id)) || cards.Zip(rows[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Programme?.Id))
+                if (i < 0 || _ctx.Channels.Count == 0 || !cards.Select(c => c.Id).SequenceEqual(rows[i].Cards.Select(c => c.Id)) || cards.Zip(rows[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Programme?.Id))
                     _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
-                rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
-                RebuildIfChanged(rows);
+                if (i < 0) rows.Add(("On now", "On now", CardShape.Wide, cards));
+                else rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
+                RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
             }
             if (Dispatcher.UIThread.CheckAccess()) Apply(); else Dispatcher.UIThread.Post(Apply);
         }

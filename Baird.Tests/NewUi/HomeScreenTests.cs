@@ -210,6 +210,19 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task On_now_comes_back_when_the_tuner_answers_after_a_slow_start()
+        {
+            var (home, rig, _) = await Shown();
+            // As Home looks when TvHeadend hadn't answered at start-up: no On now row, no channels.
+            home.Build(home.CurrentRows().Where(r => r.Title != "On now").ToList());
+            rig.Ctx.Channels = new List<Channel>();
+            await home.RefreshOnNowAsync();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Continue watching", "On now" }, home.CurrentRows().Take(2).Select(r => r.Title));
+            Assert.NotEmpty(rig.Ctx.Channels);
+        }
+
+        [AvaloniaFact]
         public async Task A_lit_poster_is_wholly_on_screen()
         {
             var (home, _, w) = await Shown();
