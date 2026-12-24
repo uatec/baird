@@ -71,13 +71,15 @@ namespace Baird.NewUi.Adapters
         {
             var series = m.Type == MediaType.Brand ? null : ShowData.SeriesOf(m.Data);
             var episode = m.Type != MediaType.Brand && (series != null || !string.IsNullOrWhiteSpace(m.Subtitle));
-            double? progress = m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero ? m.Progress : null;
+            // As search reads it (CatalogueSearch.SourceOf): a finished item has no bar and plays from the start.
+            var unfinished = m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero;
+            double? progress = unfinished ? m.Progress : null;
             return new(m.Type == MediaType.Brand ? CardKind.Series : episode ? CardKind.Episode : CardKind.Film,
                 m.Id, episode && series != null ? series.Name : m.Name,
                 m.Type == MediaType.Brand ? m.Details : episode ? EpisodeLine(m) : m.Details,
                 string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl,
                 progress,
-                null, m.Source, m.StreamUrl is { Length: > 0 } ? ViaOf(m.Source) : PlayVia.None, m.StreamUrl, m.LastPosition, Synopsis: m.Synopsis, Series: series);
+                null, m.Source, m.StreamUrl is { Length: > 0 } ? ViaOf(m.Source) : PlayVia.None, m.StreamUrl, unfinished ? m.LastPosition : TimeSpan.Zero, Synopsis: m.Synopsis, Series: series);
         }
 
         /// <summary>Items taken off Continue watching (id → when), so they stay off until watched again. Null = not remembered.</summary>
@@ -333,10 +335,15 @@ namespace Baird.NewUi.Adapters
         }
 
         /// <summary>
-        /// A Seerr result as a card that says whether it can be requested: "get" unless it's in the library. Without the badge a
-        /// card from Seerr reads as already requested (<see cref="Deletion.SeerrOf"/>), so its actions would offer to discard it.
+        /// A Seerr result as a card that carries Seerr's status as its title, so its pill, its page and its hold menu all read the
+        /// same answer: "get" (can be requested), "requested" (on its way), "partial" (some of it is here) or none (in the library).
         /// </summary>
-        internal static HomeCard RequestableCard(JellyseerrSearchResult r) => SeerrCard(r) with { Badge = r.IsAvailable ? null : "get" };
+        internal static HomeCard RequestableCard(JellyseerrSearchResult r)
+        {
+            var card = SeerrCard(r);
+            var title = ShowData.FromCard(card) with { Seerr = new SeerrRef(r.Id, r.MediaType, r.MediaInfoStatus == 0 ? 1 : r.MediaInfoStatus) };
+            return card with { Badge = CatalogueSearch.BadgeOf(title.Availability), Title = title };
+        }
 
         /// <summary>A Seerr result as a card: no badge, nothing to play.</summary>
         internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,

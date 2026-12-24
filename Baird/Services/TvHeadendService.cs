@@ -276,10 +276,15 @@ namespace Baird.Services
         public async Task<EpgProgram?> GetCurrentProgrammeAsync(string channelId)
         {
             var schedule = await GetChannelScheduleAsync(channelId, limit: 5).ConfigureAwait(false);
-            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            return schedule.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix)
-                ?? schedule.FirstOrDefault();
+            return OnAt(schedule, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }
+
+        /// <summary>
+        /// The programme on at <paramref name="nowUnix"/>, or null in a gap (off air, or no guide yet): never the next one, so Home,
+        /// the info bar and the phone say what the guide says.
+        /// </summary>
+        public static EpgProgram? OnAt(IEnumerable<EpgProgram> schedule, long nowUnix) =>
+            schedule.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix);
 
         public IReadOnlyList<EpgProgram> HeldSchedule(string channelId) =>
             _scheduleCache.TryGetValue(channelId, out var held) ? held.Programs : Array.Empty<EpgProgram>();

@@ -66,7 +66,7 @@ namespace Baird.Tests.NewUi
         public void Playing_card_offers_no_Delete_Discard_or_Forget()
         {
             var deleter = Deleter();
-            var asked = new HomeCard(CardKind.Film, "tmdb:movie:7", "Heat", null, null, null, null, "Seerr", PlayVia.None);
+            var asked = new HomeCard(CardKind.Film, "tmdb:movie:7", "Heat", null, null, null, "requested", "Seerr", PlayVia.None);
             Assert.Contains(CardActions.For(asked, null, deleter, true), a => a.Kind == CardActionKind.Discard);
             Assert.Contains(CardActions.For(asked, null, deleter, true), a => a.Kind == CardActionKind.Forget);
             var playing = asked with { Badge = "playing" };

@@ -585,13 +585,16 @@ namespace Baird.NewUi.Adapters
         public bool CanRequest => _seerr != null;
 
         /// <summary>A title from a Home card (a provider's series or film, or a Seerr "tmdb:tv:7" card).</summary>
+        /// <summary>Seerr's status as a Seerr card's pill says it (<see cref="CatalogueSearch.BadgeOf"/>): no pill is in the library.</summary>
+        internal static int SeerrStatusOf(string? badge) => badge switch { "get" => 1, "requested" => 2, "partial" => 4, _ => 5 };
+
         public static CatalogueTitle FromCard(HomeCard c)
         {
             if (c.Title != null) return c.Title;
             var kind = c.Kind switch { CardKind.Series => TitleKind.Series, CardKind.Episode => TitleKind.Episode, _ => TitleKind.Film };
             if (c.Source == "Seerr" && c.Id.Split(':') is ["tmdb", var type, var id] && int.TryParse(id, out var tmdb))
                 return new CatalogueTitle(c.Id, kind, c.Label, CatalogueSearch.YearOf(c.Sublabel), c.ImageUrl, c.Synopsis, Array.Empty<TitleSource>(),
-                    new SeerrRef(tmdb, type, c.Badge == "get" ? 1 : 5));
+                    new SeerrRef(tmdb, type, SeerrStatusOf(c.Badge)));
             return new CatalogueTitle($"{kind}:{c.Id}", kind, c.Label, null, c.ImageUrl, c.Synopsis,
                 new[] { new TitleSource(CatalogueSearch.ServiceOf(c.Source), c.Id, c.Via, c.StreamUrl, c.Resume, c.Progress) });
         }
@@ -1262,14 +1265,19 @@ namespace Baird.NewUi.Adapters
             }
         }
 
-        /// <summary>Is the title (its best source) in the watchlist?</summary>
-        public bool InWatchlist(CatalogueTitle t) => t.Best is { } b && _data.IsOnWatchlist(b.ItemId);
+        /// <summary>Is the title in the watchlist: any of its copies, whichever was added (inside a provider its copy comes first, outside Jellyfin's).</summary>
+        public bool InWatchlist(CatalogueTitle t) => t.Sources.Any(s => _data.IsOnWatchlist(s.ItemId));
 
-        /// <summary>Add or remove the title (its best source) from the watchlist; returns whether it's now in it.</summary>
+        /// <summary>Takes every copy of the title off the watchlist when one is on it, else adds its best copy; returns whether it's now in it.</summary>
         public async Task<bool> ToggleWatchlistAsync(CatalogueTitle t)
         {
             if (t.Best is not { } b) return false;
-            if (_data.IsOnWatchlist(b.ItemId)) { await _data.RemoveFromWatchlistAsync(b.ItemId).ConfigureAwait(false); return false; }
+            var listed = t.Sources.Select(s => s.ItemId).Where(_data.IsOnWatchlist).Distinct().ToList();
+            if (listed.Count > 0)
+            {
+                foreach (var id in listed) await _data.RemoveFromWatchlistAsync(id).ConfigureAwait(false);
+                return false;
+            }
             var item = await _data.GetItemAsync(b.ItemId).ConfigureAwait(false);
             if (item == null) return false;
             await _data.AddToWatchlistAsync(item).ConfigureAwait(false);

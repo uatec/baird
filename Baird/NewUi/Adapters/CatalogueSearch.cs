@@ -159,19 +159,22 @@ namespace Baird.NewUi.Adapters
         {
             var best = t.Best;
             var unsure = checking && t.Sources.Count == 0;
-            var badge = unsure ? null : t.Availability switch
-            {
-                Availability.Get => "get",
-                Availability.Requested => "requested",
-                Availability.Partial => "partial",
-                _ => null,
-            };
+            var badge = unsure ? null : BadgeOf(t.Availability);
             var where = unsure ? ShowDetails.Checking : t.Where;
             var sub = t.Kind == TitleKind.Episode ? t.Subtitle : $"{(t.Year is { } y ? $"{y} · " : "")}{where}";
             return new HomeCard(t.Kind switch { TitleKind.Series => CardKind.Series, TitleKind.Episode => CardKind.Episode, _ => CardKind.Film },
                 best?.ItemId ?? t.Key, t.Name, sub, t.ImageUrl, best?.Progress, badge, best?.Service ?? "Seerr",
                 best?.Via ?? PlayVia.None, best?.StreamUrl, best?.Resume ?? TimeSpan.Zero, Synopsis: t.Synopsis, Title: t);
         }
+
+        /// <summary>The pill a title's card wears for where it stands: none when it plays or is in the library.</summary>
+        public static string? BadgeOf(Availability a) => a switch
+        {
+            Availability.Get => "get",
+            Availability.Requested => "requested",
+            Availability.Partial => "partial",
+            _ => null,
+        };
 
         /// <summary>A channel as search lists it: what's on now under its name.</summary>
         internal static HomeCard ChannelCard(Channel c, Programme? p, DateTimeOffset now, string? country = null) =>

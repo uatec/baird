@@ -584,9 +584,10 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// A recommendation as shown inside a provider: Seerr's "not in your library" ("get") isn't "not on Disney+", and nothing is
-        /// requested inside a provider, so it carries no Request badge there. Outside a provider it's unchanged.
+        /// requested inside a provider, so it carries no library badge there (Request, Requested, Partly available). Outside a
+        /// provider it's unchanged.
         /// </summary>
-        private HomeCard Inside(HomeCard c) => _provider != null && c.Badge == "get" ? c with { Badge = null } : c;
+        private HomeCard Inside(HomeCard c) => _provider != null && c.Badge is "get" or "requested" or "partial" ? c with { Badge = null } : c;
 
         /// <summary>OK on a recommendation: its page, inside the same provider when this page is in one.</summary>
         private void OpenMore(HomeCard c)

@@ -271,6 +271,67 @@ namespace Baird.Tests.NewUi
             Assert.Null(cards[1].Badge);
         }
 
+        [Fact]
+        public async Task A_discover_card_tells_its_pill_its_page_and_its_hold_menu_the_same_seerr_status()
+        {
+            var seerr = new Seerr
+            {
+                Trending = new()
+                {
+                    new JellyseerrSearchResult { Id = 1, MediaType = "movie", Title = "Unknown", MediaInfoStatus = 1 },
+                    new JellyseerrSearchResult { Id = 2, MediaType = "movie", Title = "Pending", MediaInfoStatus = 2 },
+                    new JellyseerrSearchResult { Id = 3, MediaType = "tv", Title = "Part", MediaInfoStatus = 4 },
+                    new JellyseerrSearchResult { Id = 4, MediaType = "movie", Title = "Owned", MediaInfoStatus = 5 },
+                },
+            };
+            var (home, _, _, data) = Build(seerr: seerr);
+            var cards = await home.DiscoverAsync();
+            Assert.Equal(new string?[] { "get", "requested", "partial", null }, cards.Select(c => c.Badge));
+            Assert.Equal(new int?[] { 1, 2, 4, 5 }, cards.Select(c => ShowData.FromCard(c).Seerr?.Status));
+            Assert.Equal(new int?[] { 1, 2, 4, 5 }, cards.Select(c => Deletion.SeerrOf(c)?.Status));
+            // Only the request still on its way can be discarded: never a title that's already here.
+            var deleter = new Deletion(data, seerr, null);
+            Assert.Equal(new[] { false, true, false, false }, cards.Select(deleter.CanDiscard));
+        }
+
+        [Fact]
+        public async Task A_title_is_on_the_watchlist_whichever_of_its_copies_was_added()
+        {
+            var watchlist = new Watchlist(); // holds film1, the Jellyfin copy
+            var (_, _, _, data) = Build(watchlist: watchlist);
+            var shows = new ShowData(data, null, CatalogueTests.Build().Search);
+            var insideNetflix = new CatalogueTitle("film:casper", TitleKind.Film, "Casper", null, null, null,
+                new[] { new TitleSource("Netflix", "nf1", PlayVia.Browser), new TitleSource("Jellyfin", "film1", PlayVia.Mpv) });
+            Assert.True(shows.InWatchlist(insideNetflix));
+            Assert.False(await shows.ToggleWatchlistAsync(insideNetflix)); // takes it off, rather than adding the Netflix copy too
+            Assert.False(watchlist.IsOnWatchlist("film1"));
+            Assert.False(watchlist.IsOnWatchlist("nf1"));
+            Assert.False(shows.InWatchlist(insideNetflix));
+        }
+
+        [Fact]
+        public async Task A_finished_film_on_the_watchlist_plays_from_the_start_as_search_would()
+        {
+            var (home, history, _, _) = Build();
+            history.Items.RemoveAll(h => h.Id == "film1");
+            history.Items.Add(new HistoryItem { Id = "film1", LastPosition = TimeSpan.FromMinutes(95), Duration = TimeSpan.FromMinutes(100), LastWatched = DateTime.Now, IsFinished = true });
+            var card = (await home.WatchlistAsync()).Single(c => c.Id == "film1");
+            Assert.Equal(TimeSpan.Zero, card.Resume);
+            Assert.Equal(TimeSpan.Zero, ShowData.FromCard(card).Best!.Resume);
+        }
+
+        [Fact]
+        public async Task A_channel_with_nothing_on_now_says_so_rather_than_naming_what_comes_next()
+        {
+            var (home, _, epg, _) = Build();
+            var now = DateTimeOffset.UtcNow;
+            epg.MockSchedules["ch4"] = new List<EpgProgram> { new() { Id = "p9", ChannelId = "ch4", Title = "Hey Duggee", StartUnix = now.AddHours(2).ToUnixTimeSeconds(), StopUnix = now.AddHours(3).ToUnixTimeSeconds() } };
+            Assert.Null(await home.CurrentProgrammeAsync("ch4"));
+            var card = (await home.OnNowAsync(now)).Single(c => c.Id == "ch4");
+            Assert.Null(card.Programme);
+            Assert.Equal("News at Six", (await home.CurrentProgrammeAsync("ch1"))?.Title);
+        }
+
         private static JellyseerrRequest Req(int tmdb, string type, string title, DateTime created, int mediaStatus, double? progress = null, DateTime? updated = null) => new()
         {
             Id = tmdb * 10,

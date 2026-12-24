@@ -37,10 +37,9 @@ namespace Baird.NewUi.Adapters
             return id == null || id.Contains('|') ? null : id;
         }
 
-        /// <summary>The card's title in Seerr, when the card says (Seerr cards, and titles Search matched in Seerr).</summary>
-        public static SeerrRef? SeerrOf(HomeCard c) =>
-            c.Title?.Seerr ?? (c.Source == "Seerr" && c.Id.Split(':') is ["tmdb", var type, var id] && int.TryParse(id, out var tmdb)
-                ? new SeerrRef(tmdb, type, c.Badge == "get" ? 1 : 2) : null);
+        /// <summary>The card's title in Seerr, when the card says (Seerr cards, and titles Search matched in Seerr). Read as its
+        /// page reads it (<see cref="ShowData.FromCard"/>), so the two never disagree on whether it's here.</summary>
+        public static SeerrRef? SeerrOf(HomeCard c) => c.Title?.Seerr ?? (c.Source == "Seerr" ? ShowData.FromCard(c).Seerr : null);
 
         public bool CanDelete(HomeCard c)
         {

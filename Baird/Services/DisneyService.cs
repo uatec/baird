@@ -273,7 +273,7 @@ namespace Baird.Services
             });
         }
 
-        /// <summary>Ready (open, signed in) and the API token taken, with the tab left on the idle page.</summary>
+        /// <summary>Signed in on the browser that's running now. TV Settings and the phone's accounts both read this.</summary>
         public bool IsSignedIn => Browser.IsRunning && _signedInPid == Browser.ProcessId;
 
         internal async Task<string> SignInFromPhoneAsync(CancellationToken ct)
