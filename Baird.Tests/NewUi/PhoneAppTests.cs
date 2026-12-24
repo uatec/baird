@@ -22,6 +22,8 @@ namespace Baird.Tests.NewUi
         {
             public readonly ConcurrentQueue<string> Sent = new();
             public void Send(string json) => Sent.Enqueue(json);
+            public readonly CancellationTokenSource Went = new();
+            public CancellationToken Gone => Went.Token;
 
             public List<JsonElement> Of(string t, int id) =>
                 Sent.Select(s => JsonDocument.Parse(s).RootElement).Where(e => e.GetProperty("t").GetString() == t && e.GetProperty("id").GetInt32() == id).ToList();
@@ -130,6 +132,29 @@ namespace Baird.Tests.NewUi
             }
             public Task<IEnumerable<MediaItemData>> GetChildrenAsync(string id) => Task.FromResult(Enumerable.Empty<MediaItemData>());
             public Task<MediaItemData?> GetItemAsync(string id) => Task.FromResult<MediaItemData?>(null);
+        }
+
+        [Fact]
+        public async Task An_open_page_follows_its_title_as_the_tvs_does()
+        {
+            var rig = Build();
+            var results = await SearchAsync(rig, 1, "simpsons");
+            await ShowAsync(rig, 2, RefOf(results, "The Simpsons"));
+            var sent = rig.Link.Of("show", 2).Count;
+            var key = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!.Key;
+            rig.World.Shows.RaiseChanged(key, ShowData.ShowChange.Availability); // a background refresh learnt something new of it
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (rig.Link.Of("show", 2).Count == sent && DateTime.UtcNow < until) await Task.Delay(20);
+            Assert.True(rig.Link.Of("show", 2).Count > sent);
+            Assert.True(rig.Link.Last("show", 2).GetProperty("done").GetBoolean());
+
+            // The phone goes: its page is followed no longer.
+            rig.Link.Went.Cancel();
+            await Task.Delay(100);
+            sent = rig.Link.Of("show", 2).Count;
+            rig.World.Shows.RaiseChanged(key, ShowData.ShowChange.Availability);
+            await Task.Delay(300);
+            Assert.Equal(sent, rig.Link.Of("show", 2).Count);
         }
 
         [Fact]

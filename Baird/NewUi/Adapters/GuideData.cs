@@ -22,7 +22,8 @@ namespace Baird.NewUi.Adapters
         public const string NoInfoTitle = "No programme information";
         /// <summary>How far the guide reaches: the prototype's 3 h back is moot (TvHeadend only lists from now on).</summary>
         public static readonly TimeSpan Ahead = TimeSpan.FromHours(48);
-        private const int Limit = 160; // two days of a busy channel is ~80 programmes
+        /// <summary>Programmes asked for per channel: two days of a busy channel is ~80. Search's guide asks for as many, so it reaches as far.</summary>
+        public const int Limit = 160;
 
         private readonly HomeData _home;
         private readonly IEpgService _epg;

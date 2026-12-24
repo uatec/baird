@@ -66,7 +66,7 @@ namespace Baird.NewUi.Remote
         /// Per phone: its search in progress, which a newer one stops, and a space's search apart from it (the Search tab's and a
         /// space's are on screen at once, so neither stops the other).
         /// </summary>
-        private sealed class LinkState { public CancellationTokenSource? Search, SpaceSearch; }
+        private sealed class LinkState { public CancellationTokenSource? Search, SpaceSearch, Page; }
 
         private readonly CatalogueSearch _search;
         private readonly ShowData _shows;
@@ -203,7 +203,7 @@ namespace Baird.NewUi.Remote
         /// <summary>A result as display text and a ref; the same thing keeps its ref as results update.</summary>
         private PhoneItem ItemOf(SearchHit h, DateTimeOffset now)
         {
-            var c = h.Card;
+            var c = _shows.Known(h.Card); // as the TV draws it: what its page has learnt (a film found on Netflix isn't "Request")
             var art = c.ImageUrl != null;
             if (h.Kind == HitKind.Channel && c.Channel is { } channel)
             {
@@ -212,7 +212,7 @@ namespace Baird.NewUi.Remote
             }
             if (h.Kind == HitKind.Listing && c.Channel is { } on && c.Programme is { } p)
                 return new(_refs.Add(new ListingRef(on, p), $"listing:{on.Id}:{p.Id}"), "listing", c.Label, c.Sublabel, c.Badge, c.Progress, art, p.IsOnAt(now));
-            var t = h.Title ?? ShowData.FromCard(c);
+            var t = c.Title ?? h.Title ?? ShowData.FromCard(c);
             var kind = t.Kind switch { TitleKind.Series => "series", TitleKind.Episode => "episode", _ => "film" };
             // A title found inside a space keeps a ref of its own and no badge (as the space's tiles: HomeItem).
             var space = SpaceOf(t);
@@ -276,12 +276,12 @@ namespace Baird.NewUi.Remote
         /// A title's details (the shared, cached ones); inside a space, its title still says so and prefers the space's copy (as the
         /// TV's tile options read it).
         /// </summary>
-        private async Task<ShowDetails> DetailsAsync(CatalogueTitle title, Action<ShowDetails>? progress = null)
+        private async Task<ShowDetails> DetailsAsync(CatalogueTitle title, Action<ShowDetails>? progress = null, bool fresh = false, CancellationToken ct = default)
         {
             ShowDetails Kept(ShowDetails d) => title.PreferService is { } p && d.Title.PreferService != p
                 ? d with { Title = (d.Title with { PreferService = p }).Preferring() }
                 : d;
-            var d = await _shows.DetailsAsync(title, progress == null ? null : x => progress(Kept(x))).ConfigureAwait(false);
+            var d = await _shows.DetailsAsync(title, progress == null ? null : x => progress(Kept(x)), ct, fresh).ConfigureAwait(false);
             return Kept(d);
         }
 
@@ -297,6 +297,51 @@ namespace Baird.NewUi.Remote
             }).ConfigureAwait(false);
             var final = PhoneAppJson.Show(id, true, PageOf(pageRef, details, focus));
             lock (gate) { finished = true; link.Send(final); }
+            Follow(link, id, pageRef, title, focus, details);
+        }
+
+        /// <summary>How long a page the phone opened is followed at most (a phone that has gone says nothing).</summary>
+        internal static TimeSpan FollowFor { get; set; } = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// After a page is sent, it follows its title as the TV's page does, with the same <see cref="ShowFollower"/>: rechecked behind it,
+        /// sent again on news of the title, read afresh while it downloads. Until the phone opens another page, goes, or <see cref="FollowFor"/> passes.
+        /// </summary>
+        private void Follow(IPhoneLink link, int id, string pageRef, CatalogueTitle title, Func<Episode, bool>? focus, ShowDetails shown)
+        {
+            var state = _links.GetValue(link, _ => new LinkState());
+            var cts = new CancellationTokenSource(FollowFor); // never disposed: it's cancelled from its own callbacks and timers, and holds nothing then
+            lock (state)
+            {
+                state.Page?.Cancel();
+                state.Page = cts;
+            }
+            var ct = cts.Token;
+            var last = shown;
+            void Send(ShowDetails d)
+            {
+                if (ct.IsCancellationRequested) return;
+                last = d;
+                link.Send(PhoneAppJson.Show(id, true, PageOf(pageRef, d, focus)));
+            }
+            ShowFollower? follower = null;
+            follower = new ShowFollower(_shows, shown.Title.Key, PoolTimers.Instance,
+                async fresh =>
+                {
+                    try { Send(await DetailsAsync(title, fresh: fresh, ct: ct).ConfigureAwait(false)); }
+                    finally { follower!.Shown(last); }
+                },
+                () => { if (_shows.WithKeptNames(last) is var filled && !ReferenceEquals(filled, last)) Send(filled); });
+            var gone = link.Gone.Register(cts.Cancel);
+            ct.Register(() =>
+            {
+                gone.Dispose();
+                follower.Dispose();
+                lock (state) if (state.Page == cts) state.Page = null;
+            });
+            if (ct.IsCancellationRequested) return; // the phone went before it began: Register ran it all already
+            follower.Shown(shown);
+            follower.Opened(title with { Seerr = title.Seerr ?? shown.Title.Seerr });
         }
 
         /// <summary>

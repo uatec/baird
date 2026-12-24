@@ -36,7 +36,6 @@ namespace Baird.NewUi.Screens
         private const double MorePad = 40;
         /// <summary>When the lit episode is this close to the end of a season that has more pages, the next page is fetched.</summary>
         private const int LoadAhead = 8;
-        private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
         /// <summary>
         /// A page still on "–" when its load settled (something didn't answer in time) asks again after this, then twice as long each
         /// time up to <see cref="RejoinMax"/>, for as long as it is open: an answer that comes late still reaches it.
@@ -87,14 +86,13 @@ namespace Baird.NewUi.Screens
         private readonly Dictionary<RowKind, int> _memory = new();
         private int _season; // index into Seasons
         private readonly CancellationTokenSource _life = new();
-        private IDisposable? _poll;
         private IDisposable? _rejoin;
         private int _rejoined;
         /// <summary>The title as the page was opened with (before what was learnt of it): what a recheck searches for.</summary>
         private readonly CatalogueTitle _opened;
         private readonly Adapters.ShowData? _shows;
-        private readonly Action<string, Adapters.ShowData.ShowChange>? _onChanged;
-        private bool _reloading, _reloadAgain;
+        /// <summary>Follows the title while the page is open (news, rechecks, a download's polling), as the phone's page does.</summary>
+        private readonly Adapters.ShowFollower? _follow;
         private bool _moved;
         private string? _focusId; // the episode to land on (from "Open the series" on an episode)
         private bool _loadingMore;
@@ -150,16 +148,18 @@ namespace Baird.NewUi.Screens
         {
             _ctx = ctx; _title = _opened = title; _focusId = title.FocusItemId;
             _provider = Providers.ForService(title.PreferService);
-            if (_provider != null) _root.Background = Providers.BackgroundBrush(_provider);
+            LearntTiles.Follow(ctx, _root, Relearn);
+            if (_provider != null) _root.Background = ProviderPage.Ground(ProviderSkins.For(_provider)); // the space's own ground, as its page and search
+
             _onLibraryChanged = () => OnUi(() => { if (!_life.IsCancellationRequested) Loaded = LoadAsync(fresh: true); });
             _ctx.LibraryChanged += _onLibraryChanged; // an episode deleted: its card goes
             // Warming or a background refresh learnt something new of this title: what's on screen catches up.
             _shows = _ctx.Shows;
             if (_shows != null)
-            {
-                _onChanged = (key, change) => OnUi(() => OnShowChanged(key, change));
-                _shows.Changed += _onChanged;
-            }
+                _follow = new Adapters.ShowFollower(_shows, _title.Key, _ctx.Timers,
+                    fresh => _details == null ? Task.CompletedTask : Loaded = LoadAsync(fresh), // news before the first answer: that answer has it
+                    () => { if (_details != null && _shows.WithKeptNames(_details) is var filled && !ReferenceEquals(filled, _details)) Apply(filled); },
+                    OnUi);
             _root.Children.Add(_art);
             _root.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#F5000000"), 0), new GradientStop(Color.Parse("#C0000000"), 0.45), new GradientStop(Color.Parse("#40000000"), 0.8) } } });
             _root.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#F0000000"), 0), new GradientStop(Color.Parse("#80000000"), 0.4), new GradientStop(Colors.Transparent, 0.7) } } });
@@ -336,7 +336,7 @@ namespace Baird.NewUi.Screens
                     _warmed = true;
                     _ctx.Warm?.ShowPageOpened(d);
                     var opened = _opened with { Seerr = _opened.Seerr ?? d.Title.Seerr };
-                    _ = Task.Run(() => _ctx.Shows!.RevalidateAsync(opened, _life.Token));
+                    _follow?.Opened(opened);
                 });
             }
             catch (OperationCanceledException) { }
@@ -353,47 +353,8 @@ namespace Baird.NewUi.Screens
             }
         }
 
-        /// <summary>
-        /// Names kept for a season of this title: filled in from the store (no network). Availability refreshed: asked again (the shared
-        /// answer was dropped), at most one ask at a time, and one more after it when more news arrived meanwhile.
-        /// </summary>
-        private void OnShowChanged(string key, Adapters.ShowData.ShowChange change)
-        {
-            if (_life.IsCancellationRequested || _shows == null || key != _title.Key || _details == null) return;
-            if (change == Adapters.ShowData.ShowChange.Names)
-            {
-                var filled = _shows.WithKeptNames(_details);
-                if (!ReferenceEquals(filled, _details)) Apply(filled);
-                return;
-            }
-            Reload();
-        }
-
         /// <summary>How many times this page asked again after news of its title (tests).</summary>
-        public int Reloads { get; private set; }
-
-        private void Reload()
-        {
-            if (_reloading) { _reloadAgain = true; return; }
-            _reloading = true;
-            Reloads++;
-            Loaded = ReloadAsync();
-        }
-
-        private async Task ReloadAsync()
-        {
-            try { await LoadAsync(); }
-            finally
-            {
-                OnUi(() =>
-                {
-                    _reloading = false;
-                    if (!_reloadAgain || _life.IsCancellationRequested) return;
-                    _reloadAgain = false;
-                    Reload();
-                });
-            }
-        }
+        public int Reloads => _follow?.Reloads ?? 0;
 
         private void Retry()
         {
@@ -435,18 +396,8 @@ namespace Baird.NewUi.Screens
             KeepPolling();
         }
 
-        /// <summary>
-        /// While what's on screen is downloading, read it again in <see cref="Poll"/>. Armed after every load, whether its answer was shown,
-        /// dropped as older than what's on screen, or never came: a refresh that learnt nothing must not stop the ones after it.
-        /// </summary>
-        private void KeepPolling()
-        {
-            _poll?.Dispose();
-            _poll = null;
-            if (_details is not { } d || _life.IsCancellationRequested) return;
-            var downloading = d.Seasons.Any(s => s.State == SeasonState.Requested || s.Episodes.Any(e => e.State == EpisodeState.Requested)) || d.FilmState == SeasonState.Requested;
-            if (downloading) _poll = _ctx.Timers.After(Poll, () => { Loaded = LoadAsync(fresh: true); });
-        }
+        /// <summary>Whatever is on screen now (after every load, shown or not): while it's downloading, it's read again (<see cref="Adapters.ShowFollower.Shown"/>).</summary>
+        private void KeepPolling() { if (!_life.IsCancellationRequested) _follow?.Shown(_details); }
 
         // ------------------------------------------------------------------ building
         /// <param name="keepLit">Keep the highlight on the same button, tab, episode or card wherever the rebuild puts it (false when
@@ -596,6 +547,13 @@ namespace Baird.NewUi.Screens
             _ctx.OpenShow(Adapters.ShowData.FromCard(c) with { PreferService = _title.PreferService });
         }
 
+        /// <summary>A title learnt of: its More like this card is drawn again from what's known (<see cref="LearntTiles"/>).</summary>
+        private void Relearn(string? key)
+        {
+            for (var i = 0; i < _moreCards.Count && i < _moreEls.Count; i++)
+                if (LearntTiles.Shows(_moreCards[i], key)) _moreEls[i].Update(Inside(LearntTiles.Shown(_ctx, _moreCards[i])));
+        }
+
         /// <summary>The More like this cards, made once for the answer (a rebuild of the page keeps them).</summary>
         private void RenderMore()
         {
@@ -603,7 +561,7 @@ namespace Baird.NewUi.Screens
             if (ReferenceEquals(_moreShown, _moreCards)) return;
             _moreShown = _moreCards;
             _moreTrack.Children.Clear();
-            _moreEls = _moreCards.Select(c => new Card(Inside(c), CardShape.Poster)).ToList();
+            _moreEls = _moreCards.Select(c => new Card(Inside(LearntTiles.Shown(_ctx, c)), CardShape.Poster)).ToList();
             foreach (var c in _moreEls) _moreTrack.Children.Add(c);
         }
 
@@ -690,7 +648,7 @@ namespace Baird.NewUi.Screens
                     _ctx.Toast($"{ShowDetails.Label(downloading.Select(s => s.Number))} of {t.Name} {(downloading.Count == 1 ? "is" : "are")} on the way. New episodes appear in Up next when they're ready.");
                 }),
                 Adapters.TitleActionKind.Requested => new(a.Label, Icon.Get, a.Primary,
-                    () => _ctx.Toast(d.FilmDownload is { } p ? $"{t.Name} is downloading ({p * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")),
+                    () => _ctx.Toast(d.Download is { } p ? $"{t.Name} is downloading ({p * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")),
                 Adapters.TitleActionKind.RequestSeasons => new(a.Label, Icon.Get, a.Primary, () => OpenRequest(null, null)),
                 Adapters.TitleActionKind.Trailer => new(a.Label, Icon.Play, a.Primary, () => _ctx.PlayItem(a.Card!)),
                 Adapters.TitleActionKind.InLibrary => new(a.Label, Icon.Check, a.Primary, () => _ctx.Toast($"Seerr says {t.Name} is in your library, but Baird can't find it to play yet.")),
@@ -923,8 +881,8 @@ namespace Baird.NewUi.Screens
         {
             var choices = Adapters.ShowActions.PlayFrom(t, _provider)
                 .Select(e => new Choice(e.Label, e.Hint, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, e.Source)))).ToList();
-            if (t.Sources[0].Resume > TimeSpan.Zero)
-                choices.Add(new("Play from the start", null, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, t.Sources[0]) with { Resume = TimeSpan.Zero })));
+            if (t.Best is { Resume.Ticks: > 0 } best)
+                choices.Add(new("Play from the start", null, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, best) with { Resume = TimeSpan.Zero })));
             // Inside a provider a request is the alternative to playing it, as on the page's buttons.
             if (_provider != null && _buttons.Any(b => b.Kind == Adapters.TitleActionKind.RequestSeasons))
                 choices.Add(new("Request…", "Seerr downloads it to Jellyfin", () => OpenRequest(null, null)));
@@ -977,9 +935,8 @@ namespace Baird.NewUi.Screens
         private readonly Action _onLibraryChanged;
         public void Destroy()
         {
-            _life.Cancel(); _poll?.Dispose(); _rejoin?.Dispose(); _ctx.LibraryChanged -= _onLibraryChanged;
+            _life.Cancel(); _follow?.Dispose(); _rejoin?.Dispose(); _ctx.LibraryChanged -= _onLibraryChanged;
             AskExtras(settled: true); // an ask already made settles as it ends (cancelled); one never made won't be
-            if (_shows != null && _onChanged != null) _shows.Changed -= _onChanged;
         }
     }
 

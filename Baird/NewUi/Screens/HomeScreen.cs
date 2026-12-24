@@ -47,12 +47,6 @@ namespace Baird.NewUi.Screens
             _ctx.UpNextChanged += () => _ = RefreshUpNextAsync();
             _ctx.Home.WatchlistChanged += () => _ = RefreshWatchlistAsync();
             _ctx.LibraryChanged += () => { _downloadsAt = DateTime.MinValue; _ = RefreshDownloadsAsync(); };
-            // A page or the warming learnt where a title streams: its tiles say so too (a Discover film found on Netflix isn't "Request").
-            if (_ctx.Shows is { } shows) shows.Learnt += key => Dispatcher.UIThread.Post(() =>
-            {
-                if (CurrentRows().Any(r => r.Cards.Any(c => c.Kind is CardKind.Film or CardKind.Series && ShowData.FromCard(c).Key == key)))
-                    RebuildIfChanged(CurrentRows());
-            });
             // Keep On now (programmes change all day) and Downloads (progress, new requests) current while Home is up.
             var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
             refresh.Tick += (_, _) => { if (View.IsEffectivelyVisible && View.GetVisualRoot() != null) RefreshInBackground(); };
@@ -85,16 +79,19 @@ namespace Baird.NewUi.Screens
             var onNow = _ctx.Home.OnNowAsync(now);
             var watch = _ctx.Home.WatchlistAsync();
             var disc = _ctx.Home.DiscoverAsync();
-            await Task.WhenAll(upNext, onNow, watch, disc);
-            _ctx.Channels = onNow.Result.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
+            try { await Task.WhenAll(upNext, onNow, watch, disc); }
+            catch (Exception ex) { Console.WriteLine($"[Home] A row failed to load: {ex.Message}"); }
+            // A row that failed is missing, not Home: the rest are built, and each refresh adds its row back where it belongs.
+            static IReadOnlyList<HomeCard> Got(Task<IReadOnlyList<HomeCard>> t) => t.IsCompletedSuccessfully ? t.Result : Array.Empty<HomeCard>();
+            _ctx.Channels = Got(onNow).Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
             Dispatcher.UIThread.Post(() => Build(new (string, string, CardShape, IReadOnlyList<HomeCard>)[]
             {
-                ("Continue watching", "Continue watching", CardShape.Wide, upNext.Result),
-                ("On now", "On now", CardShape.Wide, onNow.Result),
+                ("Continue watching", "Continue watching", CardShape.Wide, Got(upNext)),
+                ("On now", "On now", CardShape.Wide, Got(onNow)),
                 (ProvidersRow, ProvidersEyebrow, CardShape.Circle, HomeData.ProviderCards()),
-                ("Your watchlist", "In your watchlist", CardShape.Poster, watch.Result),
+                ("Your watchlist", "In your watchlist", CardShape.Poster, Got(watch)),
                 (DownloadsRow, DownloadsRow, CardShape.Poster, _downloads),
-                ("Discover", "Discover", CardShape.Poster, disc.Result),
+                ("Discover", "Discover", CardShape.Poster, Got(disc)),
             }));
             Dispatcher.UIThread.Post(() => _ready.TrySetResult());
             // Downloads asks Seerr about every request, which can be slow: it joins Home when it answers rather than holding it up.
@@ -171,7 +168,7 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private bool RebuildIfChanged(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
-            var rebuilt = _browser.RebuildIfChanged(WithNowPlaying(Learnt(rows)));
+            var rebuilt = _browser.RebuildIfChanged(WithNowPlaying(rows));
             if (rebuilt) Unsettled();
             return rebuilt;
         }
@@ -179,13 +176,9 @@ namespace Baird.NewUi.Screens
         /// <summary>Shows these rows, with what's playing first, keeping the lit card lit.</summary>
         public void Build(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows)
         {
-            _browser.Build(WithNowPlaying(Learnt(rows)));
+            _browser.Build(WithNowPlaying(rows));
             Unsettled();
         }
-
-        /// <summary>Each card as what its title's page has learnt says (<see cref="ShowData.Known"/>), so a tile never contradicts its page.</summary>
-        private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> Learnt(IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> rows) =>
-            _ctx.Shows is not { } shows ? rows : rows.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(shows.Known).ToList()));
 
         /// <summary>Over the video, the hero says what's playing (until a key moves the lit card).</summary>
         private HeroContent? NowPlayingHero()

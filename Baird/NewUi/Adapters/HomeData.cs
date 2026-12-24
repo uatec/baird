@@ -71,15 +71,13 @@ namespace Baird.NewUi.Adapters
         {
             var series = m.Type == MediaType.Brand ? null : ShowData.SeriesOf(m.Data);
             var episode = m.Type != MediaType.Brand && (series != null || !string.IsNullOrWhiteSpace(m.Subtitle));
-            // As search reads it (CatalogueSearch.SourceOf): a finished item has no bar and plays from the start.
-            var unfinished = m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero;
-            double? progress = unfinished ? m.Progress : null;
+            var (resume, progress) = CatalogueSearch.LeftOff(m); // as search reads it: a finished item has no bar and plays from the start
             return new(m.Type == MediaType.Brand ? CardKind.Series : episode ? CardKind.Episode : CardKind.Film,
                 m.Id, episode && series != null ? series.Name : m.Name,
                 m.Type == MediaType.Brand ? m.Details : episode ? EpisodeLine(m) : m.Details,
                 string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl,
                 progress,
-                null, m.Source, m.StreamUrl is { Length: > 0 } ? ViaOf(m.Source) : PlayVia.None, m.StreamUrl, unfinished ? m.LastPosition : TimeSpan.Zero, Synopsis: m.Synopsis, Series: series);
+                null, m.Source, m.StreamUrl is { Length: > 0 } ? ViaOf(m.Source) : PlayVia.None, m.StreamUrl, resume, Synopsis: m.Synopsis, Series: series);
         }
 
         /// <summary>Items taken off Continue watching (id → when), so they stay off until watched again. Null = not remembered.</summary>
@@ -337,24 +335,29 @@ namespace Baird.NewUi.Adapters
             return merged;
         }
 
-        /// <summary>
-        /// A Seerr result as a card that carries Seerr's status as its title, so its pill, its page and its hold menu all read the
-        /// same answer: "get" (can be requested), "requested" (on its way), "partial" (some of it is here) or none (in the library).
-        /// </summary>
+        /// <summary>A Seerr result as a card wearing the pill for where it stands (<see cref="SeerrCard"/>): "get", "requested", "partial" or none.</summary>
         internal static HomeCard RequestableCard(JellyseerrSearchResult r)
         {
             var card = SeerrCard(r);
-            var title = ShowData.FromCard(card) with { Seerr = new SeerrRef(r.Id, r.MediaType, r.MediaInfoStatus == 0 ? 1 : r.MediaInfoStatus) };
-            return card with { Badge = CatalogueSearch.BadgeOf(title.Availability), Title = title };
+            return card with { Badge = CatalogueSearch.BadgeOf(card.Title!.Availability) };
         }
 
-        /// <summary>A Seerr result as a card: no badge, nothing to play.</summary>
-        internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
-            r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
-            r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
-            null, null, "Seerr", PlayVia.None, Synopsis: r.Overview,
-            BackdropUrl: r.BackdropPath is { Length: > 0 } bp ? $"https://image.tmdb.org/t/p/w780{bp}" : null,
-            Rating: r.VoteAverage > 0 ? r.VoteAverage : null);
+        /// <summary>
+        /// A Seerr result as a card, nothing to play, no pill (a provider's space wears none): it carries Seerr's status as its title, so
+        /// its pill, its page, its hold menu and Delete all read the same answer.
+        /// </summary>
+        internal static HomeCard SeerrCard(JellyseerrSearchResult r)
+        {
+            var kind = r.MediaType == "tv" ? TitleKind.Series : TitleKind.Film;
+            var key = $"tmdb:{r.MediaType}:{r.Id}";
+            var poster = r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null;
+            var year = r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null;
+            var title = new CatalogueTitle(key, kind, r.Title, CatalogueSearch.YearOf(year), poster, r.Overview, Array.Empty<TitleSource>(),
+                new SeerrRef(r.Id, r.MediaType, r.MediaInfoStatus == 0 ? 1 : r.MediaInfoStatus));
+            return new(kind == TitleKind.Series ? CardKind.Series : CardKind.Film, key, r.Title, year, poster, null, null, "Seerr", PlayVia.None, Synopsis: r.Overview,
+                BackdropUrl: r.BackdropPath is { Length: > 0 } bp ? $"https://image.tmdb.org/t/p/w780{bp}" : null,
+                Rating: r.VoteAverage > 0 ? r.VoteAverage : null, Title: title);
+        }
 
         /// <summary>What's popular on one streaming service in the UK (Seerr/TMDB): movies and series interleaved.</summary>
         public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId) => (await ServiceTrendingPairAsync(providerId).ConfigureAwait(false)).Cards;

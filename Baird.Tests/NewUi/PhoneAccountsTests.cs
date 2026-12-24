@@ -36,7 +36,7 @@ namespace Baird.Tests.NewUi
             var disney = new DisneyService(new BrowserHub(browser), new DisneyCredentials("viewer", "secret")) { PollInterval = TimeSpan.FromMilliseconds(2) };
             var accounts = new PhoneAccounts(disney: disney);
             var request = new SignInRequest(1, "Disney+");
-            Assert.Equal("unknown", accounts.Snapshot()["Disney+"]);
+            Assert.Equal("setUp", accounts.Snapshot()["Disney+"]); // TV Settings says "Set up" too (Accounts)
             disney.Hub.ActivePlayback = "Disney+";
             Assert.Equal("busy", await accounts.SignInAsync(request));
             Assert.Empty(browser.NavigatedUrls);

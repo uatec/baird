@@ -1924,7 +1924,8 @@
   };
   let accounts = {};
   const accountLabels = {
-    signedIn: "Signed in", signedOut: "Sign in", unknown: "Check sign-in",
+    // signedIn, setUp and signedOut in the TV Settings' words (one rule: Accounts.cs), as a tap's way in to sign-in.
+    signedIn: "Signed in", setUp: "Set up", signedOut: "Needs signing in", unknown: "Check sign-in",
     manual: "Sign in", locked: "Check password", code: "Enter code", pending: "Signing in…", unconfigured: "Set up on Pi",
   };
 
@@ -2135,7 +2136,7 @@
       const isButton = account || r.kind === "button";
       const row = el(isButton ? "button" : "div", "set");
       if (isButton) row.type = "button";
-      const dot = account ? (account === "signedIn" ? "ok" : ["code", "signedOut", "locked"].includes(account) ? "warning" : "off") : r.dot;
+      const dot = account ? (["signedIn", "setUp"].includes(account) ? "ok" : ["code", "signedOut", "locked"].includes(account) ? "warning" : "off") : r.dot;
       if (dot) row.appendChild(el("span", "dot " + dot));
       row.appendChild(el("span", "label", r.label));
       if (r.kind === "choice") {

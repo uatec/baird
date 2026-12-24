@@ -53,6 +53,8 @@ namespace Baird.NewUi.Screens
             public required CardShape Shape;
             public double Scale = 1;
             public List<Card> Cards = new();
+            /// <summary>The cards as given (each <see cref="Card"/> draws its one through <see cref="LearntTiles.Shown"/>): what's handed back.</summary>
+            public List<HomeCard> Given = new();
             public Control View = null!;
             public StackPanel Track = null!;
         }
@@ -138,6 +140,21 @@ namespace Baird.NewUi.Screens
             _root.Children.Add(_hero);
             _root.Children.Add(_customHero);
             _root.Children.Add(_rows);
+            // A title learnt of (a page found it on Netflix, say): only its tiles are drawn again, from what's known.
+            LearntTiles.Follow(ctx, _root, Relearn);
+        }
+
+        private void Relearn(string? key)
+        {
+            var lit = false;
+            for (var r = 0; r < _rowList.Count; r++)
+                for (var i = 0; i < _rowList[r].Given.Count; i++)
+                    if (LearntTiles.Shows(_rowList[r].Given[i], key))
+                    {
+                        _rowList[r].Cards[i].Update(LearntTiles.Shown(_ctx, _rowList[r].Given[i]));
+                        lit |= r == _pos.Row && i == _pos.Col;
+                    }
+            if (lit) Layout(); // the hero describes the lit card
         }
 
         /// <summary>The scrims in <see cref="ScrimTint"/>: from the left, from the bottom, and from the top.</summary>
@@ -151,7 +168,7 @@ namespace Baird.NewUi.Screens
 
         /// <summary>The rows' data as shown now.</summary>
         public List<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> CurrentRows() =>
-            _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(c => c.Data).ToList())).ToList();
+            _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Given.ToList())).ToList();
 
         /// <summary>
         /// Brings the rows up to date. If they still hold the same titles in the same order, each card is updated in place (a new
@@ -164,15 +181,19 @@ namespace Baird.NewUi.Screens
         {
             var wanted = rows.Where(r => r.Cards.Count > 0).ToList();
             var same = wanted.Count == _rowList.Count && wanted.Zip(_rowList).All(p =>
-                p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Cards.Select(c => c.Data.Id)));
+                p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Given.Select(c => c.Id)));
             if (!same) { Build(wanted, keepLit); return true; }
             var changed = false;
             foreach (var (want, row) in wanted.Zip(_rowList))
-                foreach (var (data, card) in want.Cards.Zip(row.Cards))
+            {
+                for (var i = 0; i < want.Cards.Count; i++)
                 {
-                    changed |= card.Data with { Progress = null } != data with { Progress = null };
-                    card.Update(data);
+                    var data = want.Cards[i];
+                    changed |= row.Given[i] with { Progress = null } != data with { Progress = null };
+                    row.Cards[i].Update(LearntTiles.Shown(_ctx, data));
                 }
+                row.Given = want.Cards.ToList();
+            }
             if (changed) Layout(); // the hero describes the lit card, which may now be something else (a new programme)
             return false;
         }
@@ -204,10 +225,11 @@ namespace Baird.NewUi.Screens
             _rowList = rows.Where(r => r.Cards.Count > 0).Select(r =>
             {
                 var tiles = TilesFor?.Invoke(r.Title);
-                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape, Scale = tiles?.Scale ?? 1 };
+                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape, Scale = tiles?.Scale ?? 1, Given = r.Cards.ToList() };
                 var size = row.Scale == 1 ? (Size?)null : Card.SizeOf(r.Shape) * row.Scale;
-                row.Cards = r.Cards.Select(c =>
+                row.Cards = r.Cards.Select(given =>
                 {
+                    var c = LearntTiles.Shown(_ctx, given);
                     if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape, size, style: tiles?.Style, look: tiles?.Look);
                     var kept = q.Dequeue();
                     kept.Update(c);

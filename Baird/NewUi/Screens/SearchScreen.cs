@@ -129,6 +129,7 @@ namespace Baird.NewUi.Screens
             _ctx = ctx;
             _timers = timers ?? ctx.Timers;
             _within = within;
+            LearntTiles.Follow(ctx, _root, Relearn);
             // Something deleted: what's shown reads again (Downloads, or the search typed).
             _onLibraryChanged = () => OnUi(() => { if (_inDownloads || _query.Trim().Length > 0) _ = RunAsync(); });
             _ctx.LibraryChanged += _onLibraryChanged;
@@ -428,9 +429,17 @@ namespace Baird.NewUi.Screens
         private Control Element(SearchHit h, Shape shape) => shape switch
         {
             Shape.Chip => new Chip(h.Card.Label),
-            Shape.Poster => new Card(h.Card, CardShape.Poster),
-            _ => new Card(h.Card, CardShape.Wide, WideSize),
+            Shape.Poster => new Card(LearntTiles.Shown(_ctx, h.Card), CardShape.Poster),
+            _ => new Card(LearntTiles.Shown(_ctx, h.Card), CardShape.Wide, WideSize),
         };
+
+        /// <summary>A title learnt of: its result cards are drawn again from what's known (<see cref="LearntTiles"/>).</summary>
+        private void Relearn(string? key)
+        {
+            foreach (var row in _rows)
+                for (var j = 0; j < row.Hits.Count && j < row.Els.Count; j++)
+                    if (row.Els[j] is Card card && LearntTiles.Shows(row.Hits[j].Card, key)) card.Update(LearntTiles.Shown(_ctx, row.Hits[j].Card));
+        }
 
         private void Draw()
         {

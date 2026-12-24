@@ -61,6 +61,7 @@ namespace Baird.NewUi.Remote
         /// </summary>
         private PhoneItem HomeItem(HomeCard c, bool upNext, DateTimeOffset now, Provider? space = null)
         {
+            c = _shows.Known(c); // as the TV draws it: what its page has learnt (a film found on Netflix isn't "Request")
             var badge = space == null ? c.Badge : null;
             if (c.Kind == CardKind.Channel && c.Channel is { } channel)
             {

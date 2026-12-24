@@ -205,8 +205,12 @@ namespace Baird.Tests.NewUi
             Assert.Equal("get", Tile().Badge);
             await world.Shows.DetailsAsync(Baird.NewUi.Adapters.ShowData.FromCard(Tile())); // the page is opened (or warmed)
             await Wait(100);
-            Assert.Null(Tile().Badge);
             Assert.Null(Cards(home.View).Single(c => c.Data.Id == Tile().Id).Data.Badge);
+            // The row hands back the card it was given: what's learnt is read afresh at each drawing, never kept on the card, so a title
+            // a service drops goes back to "Request" (and refreshes, which feed the rows back in, don't carry it along).
+            Assert.Equal(("get", null), (Tile().Badge, Tile().Title?.Best));
+            // Held anywhere (Home, Search, the phone), its menu says what its tile says: nothing left to request.
+            Assert.DoesNotContain("Open the page to request it", new ItemActions(rig.Ctx, Tile()).Items);
         }
 
         [AvaloniaFact]

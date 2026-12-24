@@ -623,6 +623,7 @@ namespace Baird.NewUi.Screens
         /// (see <see cref="InsideOptions"/>); anything else the usual ones, kept inside the space.</param>
         public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false, Provider? inside = null)
         {
+            card = LearntTiles.Shown(ctx, card); // what its tile says, wherever it was held (Home, Search, a page's More like this, the phone)
             _ctx = ctx; _card = card; _openSchedule = openSchedule;
             _preferService = inside?.Service ?? InsideProvider(ctx.Nav.State.Pages.LastOrDefault());
             if (inside != null && ctx.Shows != null && card.Kind is CardKind.Film or CardKind.Series)
@@ -689,7 +690,7 @@ namespace Baird.NewUi.Screens
             return Adapters.ProviderActions.TileOptions(card, p, d, inWatchlist, canRequest, fromUpNext).Select(o => (o.Label, Run: Run(ctx, card, p, d, t, o))).ToList();
         }
 
-        private static Action Run(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, CatalogueTitle t, Adapters.TileOption o)
+        internal static Action Run(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, CatalogueTitle t, Adapters.TileOption o)
         {
             switch (o.Kind)
             {

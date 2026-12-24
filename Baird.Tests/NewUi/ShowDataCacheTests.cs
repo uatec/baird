@@ -41,7 +41,7 @@ namespace Baird.Tests.NewUi
             var tile = HomeData.RequestableCard(RayGunn);
             Assert.Equal("get", w.Shows.Known(tile).Badge); // nothing learnt yet
             var learnt = new List<string>();
-            w.Shows.Learnt += learnt.Add;
+            w.Shows.Changed += (key, change) => { if (change == ShowData.ShowChange.Found) learnt.Add(key); };
             var page = await w.Shows.DetailsAsync(ShowData.FromCard(tile));
             Assert.Equal("Netflix", page.Title.Best?.Service);
             var known = w.Shows.Known(tile);

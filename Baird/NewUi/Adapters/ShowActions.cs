@@ -52,17 +52,20 @@ namespace Baird.NewUi.Adapters
                 var downloading = d.Seasons.Where(s => s.State == SeasonState.Requested).ToList();
                 if (list.Count == 0 && downloading.Count > 0)
                 {
-                    var pct = downloading.Select(s => s.Download).FirstOrDefault(x => x != null);
-                    list.Add(new(TitleActionKind.Requested, $"Requested{(pct is { } p ? $" · {p * 100:0}%" : "")}", true));
+                    // The title's figure, as its Downloads tile says it (each season's own is on its tab).
+                    list.Add(new(TitleActionKind.Requested, $"Requested{(d.Download is { } p ? $" · {p * 100:0}%" : "")}", true));
                 }
+                // In the library by Seerr's word, with no copy listed to play (as a film that is).
+                if (list.Count == 0 && d.Seasons.Any(s => s.State == SeasonState.Available && s.Service == null))
+                    list.Add(new(TitleActionKind.InLibrary, "In your library", true));
                 if (canRequest && d.MissingSeasons.Any()) list.Add(new(TitleActionKind.RequestSeasons, "Request…", list.Count == 0));
             }
             else if (t.Best is { } b)
                 list.Add(new(TitleActionKind.Play, b.Resume > TimeSpan.Zero ? "Resume" : "Play", true, FilmCard(t, b)));
             else if (d.FilmState == SeasonState.Requested)
-                list.Add(new(TitleActionKind.Requested, $"Requested{(d.FilmDownload is { } p ? $" · {p * 100:0}%" : "")}", true));
-            else if (d.FilmState == SeasonState.Available)
-                list.Add(new(TitleActionKind.InLibrary, "In your library", true));
+                list.Add(new(TitleActionKind.Requested, $"Requested{(d.Download is { } p ? $" · {p * 100:0}%" : "")}", true));
+            else if (d.FilmState is SeasonState.Available or SeasonState.Partial)
+                list.Add(new(TitleActionKind.InLibrary, d.FilmState == SeasonState.Partial ? "Partly in your library" : "In your library", true)); // as its summary says
             else if (canRequest)
                 list.Add(new(TitleActionKind.RequestSeasons, "Request…", true));
             if (t.Kind == TitleKind.Film && trailerKey is { Length: > 0 } key)
@@ -75,9 +78,9 @@ namespace Baird.NewUi.Adapters
                 list.Add(new(TitleActionKind.OnTv, $"On TV {CatalogueSearch.When(air.Programme, now)} · {air.Channel.Name}", false, Air: air));
             if (t.Best != null && inWatchlist is { } on)
                 list.Add(new(TitleActionKind.Watchlist, on ? "In watchlist" : "Watchlist", false));
-            // A film in Jellyfin can be deleted from the server too (Seerr's record goes with it).
-            if (t.Kind == TitleKind.Film && t.Best is { Service: "Jellyfin" } jf && deleter != null
-                && FilmCard(t, jf) with { Title = t } is var card && deleter.CanDelete(card))
+            // What's in Jellyfin can be deleted from the server too (Seerr's record goes with it): by the rule its tile's Hold OK uses.
+            if (t.Kind is TitleKind.Film or TitleKind.Series && t.Best is { Service: "Jellyfin" } jf && deleter != null
+                && (t.Kind == TitleKind.Film ? FilmCard(t, jf) : SeriesCard(t, jf)) with { Title = t } is var card && deleter.CanDelete(card))
                 list.Add(new(TitleActionKind.Delete, "Delete…", false, card));
             // A download in progress (nothing of it in the library yet) can be dropped without waiting for it to finish.
             if (t.Seerr is { Status: 2 or 3 } sr && t.Sources.Count == 0 && deleter != null
@@ -156,5 +159,9 @@ namespace Baird.NewUi.Adapters
         /// <summary>A film's source as a card to play.</summary>
         public static HomeCard FilmCard(CatalogueTitle title, TitleSource b) =>
             new(CardKind.Film, b.ItemId, title.Name, null, title.ImageUrl, b.Progress, null, b.Service, b.Via, b.StreamUrl, b.Resume, Synopsis: title.Synopsis);
+
+        /// <summary>A series' copy as its tile has it (what Delete acts on).</summary>
+        private static HomeCard SeriesCard(CatalogueTitle title, TitleSource b) =>
+            new(CardKind.Series, b.ItemId, title.Name, null, title.ImageUrl, null, null, b.Service, b.Via, b.StreamUrl, Synopsis: title.Synopsis);
     }
 }

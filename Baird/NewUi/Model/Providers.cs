@@ -29,12 +29,5 @@ namespace Baird.NewUi.Model
 
         public static Provider? ForSource(string? source) => source is null ? null : ForService(CatalogueSearch.ServiceOf(source));
 
-        /// <summary>The page background: top to bottom, <see cref="Provider.Background"/> to <see cref="Provider.BackgroundEnd"/>.</summary>
-        public static IBrush BackgroundBrush(Provider p) => new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(p.Background, 0), new GradientStop(p.BackgroundEnd, 1) },
-        };
     }
 }

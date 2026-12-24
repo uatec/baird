@@ -71,6 +71,8 @@ namespace Baird.NewUi.Screens
         /// <summary>The hero's backdrop, one for the page: each hero places it, and it changes picture (crossfading) after <see cref="PictureDelay"/>.</summary>
         private readonly ArtImage _picture = new() { Name = "heroPicture" };
         private IDisposable? _pictureSwap;
+        /// <summary>The hero's Play while it looks the title up (<see cref="PlayAsync"/>): cancelled when the page is covered or gone.</summary>
+        private CancellationTokenSource? _playing;
         /// <summary>The backdrop follows the lit card after this pause, so a held key doesn't load and crossfade a picture per step.</summary>
         internal static readonly TimeSpan PictureDelay = TimeSpan.FromMilliseconds(300);
         /// <summary>Whether the viewer has moved the lit card yet: until then every rebuild lights the first card.</summary>
@@ -98,8 +100,6 @@ namespace Baird.NewUi.Screens
         private readonly List<(MenuItem Item, Border View, TextBlock Words)> _menu = new();
         /// <summary>The hero as last drawn: its buttons are what <see cref="ProviderFocus.Buttons"/> lights.</summary>
         private Control? _heroView;
-        /// <summary>Seerr's cards resolved to a title with a copy to add to the watchlist, by card id.</summary>
-        private readonly Dictionary<string, CatalogueTitle> _resolved = new();
         /// <summary>A watchlist change is under way (a second press is ignored until it's done).</summary>
         private bool _toggling;
 
@@ -636,21 +636,45 @@ namespace Baird.NewUi.Screens
             if (_browser.LitCard is not { } card) return;
             switch (button.Kind)
             {
-                case HeroButton.Play: Open(card); return;
+                case HeroButton.Play: _ = PlayAsync(card); return;
                 case HeroButton.MoreInfo: _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service }); return;
                 case HeroButton.Watchlist: _ = ToggleWatchlistAsync(card); return;
             }
         }
 
-        /// <summary>A card's title for the watchlist: what Seerr's card resolved to (see <see cref="ToggleWatchlistAsync"/>), else the card's own.</summary>
-        private CatalogueTitle TitleOf(HomeCard card) => _resolved.TryGetValue(card.Id, out var t) ? t : ShowData.FromCard(card);
+        /// <summary>
+        /// The hero's Play: what the card's Hold OK menu would play first (<see cref="ProviderActions.TileOptions"/>: its copy here first, a
+        /// series' next episode), its page looked up first when it isn't known yet. A card that plays as it is plays at once; a title that
+        /// plays nowhere opens its page, which says so. Nothing starts once the page is covered or gone, or Play was pressed again.
+        /// </summary>
+        private async Task PlayAsync(HomeCard card)
+        {
+            if (_ctx.Shows is not { } shows || card.Kind is not (CardKind.Film or CardKind.Series)
+                || (card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series)) { Open(card); return; }
+            _playing?.Cancel();
+            var press = _playing = new CancellationTokenSource();
+            var title = TitleOf(card);
+            ShowDetails? d = null;
+            try { d = await shows.DetailsAsync(title, ct: press.Token); }
+            catch (OperationCanceledException) when (press.IsCancellationRequested) { return; }
+            catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} to play failed: {ex.Message}"); }
+            if (press.IsCancellationRequested) return;
+            if (_playing == press) _playing = null;
+            var play = d == null ? null : ProviderActions.TileOptions(card, _p, d, null, false, false)
+                .FirstOrDefault(o => o.Kind is TileOptionKind.PlayNext or TileOptionKind.PlaySource);
+            if (play != null) ItemActions.Run(_ctx, card, _p, d, d!.Title, play)();
+            else _ctx.OpenShow(title);
+        }
+
+        /// <summary>A card's title, its copy here first: the rows draw each card with what's been learnt of it (a Seerr card looked up gains its copies).</summary>
+        private CatalogueTitle TitleOf(HomeCard card) => (ShowData.FromCard(card) with { PreferService = _p.Service }).Preferring();
 
         private bool OnWatchlist(HomeCard card) => _ctx.Shows is { } shows && card.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel) && shows.InWatchlist(TitleOf(card));
 
         /// <summary>
         /// Adds the card's title to the watchlist, or takes it off, and relabels the button. A title Seerr found (no copy of its own
         /// to add) is looked up first, as its page would be inside this provider (the provider's copy first), the button reading
-        /// "…" meanwhile; that's kept for the card, so its hero says "✓ Added" when drawn again. The press means "make it what the
+        /// "…" meanwhile; what it finds is learnt for the card (its row draws it again), so its hero says "✓ Added" when drawn again. The press means "make it what the
         /// button didn't say": if the title already is (a Seerr card's "+ Add" over a copy that's on the watchlist), it's only
         /// relabelled, never toggled back. A press while one is still going is ignored.
         /// </summary>
@@ -669,7 +693,6 @@ namespace Baird.NewUi.Screens
                     {
                         var details = await shows.DetailsAsync(title with { PreferService = _p.Service });
                         title = (details.Title with { PreferService = _p.Service }).Preferring();
-                        if (title.Best != null) _resolved[card.Id] = title;
                     }
                     catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} failed: {ex.Message}"); }
                 }
@@ -745,6 +768,7 @@ namespace Baird.NewUi.Screens
         public void Destroy()
         {
             _destroyed = true;
+            _playing?.Cancel();
             _played?.Stop();
             _opening = _played = null;
             _pictureSwap?.Dispose();
@@ -755,6 +779,7 @@ namespace Baird.NewUi.Screens
         public void OnHide()
         {
             _opening = null;
+            _playing?.Cancel();
             _played?.Stop();
         }
 

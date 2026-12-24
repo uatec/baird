@@ -256,41 +256,47 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public void Live_lists_come_from_the_held_guide_else_homes_on_now()
+        public void Live_lists_come_from_the_schedules_the_guide_service_holds()
         {
             var rig = new Rig();
-            // The guide service holds nothing for BBC One yet (what it holds would come first: see the test above).
-            var held1 = rig.Epg.MockSchedules["ch1"];
-            rig.Epg.MockSchedules.Remove("ch1");
             var now = DateTimeOffset.UtcNow;
             var (ch1, ch4) = (CatalogueTests.Channels[0], CatalogueTests.Channels[1]);
-            var on4 = new Programme("a", "ch4", "Countdown", null, null, now.AddMinutes(-5), now.AddMinutes(10));
-            var next4 = new Programme("b", "ch4", "Hollyoaks", null, null, now.AddMinutes(10), now.AddMinutes(40));
-            var gap = new Programme("c", "ch4", GuideData.NoInfoTitle, null, null, now.AddMinutes(40), now.AddMinutes(60), NoInfo: true);
-            var on1 = new Programme("d", "ch1", "News", null, null, now.AddMinutes(-20), now.AddMinutes(20));
+            Baird.Models.EpgProgram P(string ch, string id, string title, int from, int to) => new()
+            {
+                Id = id,
+                ChannelId = ch,
+                Title = title,
+                StartUnix = now.AddMinutes(from).ToUnixTimeSeconds(),
+                StopUnix = now.AddMinutes(to).ToUnixTimeSeconds(),
+            };
+            var held1 = rig.Epg.MockSchedules["ch1"];
+            rig.Epg.MockSchedules.Remove("ch1"); // nothing held for BBC One yet
+            rig.Epg.MockSchedules["ch4"] = new() { P("ch4", "a", "Countdown", -5, 10), P("ch4", "b", "Hollyoaks", 10, 40) };
             rig.Ctx.PlayLive(ch4);
-            rig.Ctx.Programme = on4;
+            rig.Ctx.Programme = HomeData.Map(rig.Epg.MockSchedules["ch4"][0]);
             rig.Source.Capture();
             var bare = rig.Source.Snapshot!;
-            Assert.Equal("live", bare.Kind);
-            Assert.Equal("ch4", bare.Current.Channel!.Id);
-            Assert.Same(on4, bare.Programme);
-            Assert.Empty(bare.NextOnChannel); // no guide held: nothing asked for
-            Assert.Empty(bare.OnNowElsewhere);
+            Assert.Equal(("live", "ch4"), (bare.Kind, bare.Current.Channel!.Id));
+            Assert.Equal(new[] { "Hollyoaks" }, bare.NextOnChannel.Select(p => p.Title)); // tuning held Channel 4's schedule: no guide needed
+            Assert.Empty(bare.OnNowElsewhere); // no other channel known (no guide, no On now)
             Assert.Null(bare.Remaining);
 
-            rig.Guide = new GuideModel(now.AddHours(-1), now.AddHours(2), new[]
+            // The guide names the channels; what's on each is what's held (the guide's own load holds it: here it's held nothing for BBC One).
+            GuideModel Guide() => new(now.AddHours(-1), now.AddHours(2), new[]
             {
-                new GuideChannel(ch1, new[] { on1 }),
-                new GuideChannel(ch4, new[] { on4, next4, gap }),
+                new GuideChannel(ch1, new[] { new Programme("d", "ch1", "News", null, null, now.AddMinutes(-20), now.AddMinutes(20)) }),
+                new GuideChannel(ch4, Array.Empty<Programme>()),
             });
+            rig.Guide = Guide();
             rig.Source.Capture();
-            var s = rig.Source.Snapshot!;
-            Assert.Equal(new[] { "Hollyoaks" }, s.NextOnChannel.Select(p => p.Title)); // no "No programme information"
-            var (channel, programme) = Assert.Single(s.OnNowElsewhere);
+            Assert.Empty(rig.Source.Snapshot!.OnNowElsewhere);
+            rig.Epg.MockSchedules["ch1"] = new() { P("ch1", "d", "News", -20, 20) };
+            rig.Guide = Guide();
+            rig.Source.Capture();
+            var (channel, programme) = Assert.Single(rig.Source.Snapshot!.OnNowElsewhere);
             Assert.Equal(("ch1", "News"), (channel.Id, programme.Title));
 
-            // Without the guide, Home's On now row as it was last loaded (what is still on).
+            // Without the guide, Home's On now row names the channels.
             rig.Guide = null;
             rig.Epg.MockSchedules["ch1"] = held1;
             _ = rig.Home.OnNowAsync(now).Result;

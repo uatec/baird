@@ -112,7 +112,7 @@ namespace Baird.NewUi.Remote
             if (key == _heldKey) return _held;
             _heldKey = key;
             return _held = cur.Channel is { } channel && cur.Kind == "live"
-                ? new Held(null, NextOn(key.Guide, _ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, _ctx.Home, channel, now))
+                ? new Held(null, NextOn(_ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, _ctx.Home, channel, now))
                 : new Held(ShowOf(key.Details, card), Array.Empty<Programme>(), Array.Empty<(Channel, Programme)>());
         }
 
@@ -121,30 +121,26 @@ namespace Baird.NewUi.Remote
             details != null && details.Seasons.Any(s => s.Episodes.Any(e => ShowActions.EpisodeId(details, e) == card.Id)) ? details : null;
 
         /// <summary>
-        /// What follows on the channel: first from what the guide service holds (every ask writes it, the guide's load included, so it's
-        /// never older than the guide: an overrun the TV has heard of shows here too), else from the guide when it's been loaded.
+        /// What follows on the channel, from the schedule the guide service holds: every ask writes it (the guide's load, what's on now,
+        /// tuning) and none shortens it, so it reaches as far as the guide and is never older (an overrun the TV has heard of shows here too).
         /// </summary>
-        private static IReadOnlyList<Programme> NextOn(GuideModel? guide, HomeData home, Channel channel, Programme? programme, DateTimeOffset now)
+        private static IReadOnlyList<Programme> NextOn(HomeData home, Channel channel, Programme? programme, DateTimeOffset now)
         {
             var after = programme?.End ?? now;
-            IReadOnlyList<Programme> Following(IEnumerable<Programme> schedule) => schedule.Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
-            var held = Following(home.HeldSchedule(channel.Id));
-            return held.Count > 0 ? held : Following(guide?.Channels.FirstOrDefault(c => c.Channel.Id == channel.Id)?.Schedule ?? Array.Empty<Programme>());
+            return home.HeldSchedule(channel.Id).Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
         }
 
         /// <summary>
-        /// What's on now on the other channels (the guide's channels when it's been loaded, else Home's On now row's): each from what the
-        /// guide service holds now, as <see cref="NextOn"/>, else from the guide or the row. Only what is still on.
+        /// What's on now on the other channels (the guide's channels when it's been loaded, else Home's On now row's, in their order):
+        /// each from the schedule the guide service holds, as <see cref="NextOn"/>. Only what is on.
         /// </summary>
         private static IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere(GuideModel? guide, IReadOnlyList<HomeCard>? onNow, HomeData home, Channel channel,
             DateTimeOffset now)
         {
-            var all = guide != null
-                ? guide.Channels.Select(c => (c.Channel, Programme: c.Schedule.FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now))))
-                : (onNow ?? Array.Empty<HomeCard>()).Where(c => c.Channel != null).Select(c => (Channel: c.Channel!, c.Programme));
-            return all.Where(x => x.Channel.Id != channel.Id)
-                .Select(x => (x.Channel, Programme: home.HeldSchedule(x.Channel.Id).FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now)) ?? x.Programme))
-                .Where(x => x.Programme is { NoInfo: false } p && p.IsOnAt(now))
+            var channels = guide != null ? guide.Channels.Select(c => c.Channel) : (onNow ?? Array.Empty<HomeCard>()).Select(c => c.Channel).OfType<Channel>();
+            return channels.Where(c => c.Id != channel.Id)
+                .Select(c => (Channel: c, Programme: home.HeldSchedule(c.Id).FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now))))
+                .Where(x => x.Programme != null)
                 .Select(x => (x.Channel, x.Programme!)).Take(MaxElsewhere).ToList();
         }
     }

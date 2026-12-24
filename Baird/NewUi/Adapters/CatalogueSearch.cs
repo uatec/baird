@@ -23,8 +23,9 @@ namespace Baird.NewUi.Adapters
         private readonly IJellyseerrService? _seerr;
         private readonly ISearchHistoryService? _history;
         private readonly TimeSpan _timeout;
-        private (DateTimeOffset At, IReadOnlyDictionary<string, IReadOnlyList<EpgProgram>> Schedules)? _guide;
-        private static readonly TimeSpan GuideMaxAge = TimeSpan.FromMinutes(10);
+        private DateTimeOffset? _guideAsked;
+        /// <summary>How often a search asks the guide service for the whole guide: as often as the Guide's own load (<see cref="GuideData.Fresh"/>).</summary>
+        private static readonly TimeSpan GuideAskEvery = GuideData.Fresh;
         public const int MaxSeerrOnly = 12;
 
         public CatalogueSearch(IDataService data, IEpgService epg, IJellyseerrService? seerr, ISearchHistoryService? history = null, TimeSpan? timeout = null)
@@ -62,12 +63,16 @@ namespace Baird.NewUi.Adapters
         private static TitleKind KindOf(MediaItemViewModel m) =>
             m.Type is MediaType.Brand or MediaType.Folder ? TitleKind.Series : !string.IsNullOrWhiteSpace(m.Subtitle) ? TitleKind.Episode : TitleKind.Film;
 
+        /// <summary>Where an item was left off, and how far through: nothing for one never started or finished (no bar; it plays from the start).</summary>
+        public static (TimeSpan Resume, double? Progress) LeftOff(MediaItemViewModel m) =>
+            m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero ? (m.LastPosition, m.Progress) : (TimeSpan.Zero, null);
+
         public static TitleSource SourceOf(MediaItemViewModel m)
         {
             var service = ServiceOf(m.Source);
-            var unfinished = m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero;
+            var (resume, progress) = LeftOff(m);
             return new TitleSource(service, m.Id, m.Type == MediaType.Brand ? HomeData.ViaOf(m.Source) : m.StreamUrl is { Length: > 0 } ? HomeData.ViaOf(m.Source) : PlayVia.None,
-                m.StreamUrl is { Length: > 0 } s ? s : null, unfinished ? m.LastPosition : TimeSpan.Zero, unfinished ? m.Progress : null, m.Duration);
+                m.StreamUrl is { Length: > 0 } s ? s : null, resume, progress, m.Duration, m.History?.LastWatched);
         }
 
         // ------------------------------------------------------------------ grouping
@@ -322,14 +327,12 @@ namespace Baird.NewUi.Adapters
             return results;
         }
 
-        /// <summary>What's on a channel now, from the guide read for the search (null until it's been read).</summary>
-        private Func<string, Programme?> NowOn(DateTimeOffset now)
-        {
-            var g = _guide;
-            return id => g is { } guide && guide.Schedules.TryGetValue(id, out var list)
-                ? list.Select(HomeData.Map).FirstOrDefault(p => p != null && p.Start <= now && now < p.End)
-                : null;
-        }
+        /// <summary>What's on a channel now, from the schedule the guide service holds (as Home's On now and the Guide read it).</summary>
+        private Func<string, Programme?> NowOn(DateTimeOffset now) =>
+            id => Held(id).FirstOrDefault(p => p.Start <= now && now < p.End);
+
+        /// <summary>A channel's schedule as the guide service holds it: no network.</summary>
+        private IEnumerable<Programme> Held(string channelId) => _epg.HeldSchedule(channelId).Select(HomeData.Map).OfType<Programme>();
 
         /// <summary>Builds the four sections (separate from the I/O so it can be tested on its own).</summary>
         public static SearchResults Assemble(string q, IEnumerable<MediaItemViewModel> library, IEnumerable<JellyseerrSearchResult> seerr,
@@ -493,25 +496,27 @@ namespace Baird.NewUi.Adapters
         public async Task<IReadOnlyList<(Channel, Programme)>> ListingsAsync(string query, IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct = default)
         {
             if (channels.Count == 0) return Array.Empty<(Channel, Programme)>();
-            var g = await GuideAsync(channels, now, ct).ConfigureAwait(false);
+            await AskGuideAsync(channels, now, ct).ConfigureAwait(false);
             if (query.All(char.IsDigit)) return Array.Empty<(Channel, Programme)>();
             var found = new List<(Channel, Programme)>();
             foreach (var c in channels)
             {
-                if (!g.Schedules.TryGetValue(c.Id, out var list)) continue;
-                var best = list.Select(HomeData.Map).Where(p => p != null && p.End > now && WordsMatch(query, p.Title))
+                var best = Held(c.Id).Where(p => p.End > now && WordsMatch(query, p.Title))
                     .OrderBy(p => p!.Start).FirstOrDefault();
                 if (best != null) found.Add((c, best));
             }
             return found.OrderBy(f => f.Item2.Start <= now ? 0 : 1).ThenBy(f => f.Item2.Start).Take(9).ToList();
         }
 
-        private async Task<(DateTimeOffset At, IReadOnlyDictionary<string, IReadOnlyList<EpgProgram>> Schedules)> GuideAsync(IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct)
+        /// <summary>
+        /// Has the guide service been asked for the whole guide lately (as far ahead as the Guide reaches, so "On TV…" finds a showing the
+        /// Guide lists)? If not, asks: what it answers is held there (<see cref="Held"/>), the one schedule Search, the Guide and Home read.
+        /// </summary>
+        private async Task AskGuideAsync(IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct)
         {
-            if (_guide is { } g && now - g.At <= GuideMaxAge) return g;
-            var schedules = await _epg.GetBulkScheduleAsync(channels.Select(c => c.Id), 40, ct).ConfigureAwait(false);
-            _guide = (now, schedules);
-            return _guide.Value;
+            if (_guideAsked is { } at && now - at <= GuideAskEvery) return;
+            await _epg.GetBulkScheduleAsync(channels.Select(c => c.Id), GuideData.Limit, ct).ConfigureAwait(false);
+            _guideAsked = now;
         }
 
         private static string TitleKey(string title) => new(ProgrammeArt.Clean(title).Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
@@ -525,13 +530,12 @@ namespace Baird.NewUi.Adapters
             if (channels.Count == 0 || string.IsNullOrWhiteSpace(name)) return null;
             try
             {
-                var g = await GuideAsync(channels, now, ct).ConfigureAwait(false);
+                await AskGuideAsync(channels, now, ct).ConfigureAwait(false);
                 var key = TitleKey(name);
                 (Channel, Programme)? best = null;
                 foreach (var c in channels)
                 {
-                    if (!g.Schedules.TryGetValue(c.Id, out var list)) continue;
-                    var p = list.Select(HomeData.Map).Where(p => p != null && p.End > now && TitleKey(p.Title) == key).OrderBy(p => p!.Start).FirstOrDefault();
+                    var p = Held(c.Id).Where(p => p.End > now && TitleKey(p.Title) == key).OrderBy(p => p.Start).FirstOrDefault();
                     if (p != null && (best == null || p.Start < best.Value.Item2.Start)) best = (c, p);
                 }
                 return best;

@@ -30,17 +30,9 @@ namespace Baird.NewUi.Adapters
             _netflix = netflix; _disney = disney; _now = now;
         }
 
-        /// <summary>
-        /// Netflix: signed in once Baird has seen a member on a profile; "needs signing in" only when Baird tried and
-        /// couldn't. Disney+: signed in once its browser has signed in (it does at start-up, after ~30 s), by the rule the phone's
-        /// accounts use too (<see cref="DisneyService.IsSignedIn"/>), so Settings on the TV and the phone agree. Until then
-        /// either is "Set up": nothing has said it isn't signed in.
-        /// </summary>
+        /// <summary>Netflix and Disney+ as <see cref="Accounts"/> says, the rule the phone's accounts read too.</summary>
         public static SourceStatusReader For(LegacyServices s, Func<int> channels, bool seerrConfigured, Func<DateTimeOffset> now) =>
-            new(channels, () => s.Jellyfin.IsAuthenticated, s.Seerr, seerrConfigured,
-                () => s.Netflix == null ? AccountState.NotSetUp : s.Netflix.NeedsSignIn ? AccountState.NeedsSignIn : s.Netflix.IsSignedIn ? AccountState.SignedIn : AccountState.SetUp,
-                () => s.Disney == null ? AccountState.NotSetUp : s.Disney.IsSignedIn ? AccountState.SignedIn : AccountState.SetUp,
-                now);
+            new(channels, () => s.Jellyfin.IsAuthenticated, s.Seerr, seerrConfigured, () => Accounts.Netflix(s.Netflix), () => Accounts.Disney(s.Disney), now);
 
         private static SourceStatus Account(string name, AccountState state) => state switch
         {

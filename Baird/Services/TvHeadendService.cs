@@ -286,6 +286,7 @@ namespace Baird.Services
         public static EpgProgram? OnAt(IEnumerable<EpgProgram> schedule, long nowUnix) =>
             schedule.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix);
 
+        /// <summary>The schedule held for a channel, as far as any ask has reached (never shortened by a shorter ask): no network.</summary>
         public IReadOnlyList<EpgProgram> HeldSchedule(string channelId) =>
             _scheduleCache.TryGetValue(channelId, out var held) ? held.Programs : Array.Empty<EpgProgram>();
 
@@ -310,13 +311,21 @@ namespace Baird.Services
                     : new List<EpgProgram>();
 
                 var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var currentEvent = list.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix);
+                var currentEvent = OnAt(list, nowUnix);
+                // What's held never shrinks on a shorter ask (what's on now asks for 5): this answer is the truth as far as it reaches, and
+                // when the limit cut it short, what an earlier, longer ask held beyond it is kept. The entry still records this ask (its limit,
+                // its expiry), so the next longer ask really asks. So the guide, the phone's Next on and the info bar read one schedule.
+                if (cached.Programs is { Count: > 0 } before && list.Count >= limit && list.Count > 0)
+                {
+                    var reach = list[^1].StopUnix;
+                    list = list.Concat(before.Where(e => e.StartUnix >= reach && e.StopUnix > nowUnix)).ToList();
+                }
                 var cacheExpiry = currentEvent != null && currentEvent.StopUnix > nowUnix
                     ? new[] { DateTimeOffset.FromUnixTimeSeconds(currentEvent.StopUnix).UtcDateTime, DateTime.UtcNow.AddSeconds(120) }.Min()
                     : DateTime.UtcNow.AddSeconds(60);
 
                 _scheduleCache[channelId] = (list, cacheExpiry, limit);
-                return list;
+                return list.Count <= limit ? list : list.Take(limit).ToList();
             }
             catch (Exception ex)
             {

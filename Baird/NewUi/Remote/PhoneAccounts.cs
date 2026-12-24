@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Baird.NewUi.Adapters;
+using Baird.NewUi.Model;
 using Baird.Services;
 using Baird.Services.Remote;
 using Baird.Services.Cast;
@@ -34,9 +36,9 @@ namespace Baird.NewUi.Remote
         {
             var states = new Dictionary<string, string>
             {
-                ["Netflix"] = netflix == null ? "unconfigured" : netflix.IsSignedIn ? "signedIn" :
-                    netflix.CanVerifyFromPhone ? "code" : netflix.NeedsSignIn ? "signedOut" : "unknown",
-                ["Disney+"] = disney == null ? "unconfigured" : disney.IsSignedIn ? "signedIn" : "unknown",
+                // Where each stands is the TV Settings' rule (Accounts); the phone adds only the step it can take itself (a code).
+                ["Netflix"] = Accounts.Netflix(netflix) is var n && n != AccountState.SignedIn && netflix?.CanVerifyFromPhone == true ? "code" : Wire(n),
+                ["Disney+"] = Wire(Accounts.Disney(disney)),
             };
             if (itvx != null) states["ITVX"] = itvx.Credentials == null ? "unconfigured" :
                 itvx.Refused ? "locked" : Observed(itvx.SignedIn);
@@ -46,6 +48,15 @@ namespace Baird.NewUi.Remote
             if (Volatile.Read(ref _pending) is { } provider) states[provider] = "pending";
             return states;
         }
+
+        /// <summary>An account's state as the phone names it (its sign-in sheet offers what to do about each).</summary>
+        private static string Wire(AccountState state) => state switch
+        {
+            AccountState.SignedIn => "signedIn",
+            AccountState.NeedsSignIn => "signedOut",
+            AccountState.SetUp => "setUp",
+            _ => "unconfigured",
+        };
 
         private static string Observed(bool? signedIn) => signedIn switch
         {
