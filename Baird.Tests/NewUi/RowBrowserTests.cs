@@ -25,6 +25,22 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public void A_tile_with_no_picture_has_the_standard_colour_behind_it_not_nothing()
+        {
+            var b = Browser(Row("First", "a1", "a2", "a3"));
+            new Avalonia.Controls.Window { Width = 1920, Height = 1080, Content = b.View }.Show();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Avalonia.Controls.Border Fill() => b.View.GetLogicalDescendants().OfType<Avalonia.Controls.Border>().Single(x => x.Background == Baird.NewUi.Theme.T.HeroFill);
+            Assert.True(Fill().IsVisible);
+            Assert.Equal(1, Fill().Opacity);
+            // Over video, the video is what's behind the rows.
+            b.OverVideo = true;
+            b.OnAction(UiAction.Right);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.False(Fill().IsVisible);
+        }
+
+        [AvaloniaFact]
         public void Ok_raises_Activated_with_the_lit_card_and_its_row_title()
         {
             var b = Browser(Row("First", "a1", "a2"), Row("Second", "b1", "b2"));

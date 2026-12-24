@@ -62,6 +62,8 @@ namespace Baird.NewUi.Screens
         private readonly NewUiContext _ctx;
         private readonly Panel _root = new() { Background = Brushes.Transparent };
         private readonly Panel _heroArt = new();
+        /// <summary>Under every backdrop picture: the standard colour, shown whenever there's no picture to show (none, still loading, or failed).</summary>
+        private readonly Border _heroFill = new() { Background = T.HeroFill, OpacityMask = BackdropMask() };
         private readonly Border _scrim, _bottom, _top;
         private Color _scrimTint = Colors.Black;
         private readonly StackPanel _hero = new() { Width = 900, Spacing = 0, Margin = new Thickness(T.SafeX, 160, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -133,6 +135,8 @@ namespace Baird.NewUi.Screens
             PaintScrims();
             if (Off("lowinterp")) RenderOptions.SetBitmapInterpolationMode(_root, BitmapInterpolationMode.LowQuality);
             if (Off("noscrim")) { _scrim.IsVisible = false; _bottom.IsVisible = false; _top.IsVisible = false; }
+            Motion.Animate(_heroFill, T.Slow);
+            _heroArt.Children.Add(_heroFill);
             _root.Children.Add(_heroArt);
             _root.Children.Add(_scrim);
             _root.Children.Add(_bottom);
@@ -522,17 +526,33 @@ namespace Baird.NewUi.Screens
         /// <summary>Crossfade the backdrop: the new one fades in over the old, which is removed once it's covered.</summary>
         private void SwapBackdrop(string? image, bool overVideo)
         {
-            foreach (var old in _heroArt.Children.ToList())
+            foreach (var old in _heroArt.Children.Where(c => c != _heroFill).ToList())
             {
                 // The old picture stays whole underneath while the new one fades in over it: one picture blending, not two.
                 if (!Off("heroover")) { Motion.Animate(old, T.Slow); old.Opacity = 0; }
                 DispatcherTimer.RunOnce(() => _heroArt.Children.Remove(old), T.Slow + TimeSpan.FromMilliseconds(50));
             }
+            // Nothing behind the rows but the video; else the standard colour until a picture is shown (if one ever is).
+            _heroFill.IsVisible = !overVideo;
+            _heroFill.Opacity = 1;
+            _backdrop = null;
             if (overVideo || string.IsNullOrEmpty(image) || Off("noart")) return;
             // Shown whole if it's a portrait poster (on the right, over a dimmed fill), never cropped through a face.
-            var img = new Baird.NewUi.Controls.ArtImage(image) { OpacityMask = Off("nomask") ? null : new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Colors.Black, 0.4), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.92) } } };
-            img.Shown += poster => img.Main.Margin = poster ? new Thickness(0, 0, 96, 0) : default;
+            var img = _backdrop = new Baird.NewUi.Controls.ArtImage(image) { OpacityMask = BackdropMask() };
+            void Shown(bool poster)
+            {
+                img.Main.Margin = poster ? new Thickness(0, 0, 96, 0) : default;
+                if (img == _backdrop) _heroFill.Opacity = 0; // the picture is the backdrop now (a poster isn't tinted by it)
+            }
+            img.Shown += Shown;
+            if (img.Main.Source != null) Shown(img.IsPoster); // already in memory: shown as it was made
             _heroArt.Children.Add(img);
         }
+
+        /// <summary>The backdrop picture asked for last (null: none), whose showing hides <see cref="_heroFill"/>.</summary>
+        private Baird.NewUi.Controls.ArtImage? _backdrop;
+
+        /// <summary>The backdrop fades out towards the rows.</summary>
+        private static IBrush? BackdropMask() => Off("nomask") ? null : new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Colors.Black, 0.4), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.92) } };
     }
 }
