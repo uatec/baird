@@ -25,6 +25,8 @@ namespace Baird.NewUi.Adapters
         public DisneyService? Disney { get; }
         public ItvxService Itvx { get; }
         public Channel4Service Channel4 { get; }
+        /// <summary>The shared browser behind Baird (for keeping it there).</summary>
+        public ICdpBrowserService Browser { get; }
         public ICecService Cec { get; }
         public ScreensaverService Screensaver { get; } = new();
         public IReadOnlyDictionary<string, string> MpvOverrides { get; }
@@ -41,6 +43,7 @@ namespace Baird.NewUi.Adapters
             // One shared browser (one signed-in profile, one tab) for every browser service; one service at a time.
             var netflixCredentials = NetflixCredentials.FromConfiguration(config);
             var browser = new CdpBrowserService();
+            Browser = browser;
             browser.LogMessage += m => Console.WriteLine($"[NetflixBrowser] {m}");
             var netflix = new NetflixSession(browser, netflixCredentials, config["NETFLIX_PROFILE"] is { Length: > 0 } nfProfile ? nfProfile : null);
             netflix.Log += m => Console.WriteLine($"[NetflixSession] {m}");

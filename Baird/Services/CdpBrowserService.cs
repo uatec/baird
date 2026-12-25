@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -88,6 +89,11 @@ namespace Baird.Services
         Task<bool> RevealWindowAsync(CancellationToken ct = default);
         /// <summary>The opposite of <see cref="RevealWindowAsync"/> for a browser that stays open: leave fullscreen and put Baird back on top.</summary>
         Task HideWindowAsync(CancellationToken ct = default);
+        /// <summary>
+        /// Baird owns the screen unless it revealed the browser (a sign-in page): if the hidden browser holds the focus anyway (it
+        /// was raised by something else), put Baird back on top. Returns true when it had to. Blocking (runs xdotool): call off the UI thread.
+        /// </summary>
+        bool ReclaimScreen() => false;
         Task StopAsync();
 
         /// <summary>A message the overlay sent with <c>window.bairdSignal(text)</c>, e.g. <c>{"type":"exit"}</c>. Raised on a background thread.</summary>
@@ -1025,6 +1031,18 @@ namespace Baird.Services
             }
             catch { }
 
+            return true;
+        }
+
+        public bool ReclaimScreen()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || !IsRunning || _windowRevealed || string.IsNullOrEmpty(_bairdWindowId)) return false;
+            var active = RunShellOutput("xdotool", "getactivewindow")?.Trim();
+            if (string.IsNullOrEmpty(active) || active == _bairdWindowId) return false;
+            var browserWindows = RunShellOutput("xdotool", "search --class baird-netflix")?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (browserWindows == null || !browserWindows.Contains(active)) return false;
+            RunShellCommand("xdotool", $"windowraise {_bairdWindowId} windowactivate {_bairdWindowId}");
+            Log("[CDP] Window stacking: the hidden browser had taken the screen; Baird is back on top.");
             return true;
         }
 

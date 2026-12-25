@@ -37,6 +37,7 @@ namespace Baird.NewUi
         private readonly TvLifecycle _life;
         private int _saverMinutes = 10;
         private readonly ICecService _cec;
+        private readonly ICdpBrowserService _browser;
         private CecRemoteControl? _tvRemote;
         private readonly Key _voiceKey;
         private readonly VoiceSearch? _voice;
@@ -511,6 +512,7 @@ namespace Baird.NewUi
             // Jellyfin and iPlayer say of them (one job per title); "availability": the browser services' searches and listings.
             if (queueOverlay) _shell!.ShowDebug(() => $"media {_ctx.Work?.Pending ?? 0} · availability {_ctx.WorkCostly?.Pending ?? 0}");
             _cec = services.Cec;
+            _browser = services.Browser;
             _life = new TvLifecycle(services.Cec, new PlaybackPausable(playback), saver, timers, () => DateTime.UtcNow, a => Dispatcher.UIThread.Post(a),
                 inputLock: bool.TryParse(config["BAIRD_ENABLE_INPUT_LOCK"], out var lockOn) && lockOn, stillWatching, new FileIdleState(),
                 sonos: () => playback.Output == AudioOutput.Sonos ? playback : null);
@@ -591,10 +593,26 @@ namespace Baird.NewUi
             _shell.SetStageScale(scale);
         }
 
+        /// <summary>
+        /// Baird lost the focus. If the hidden browser took it (raised by something else, and not a sign-in page Baird revealed), the
+        /// TV would show the browser's idle page with the remote typing into it: put Baird back on top. Checked twice, as the browser's
+        /// window can take a moment to become the active one.
+        /// </summary>
+        private void KeepBrowserBehind() => _ = Task.Run(async () =>
+        {
+            foreach (var wait in new[] { 400, 1500 })
+            {
+                await Task.Delay(wait);
+                try { if (_browser.ReclaimScreen()) return; }
+                catch (Exception ex) { Console.WriteLine($"[Shell] Could not check the browser's window: {ex.Message}"); return; }
+            }
+        });
+
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
             _intro?.Play(() => { _shell.Children.Remove(_intro); _intro = null; }, (_shell.PlaceScreen(Place.Home) as HomeScreen)?.Ready);
+            if (TopLevel.GetTopLevel(this) is Window window) window.Deactivated += (_, _) => KeepBrowserBehind();
             if (TopLevel.GetTopLevel(this) is { } top)
             {
                 top.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
