@@ -66,6 +66,8 @@ namespace Baird.NewUi.Controls
         private readonly ArtImage _picture = new();
         private readonly Image _logo = new() { Stretch = Stretch.Uniform, Opacity = 0 };
         private string? _logoUrl;
+        /// <summary>What the logo sits on: nothing when it's the whole tile; a dark plate when it's over a picture of what's on.</summary>
+        private readonly Border _logoPlate;
         private readonly Grid _decor = new();
         private readonly Grid _progress = new() { Height = 5, Margin = new Thickness(14, 0, 14, 12), VerticalAlignment = VerticalAlignment.Bottom, ClipToBounds = true };
         private readonly TextBlock _label = new() { FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -83,6 +85,10 @@ namespace Baird.NewUi.Controls
         internal Border ArtBorder => _art;
         internal Border RingBorder => _ring;
         internal Border FallbackBorder => _fallback;
+        /// <summary>What the channel's logo (or name) sits on (tests).</summary>
+        internal Border LogoPlate => _logoPlate;
+        /// <summary>How far through the progress bar shows, null when it's hidden (tests).</summary>
+        internal double? ShownProgress { get; private set; }
         /// <summary>The outlined number beside a ranked poster (null until it has a rank).</summary>
         internal Avalonia.Controls.Shapes.Path? RankMark => _rankMark;
         public CardShape Shape => _shape;
@@ -129,7 +135,8 @@ namespace Baird.NewUi.Controls
             _progress.Children.Add(new Border { Background = style is { } ps ? new SolidColorBrush(ps.Progress) : Brushes.White, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left });
             _dim = new Border { Background = Brushes.Black, Opacity = 0 };
             Motion.Animate(_dim, T.Fast);
-            _layers = new Grid { Children = { _fallback, _picture, _logo, _decor, _progress, _dim } };
+            _logoPlate = new Border { Child = _logo, IsHitTestVisible = false };
+            _layers = new Grid { Children = { _fallback, _picture, _logoPlate, _decor, _progress, _dim } };
 
             // A circle (a provider's icon) is round all the way, its focus ring too.
             // A square-cornered tile (iPlayer, Channel 4) has a square ring.
@@ -181,8 +188,10 @@ namespace Baird.NewUi.Controls
                 return;
             }
             var isLogo = IsLogo;
-            // A channel's tile is the channel (its logo on its colours), never a picture of what's on: that's in the hero when it's lit.
-            _picture.SetUrl(data.Kind is CardKind.Channel or CardKind.Provider ? null
+            // A channel's tile: a picture of what's on, when the guide has one, with the channel's logo plainly over it; else the
+            // channel alone (its logo on its colours).
+            var still = Still(data);
+            _picture.SetUrl(data.Kind == CardKind.Channel ? still : data.Kind == CardKind.Provider ? null
                 : _shape == CardShape.Wide && data.BackdropUrl is { Length: > 0 } backdrop ? backdrop : data.ImageUrl);
             // A provider's card is its round icon: no title over it, no badge.
             var provider = data.Kind == CardKind.Provider && data.Id.StartsWith("provider:", StringComparison.Ordinal) ? Providers.ByKey(data.Id["provider:".Length..]) : null;
@@ -190,10 +199,30 @@ namespace Baird.NewUi.Controls
                 : data.Kind == CardKind.Brand ? new TextBlock { Text = data.Label, FontSize = 34, FontWeight = FontWeight.Bold, FontFamily = _look?.BodyFont ?? FontFamily.Default, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20) }
                 : isLogo ? null : new TextBlock { Text = data.Kind == CardKind.Channel ? ChannelName(data) : data.Label, FontSize = _shape == CardShape.Wide ? 30 : 26, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, TextAlignment = data.Kind == CardKind.Channel ? TextAlignment.Center : TextAlignment.Left, HorizontalAlignment = data.Kind == CardKind.Channel ? HorizontalAlignment.Center : HorizontalAlignment.Stretch, VerticalAlignment = data.Kind == CardKind.Channel ? VerticalAlignment.Center : VerticalAlignment.Bottom, Margin = new Thickness(20) };
 
-            // A channel's image is its logo: large, whole, in the middle of the tile on the channel's own colours.
-            _logo.IsVisible = isLogo;
-            _logo.MaxHeight = _size.Height * 0.46; _logo.MaxWidth = _size.Width * 0.62;
-            _logo.HorizontalAlignment = HorizontalAlignment.Center; _logo.VerticalAlignment = VerticalAlignment.Center; _logo.Margin = default;
+            // A channel's logo: over a picture, bottom left on a dark plate, big enough to read at a glance; with no picture, large and
+            // whole in the middle of the tile on the channel's own colours.
+            _logoPlate.IsVisible = isLogo || still != null;
+            // No logo: its name on the plate, so the picture never hides which channel it is.
+            _logoPlate.Child = isLogo ? _logo : still != null ? new TextBlock { Text = ChannelName(data), FontSize = _shape == CardShape.Wide ? 26 : 22, FontWeight = FontWeight.Bold, Foreground = T.Text, MaxWidth = _size.Width * 0.6, TextTrimming = TextTrimming.CharacterEllipsis } : null;
+            if (still != null)
+            {
+                _logo.MaxHeight = _size.Height * 0.34; _logo.MaxWidth = _size.Width * 0.45;
+                _logoPlate.Background = new SolidColorBrush(Color.Parse("#F01C1C24"));
+                _logoPlate.BorderBrush = new SolidColorBrush(Color.Parse("#59FFFFFF"));
+                _logoPlate.BorderThickness = new Thickness(1.5);
+                _logoPlate.CornerRadius = new CornerRadius(10);
+                _logoPlate.Padding = new Thickness(14, 10);
+                _logoPlate.BoxShadow = BoxShadows.Parse("0 4 18 0 #99000000");
+                _logoPlate.HorizontalAlignment = HorizontalAlignment.Left; _logoPlate.VerticalAlignment = VerticalAlignment.Bottom;
+                _logoPlate.Margin = new Thickness(14, 0, 0, 26); // clear of the progress bar
+            }
+            else
+            {
+                _logo.MaxHeight = _size.Height * 0.46; _logo.MaxWidth = _size.Width * 0.62;
+                _logoPlate.Background = null; _logoPlate.BorderBrush = null; _logoPlate.BorderThickness = default; _logoPlate.CornerRadius = default; _logoPlate.Padding = default; _logoPlate.BoxShadow = default;
+                _logoPlate.HorizontalAlignment = HorizontalAlignment.Center; _logoPlate.VerticalAlignment = VerticalAlignment.Center;
+                _logoPlate.Margin = default;
+            }
             var logoUrl = isLogo ? data.ImageUrl : null;
             if (logoUrl != _logoUrl)
             {
@@ -230,8 +259,6 @@ namespace Baird.NewUi.Controls
                     Child = new Icon(Icon.Check, 24, T.FocusInk) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 });
 
-            _progress.IsVisible = data.Progress is > 0;
-            ((Border)_progress.Children[1]).Width = (_art.Width - 28) * Math.Clamp(data.Progress ?? 0, 0, 1);
             _label.Text = data.Kind == CardKind.Channel ? ChannelName(data) : data.Label; // the channel; what's on is the line under it
             ShowSub(data);
         }
@@ -323,9 +350,19 @@ namespace Baird.NewUi.Controls
             return $"Now: {on}{left}";
         }
 
+        /// <summary>The picture of what's on a channel, from the guide (none when it has none, or nothing is on).</summary>
+        private static string? Still(HomeCard data) =>
+            data.Kind == CardKind.Channel && data.Programme is { NoInfo: false, ImageUrl: { Length: > 0 } url } ? url : null;
+
         private void ShowSub(HomeCard data)
         {
-            var sub = SubOf(data, DateTimeOffset.Now);
+            var now = DateTimeOffset.Now;
+            // How far through: a live programme's from the guide, so it moves on as the card is shown again.
+            var progress = data.ProgressAt(now);
+            _progress.IsVisible = progress is > 0;
+            ShownProgress = _progress.IsVisible ? progress : null;
+            ((Border)_progress.Children[1]).Width = (_art.Width - 28) * Math.Clamp(progress ?? 0, 0, 1);
+            var sub = SubOf(data, now);
             _sub.Text = sub;
             _sub.IsVisible = !string.IsNullOrEmpty(sub);
         }

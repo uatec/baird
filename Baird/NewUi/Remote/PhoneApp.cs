@@ -208,10 +208,10 @@ namespace Baird.NewUi.Remote
             if (h.Kind == HitKind.Channel && c.Channel is { } channel)
             {
                 RememberProgramme(channel, c.Programme);
-                return new(ChannelRef(channel), "channel", c.Label, c.Sublabel, c.Badge, c.Progress, art, true);
+                return new(ChannelRef(channel), "channel", c.Label, c.Sublabel, c.Badge, c.ProgressAt(now), art, true);
             }
             if (h.Kind == HitKind.Listing && c.Channel is { } on && c.Programme is { } p)
-                return new(_refs.Add(new ListingRef(on, p), $"listing:{on.Id}:{p.Id}"), "listing", c.Label, c.Sublabel, c.Badge, c.Progress, art, p.IsOnAt(now));
+                return new(_refs.Add(new ListingRef(on, p), $"listing:{on.Id}:{p.Id}"), "listing", c.Label, c.Sublabel, c.Badge, c.ProgressAt(now), art, p.IsOnAt(now));
             var t = c.Title ?? h.Title ?? ShowData.FromCard(c);
             var kind = t.Kind switch { TitleKind.Series => "series", TitleKind.Episode => "episode", _ => "film" };
             // A title found inside a space keeps a ref of its own and no badge (as the space's tiles: HomeItem).

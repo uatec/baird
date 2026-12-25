@@ -67,11 +67,11 @@ namespace Baird.NewUi.Remote
             if (c.Kind == CardKind.Channel && c.Channel is { } channel)
             {
                 RememberProgramme(channel, c.Programme);
-                return new(ChannelRef(channel), "channel", c.Label, c.Programme?.Title ?? c.Sublabel, badge, c.Progress, c.ImageUrl != null || channel.LogoUrl != null, true);
+                return new(ChannelRef(channel), "channel", c.Label, c.Programme?.Title ?? c.Sublabel, badge, c.ProgressAt(now), c.ImageUrl != null || channel.LogoUrl != null, true);
             }
             // A programme on a channel (On TV today): a guide entry, as search's On TV has them.
             if (c.Channel is { } on && c.Programme is { } prog)
-                return new(_refs.Add(new ListingRef(on, prog), $"listing:{on.Id}:{prog.Id}"), "listing", c.Label, c.Sublabel, badge, c.Progress, c.ImageUrl != null, prog.IsOnAt(now));
+                return new(_refs.Add(new ListingRef(on, prog), $"listing:{on.Id}:{prog.Id}"), "listing", c.Label, c.Sublabel, badge, c.ProgressAt(now), c.ImageUrl != null, prog.IsOnAt(now));
             var t = ShowData.FromCard(c);
             if (space != null) t = (t with { PreferService = space.Service }).Preferring();
             var kind = t.Kind switch { TitleKind.Series => "series", TitleKind.Episode => "episode", _ => "film" };
