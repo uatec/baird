@@ -43,6 +43,9 @@ namespace Baird.NewUi.Screens
         private readonly Canvas _chTrack = new();
         private readonly Border _hl;
         private readonly Panel _now;
+        private readonly Border _cursor;
+        /// <summary>The cursor line (tests).</summary>
+        public Control Cursor => _cursor;
         private readonly Dictionary<string, GuideCell> _cells = new();
         private readonly Dictionary<int, Control> _chLabels = new();
         private HashSet<string> _prevCells = new();
@@ -93,6 +96,11 @@ namespace Baird.NewUi.Screens
             }
             _now.Children.Add(line);
             _now.Children.Add(dot);
+            // The cursor: a white line at the time ◂ ▸ move, the same in every row.
+            _cursor = _g.IsColumns
+                ? new Border { Height = 3, Width = T.W - _g.ChStart, Background = T.FocusFill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(_g.ChStart, -1, 0, 0), Opacity = 0, IsHitTestVisible = false }
+                : new Border { Width = 3, Height = T.H - _g.ChStart + 28, Background = T.FocusFill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(-1, _g.ChStart - 28, 0, 0), Opacity = 0, IsHitTestVisible = false };
+            _cursor.BoxShadow = BoxShadows.Parse("0 0 12 0 #80FFFFFF");
 
             if (_g.IsColumns)
             {
@@ -107,6 +115,7 @@ namespace Baird.NewUi.Screens
                 Children.Add(Clip(_g.TimeStart, _g.ChStart, T.W - _g.TimeStart, T.H - _g.ChStart, _track));
             }
             Children.Add(_now);
+            Children.Add(_cursor);
             Children.Add(new Border
             {
                 Height = 90,
@@ -157,21 +166,36 @@ namespace Baird.NewUi.Screens
             _firstCh = 0;
         }
 
+        /// <summary>
+        /// Where the time window starts for a cursor at <paramref name="cursor"/>, from where it was (<paramref name="was"/>). It
+        /// stays put while the cursor is in it, with an hour to its right (so what the cursor is on shows); a cursor stepped an hour
+        /// past either edge slides it that hour; any other jump (opening, a channel's schedule, a showing) puts the window half an
+        /// hour before the cursor. What's lit never moves it, so programmes of any length can't make it jump about.
+        /// </summary>
+        public DateTimeOffset WindowFor(DateTimeOffset cursor, DateTimeOffset? was)
+        {
+            var keep = _g.Span - TimeSpan.FromHours(1); // the cursor stays in [start, start + keep]
+            DateTimeOffset ws;
+            if (was is { } w && cursor >= w && cursor <= w + keep) ws = w;
+            else if (was is { } r && cursor > r + keep && cursor <= r + keep + TimeSpan.FromHours(1)) ws = cursor - keep;
+            else if (was is { } l && cursor < l && cursor >= l - TimeSpan.FromHours(1)) ws = cursor;
+            else
+            {
+                var t = cursor - Half;
+                ws = t - TimeSpan.FromTicks((t - _model!.Start).Ticks % Half.Ticks);
+            }
+            var latest = _model!.End - _g.Span;
+            if (ws > latest) ws = latest;
+            return ws < _model.Start ? _model.Start : ws;
+        }
+
         /// <summary>Lay the grid out around the lit programme. <paramref name="focused"/> = false while focus is elsewhere.</summary>
         public void Draw(GuidePos pos, Programme p, DateTimeOffset now, bool focused, Func<string, bool>? reminded = null)
         {
             if (_model == null || _model.Channels.Count == 0) return;
             var n = _model.Channels.Count;
 
-            // Time window: move only when focus nears an edge, keeping half an hour of context.
-            var focusT = p.IsOnAt(now) ? Max(p.Start, now - Half) : Max(p.Start, _model.Start);
-            var ws = _winStart ?? _model.Start;
-            if (_winStart == null || focusT < ws + TimeSpan.FromMinutes(10) || focusT > ws + _g.Span - TimeSpan.FromMinutes(40))
-            {
-                var t = focusT - Half;
-                var floored = t - TimeSpan.FromTicks((t - _model.Start).Ticks % Half.Ticks);
-                _winStart = Max(_model.Start, floored);
-            }
+            _winStart = WindowFor(pos.Anchor, _winStart);
             var winStart = _winStart!.Value;
             // Channel window: move only when focus is within one channel of the edge.
             if (pos.Ch < _firstCh + 1) _firstCh = Math.Max(0, pos.Ch - 1);
@@ -187,6 +211,9 @@ namespace Baird.NewUi.Screens
             _chTrack.RenderTransform = Along(0, cOff);
             _now.RenderTransform = Along(_g.TimeStart + Tp(now) + tOff, 0);
             _now.Opacity = now > winStart && now < winStart + _g.Span ? 1 : 0;
+            // The cursor: the time ◂ ▸ move, across every row.
+            _cursor.RenderTransform = Along(_g.TimeStart + Tp(pos.Anchor) + tOff, 0);
+            _cursor.Opacity = focused ? 1 : 0;
 
             // The highlight slides to the lit programme, clipped to the window so long programmes still read.
             var a = Max(p.Start, winStart);
@@ -214,7 +241,7 @@ namespace Baird.NewUi.Screens
             {
                 // From the first layout on, movement glides (the first placement doesn't).
                 _animating = true;
-                foreach (var v in new Visual[] { _track, _rulerTrack, _chTrack, _now }) Glide(v);
+                foreach (var v in new Visual[] { _track, _rulerTrack, _chTrack, _now, _cursor }) Glide(v);
                 _hl.Transitions = new Transitions { new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = Slide, Easing = T.Ease }, new DoubleTransition { Property = Visual.OpacityProperty, Duration = T.Fast } };
                 if (!Shell.Motion.Lite) _hl.Transitions.Add(new DoubleTransition { Property = _g.IsColumns ? Layoutable.HeightProperty : Layoutable.WidthProperty, Duration = Slide, Easing = T.Ease });
             }

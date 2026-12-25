@@ -106,6 +106,8 @@ namespace Baird.NewUi.Screens
         public void RunAction(string label) => _actions.Run(label);
         public bool StripFocused => _strip != null;
         public GuideLayout Layout => _grid.Geometry.Layout;
+        /// <summary>The earliest time in view (tests).</summary>
+        public DateTimeOffset WindowStart => _grid.WinStart;
 
         /// <summary>Whether the shell should frame the playing video into the guide's preview.</summary>
         public static bool ShowsPreview(NavState st, bool playing) =>

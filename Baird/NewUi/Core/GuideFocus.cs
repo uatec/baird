@@ -6,8 +6,8 @@ using Baird.NewUi.Model;
 namespace Baird.NewUi.Core
 {
     /// <summary>
-    /// Where focus is in the guide: a channel row, the lit programme, and the time you're "in" (the anchor), so moving
-    /// up and down keeps your place in time rather than jumping to whatever the neighbouring row starts with.
+    /// Where focus is in the guide: a channel row, the lit programme, and the cursor's time (the anchor): ◂ ▸ move it an hour,
+    /// ▴ ▾ keep it, and the lit programme is whatever is on at it.
     /// </summary>
     public sealed record GuidePos(int Ch, string ProgId, DateTimeOffset Anchor);
 
@@ -35,24 +35,22 @@ namespace Baird.NewUi.Core
             var list = grid.Channels[pos.Ch];
             if (move is GuideMove.Left or GuideMove.Right)
             {
-                var idx = IndexOf(list, pos.ProgId);
-                var j = move == GuideMove.Left ? idx - 1 : idx + 1;
-                if (j < 0 || j >= list.Count || list[j].End <= grid.WindowStart) return pos;
-                var p = list[j];
-                // A programme on now anchors on now; otherwise on its start (never before the window).
-                return new GuidePos(pos.Ch, p.Id, p.IsOnAt(grid.Now) ? grid.Now : Max(p.Start, grid.WindowStart));
+                // The cursor is a time: ◂ ▸ move it to the previous or next whole hour, whatever is on, so it moves the same
+                // way every time; what's on at the cursor is lit. Never before the window or past the end of the schedule.
+                var t = move == GuideMove.Right ? HourOf(pos.Anchor).AddHours(1) : PreviousHour(pos.Anchor);
+                if (t < grid.WindowStart) t = grid.WindowStart;
+                if (t == pos.Anchor || list.Count == 0 || t >= list[^1].End) return pos;
+                return ToTime(grid, pos, t);
             }
             var delta = move switch { GuideMove.Up => -1, GuideMove.Down => 1, GuideMove.PageUp => -pageSize, _ => pageSize };
             var ch = Math.Clamp(pos.Ch + delta, 0, grid.Channels.Count - 1);
             return ch == pos.Ch ? pos : ToChannel(grid, ch, pos.Anchor);
         }
 
-        private static int IndexOf(IReadOnlyList<Programme> list, string id)
-        {
-            for (var i = 0; i < list.Count; i++) if (list[i].Id == id) return i;
-            return 0;
-        }
+        /// <summary>The whole hour <paramref name="t"/> is in (18:10 → 18:00).</summary>
+        public static DateTimeOffset HourOf(DateTimeOffset t) => new(t.Year, t.Month, t.Day, t.Hour, 0, 0, t.Offset);
 
-        private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
+        /// <summary>The whole hour before <paramref name="t"/> (18:10 → 18:00, 18:00 → 17:00).</summary>
+        public static DateTimeOffset PreviousHour(DateTimeOffset t) => HourOf(t) == t ? t.AddHours(-1) : HourOf(t);
     }
 }
