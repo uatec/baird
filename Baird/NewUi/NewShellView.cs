@@ -170,6 +170,8 @@ namespace Baird.NewUi
             var queueOverlay = bool.TryParse(config["BAIRD_QUEUE_OVERLAY"], out var qo) && qo;
             var guideData = new GuideData(home, services.Epg);
             _ctx.LoadGuide = guideData.LoadAsync;
+            var radioTimes = new RadioTimesPicks(path: RadioTimesPicks.DefaultPath);
+            _ctx.EditorsPicks = (channels, now) => Task.Run(() => radioTimes.PicksAsync(channels, now)); // off the UI thread (it reads its file first)
             _ctx.Reminders = new Reminders(Reminders.DefaultPath, () => DateTimeOffset.Now);
             _ctx.SetGuideLayout(string.Equals(config["Baird:GuideLayout"], "columns", StringComparison.OrdinalIgnoreCase) ? Model.GuideLayout.Columns : Model.GuideLayout.Rows, save: false);
             _ctx.SaveGuideLayout = l => IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "GuideLayout", l == Model.GuideLayout.Columns ? "columns" : "rows");

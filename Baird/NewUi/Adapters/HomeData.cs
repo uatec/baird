@@ -317,6 +317,42 @@ namespace Baird.NewUi.Adapters
                 .ToList();
         }
 
+        /// <summary>How far a pick's start may be from the guide's for them to be one showing.</summary>
+        public static readonly TimeSpan PickSlack = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// On TV today, from Radio Times' picks (<see cref="RadioTimesPicks"/>): those on our channels that are on now or start before
+        /// the TV day ends (06:00), each programme once (its first showing not yet over), on now first, then by start. Each is the guide's
+        /// own programme where it has one at that time (so it shows as the guide does), with Radio Times' picture and description where
+        /// the guide has none; otherwise the pick as Radio Times lists it. Empty when nothing matches (the caller falls back to <see cref="TodayOnTv"/>).
+        /// </summary>
+        public static IReadOnlyList<HomeCard> TodayPicks(GuideModel guide, IReadOnlyList<RtPick> picks, DateTimeOffset now)
+        {
+            var until = RadioTimesPicks.DayStart(now).AddDays(1);
+            var tv = guide.Channels.Where(c => !c.Channel.IsRadio).ToList();
+            var ours = RadioTimesPicks.MatchChannels(picks.Select(p => p.ChannelTitle), tv.Select(c => c.Channel));
+            var schedules = tv.GroupBy(c => c.Channel.Id).ToDictionary(g => g.Key, g => g.First().Schedule);
+            return picks
+                .Where(p => p.End > now && p.Start < until && ours.ContainsKey(p.ChannelTitle))
+                .OrderBy(p => p.Start)
+                .GroupBy(p => p.Id).Select(g => g.First())
+                .Select(p =>
+                {
+                    var ch = ours[p.ChannelTitle];
+                    var held = schedules.TryGetValue(ch.Id, out var s) ? s : Array.Empty<Programme>();
+                    var prog = held.Where(x => !x.NoInfo && (x.Start - p.Start).Duration() <= PickSlack).OrderBy(x => (x.Start - p.Start).Duration()).FirstOrDefault();
+                    prog = prog == null
+                        ? new Programme($"rt:{p.Id}", ch.Id, p.Title, null, p.Description, p.Start, p.End, ImageUrl: p.ImageUrl)
+                        : prog with { ImageUrl = prog.ImageUrl ?? p.ImageUrl, Synopsis = prog.Synopsis ?? p.Description };
+                    return (Channel: ch, P: prog);
+                })
+                .Where(x => x.P.End > now)
+                .OrderBy(x => x.P.IsOnAt(now) ? 0 : 1).ThenBy(x => x.P.Start)
+                .Take(MaxToday)
+                .Select(x => TodayCard(x.Channel, x.P, now))
+                .ToList();
+        }
+
         /// <summary>A programme on Home's On TV today: its picture, and where and when ("Channel 4 · on now", "Film4 · 21:00").</summary>
         public static HomeCard TodayCard(Channel ch, Programme p, DateTimeOffset now)
         {

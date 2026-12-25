@@ -305,6 +305,8 @@ namespace Baird.NewUi
         public Action<string, DateTimeOffset> OpenGuide { get; set; } = (_, _) => { };
         /// <summary>The guide's data (shared with the guide, so a load serves both); null until the shell sets it.</summary>
         public Func<DateTimeOffset, Task<Adapters.GuideModel>>? LoadGuide { get; set; }
+        /// <summary>Radio Times' picks for the TV day on these channels (Home's On TV today); null leaves it to the guide alone. Never throws.</summary>
+        public Func<IReadOnlyList<Channel>, DateTimeOffset, Task<IReadOnlyList<Adapters.RtPick>>>? EditorsPicks { get; set; }
 
         /// <summary>The channel <paramref name="step"/> away from what plays; null (with a toast) when what plays isn't in the
         /// channel list (an internet station), so channel up/down doesn't jump to the first TV channel.</summary>

@@ -122,7 +122,8 @@ namespace Baird.NewUi.Screens
         private IReadOnlyList<HomeCard> _today = Array.Empty<HomeCard>();
 
         /// <summary>
-        /// On TV today (<see cref="HomeData.TodayOnTv"/>), after On now, from the guide's data (shared with the guide); not more often than
+        /// On TV today, after On now: Radio Times' picks (<see cref="HomeData.TodayPicks"/>), or when it has none for our channels, picked
+        /// from the guide's data (<see cref="HomeData.TodayOnTv"/>, shared with the guide); not more often than
         /// <see cref="TodayEvery"/>. An empty answer (no guide yet) keeps the row shown.
         /// </summary>
         public async Task RefreshTodayAsync()
@@ -133,9 +134,12 @@ namespace Baird.NewUi.Screens
             try
             {
                 var now = _ctx.Now();
-                var guide = load(now);
-                var watched = _ctx.Home.WatchedNamesAsync();
-                cards = HomeData.TodayOnTv(await guide, await watched, now);
+                var guide = await load(now);
+                // Radio Times' picks where it has any for our channels; otherwise picked from the guide.
+                cards = _ctx.EditorsPicks is { } picks
+                    ? HomeData.TodayPicks(guide, await picks(guide.Channels.Select(c => c.Channel).ToList(), now), now)
+                    : Array.Empty<HomeCard>();
+                if (cards.Count == 0) cards = HomeData.TodayOnTv(guide, await _ctx.Home.WatchedNamesAsync(), now);
             }
             catch (Exception ex) { Console.WriteLine($"[Home] On TV today failed: {ex.Message}"); _todayAt = DateTime.MinValue; return; }
             if (cards.Count == 0) { _todayAt = DateTime.MinValue; return; }
