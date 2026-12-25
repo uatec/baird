@@ -84,7 +84,8 @@ namespace Baird.Services.Remote
     public sealed record HomeRequest(int Id) : RemoteCommand;
 
     /// <summary>The guide as now and next: one row per channel.</summary>
-    public sealed record GuideRequest(int Id) : RemoteCommand;
+    /// <summary>The guide at a time (<paramref name="At"/>, Unix seconds; null: now), for the phone's sideways swipe through it.</summary>
+    public sealed record GuideRequest(int Id, long? At = null) : RemoteCommand;
 
     /// <summary>A channel's schedule (from now on), for a channel ref.</summary>
     public sealed record ScheduleRequest(int Id, string Ref) : RemoteCommand;
@@ -231,7 +232,9 @@ namespace Baird.Services.Remote
                     case "home":
                         return TryId(root, out var hid) ? new HomeRequest(hid) : null;
                     case "guide":
-                        return TryId(root, out var gid) ? new GuideRequest(gid) : null;
+                        return TryId(root, out var gid)
+                            ? new GuideRequest(gid, root.TryGetProperty("at", out var gat) && gat.ValueKind == JsonValueKind.Number && gat.TryGetInt64(out var at) ? at : null)
+                            : null;
                     case "schedule":
                         return TryId(root, out var scid) && TryRef(root, out var scref) ? new ScheduleRequest(scid, scref) : null;
                     case "recent":

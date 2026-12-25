@@ -54,6 +54,11 @@
     <section id="guide-view" class="view" hidden>
       <div id="guide-pane" class="pane">
         <h1>Guide</h1>
+        <div id="guide-when">
+          <button id="guide-earlier" type="button" aria-label="An hour earlier">‹</button>
+          <b id="guide-at">Now</b>
+          <button id="guide-later" type="button" aria-label="An hour later">›</button>
+        </div>
         <div id="guide-status" class="status"></div>
         <div id="guide"></div>
       </div>
@@ -92,7 +97,6 @@
           <button data-key="home">Home</button>
           <button data-key="guide">Guide</button>
           <button data-key="playpause" id="playpause" class="big" aria-label="Play or pause">⏯</button>
-          <button data-key="back">Back</button>
         </div>
 
         <div id="modes" role="tablist" aria-label="Controls">
@@ -115,6 +119,10 @@
             <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
             <button data-key="0" class="zero">0</button>
           </div>
+        </div>
+        <!-- Back at the bottom, under the thumb: the key used most after the pad. -->
+        <div class="row">
+          <button data-key="back" id="back-key" aria-label="Back">‹ Back</button>
         </div>
       </main>
     </section>

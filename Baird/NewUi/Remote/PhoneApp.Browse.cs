@@ -93,12 +93,16 @@ namespace Baird.NewUi.Remote
             if (_browse?.Guide is not { } load) { Send(link, r.Id, new Outcome(false, "The guide isn't available on the phone.")); return; }
             var now = _now();
             var guide = await load(now).ConfigureAwait(false);
+            // At a time swiped to (as far as the guide reaches), else now: what's on then, and what follows it.
+            var at = r.At is { } unix ? DateTimeOffset.FromUnixTimeSeconds(unix) : now;
+            if (at < guide.Start) at = guide.Start;
+            if (at >= guide.End) at = guide.End.AddMinutes(-1);
             var rows = new List<PhoneGuideRow>();
             foreach (var c in guide.Channels)
             {
-                var on = c.Schedule.FirstOrDefault(p => p.IsOnAt(now));
-                var next = c.Schedule.FirstOrDefault(p => p.Start >= (on?.End ?? now) && !p.NoInfo);
-                RememberProgramme(c.Channel, on);
+                var on = c.Schedule.FirstOrDefault(p => p.IsOnAt(at));
+                var next = c.Schedule.FirstOrDefault(p => p.Start >= (on?.End ?? at) && !p.NoInfo);
+                if (on != null && on.IsOnAt(now)) RememberProgramme(c.Channel, on);
                 rows.Add(new PhoneGuideRow(ChannelRef(c.Channel), c.Channel.Number, c.Channel.Name, c.Channel.LogoUrl != null,
                     on is { NoInfo: false } ? Prog(c.Channel, on, now) : null, next != null ? Prog(c.Channel, next, now) : null));
             }

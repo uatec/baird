@@ -202,6 +202,17 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task The_guide_at_a_later_time_says_what_is_on_then_with_no_progress()
+        {
+            var rig = Build();
+            var later = DateTimeOffset.UtcNow.AddMinutes(16).ToUnixTimeSeconds(); // swiped on: the weather is on then
+            await rig.App.HandleAsync(rig.Link, new GuideRequest(1, later));
+            var bbc = rig.Link.Last("guide", 1).GetProperty("channels").EnumerateArray().First();
+            Assert.Equal("Weather", bbc.GetProperty("now").GetProperty("title").GetString());
+            Assert.False(bbc.GetProperty("now").TryGetProperty("progress", out var p) && p.ValueKind == JsonValueKind.Number); // not on yet
+        }
+
+        [Fact]
         public async Task Holding_a_channel_finds_the_programme_on_it()
         {
             var rig = Build();
@@ -250,6 +261,7 @@ namespace Baird.Tests.NewUi
         {
             Assert.Equal(new HomeRequest(3), RemoteProtocol.Parse("""{"t":"home","id":3}"""));
             Assert.Equal(new GuideRequest(4), RemoteProtocol.Parse("""{"t":"guide","id":4}"""));
+            Assert.Equal(new GuideRequest(4, 1767225600), RemoteProtocol.Parse("""{"t":"guide","id":4,"at":1767225600}"""));
             Assert.Equal(new ScheduleRequest(5, "abc"), RemoteProtocol.Parse("""{"t":"schedule","id":5,"ref":"abc"}"""));
             Assert.Equal(new RecentRequest(6), RemoteProtocol.Parse("""{"t":"recent","id":6}"""));
             Assert.Equal(new RememberCommand("bluey"), RemoteProtocol.Parse("""{"t":"remember","q":" bluey "}"""));

@@ -168,7 +168,7 @@ h1 { font-size: 24px; margin: 4px 2px 10px; }
 
 /* ---- Remote ------------------------------------------------------------------------------------------------------ */
 /* What plays at the top (tap: Now playing), the keys you need least next, then the ones you use with the pad, and the pad
-   itself at the bottom where the thumb rests, so reaching for it never crosses another key. */
+   itself at the bottom where the thumb rests, with Back under it (the key used most after the pad), so neither is a stretch. */
 #remote {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
   padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left));
@@ -236,6 +236,7 @@ h1 { font-size: 24px; margin: 4px 2px 10px; }
 }
 #remote .row.small button { padding: 10px 0; font-size: 13px; border-radius: 12px; color: #c8c8d0; }
 #remote button.big { font-size: 19px; }
+#remote #back-key { padding: 18px 0; font-size: 18px; font-weight: 600; background: #26262c; }
 #remote button.pressed { background: #3a3a42; }
 #remote #digits button { font-size: 24px; font-variant-numeric: tabular-nums; }
 body.tab-remote #np-strip { display: none !important; }
@@ -343,6 +344,23 @@ body.np-open #toast { bottom: calc(24px + env(safe-area-inset-bottom)); }
 .tile .art.square img { padding: 14px; }
 
 /* ---- Guide ------------------------------------------------------------------------------------------------------- */
+#guide-when {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 0 -4px 4px; padding: 6px 4px;
+  background: #0a0a0c;
+}
+#guide-when b { flex: 1; text-align: center; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#guide-when button {
+  width: 48px; height: 40px; border: 0; border-radius: 12px; background: #1d1d22; color: #f4f4f6; font-size: 22px;
+  touch-action: manipulation;
+}
+#guide-when button:disabled { opacity: .3; }
+#guide { touch-action: pan-y; }
+#guide.slide-later { animation: guide-later .22s ease-out; }
+#guide.slide-earlier { animation: guide-earlier .22s ease-out; }
+@keyframes guide-later { from { transform: translateX(40px); opacity: .3; } }
+@keyframes guide-earlier { from { transform: translateX(-40px); opacity: .3; } }
+.ch.playing { background: #16161c; box-shadow: inset 3px 0 0 #ff3b30; }
+.ch.playing .num { color: #ff6b62; }
 .ch { display: flex; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid #18181c; }
 .ch:active { background: #141418; }
 .ch .meta { flex: 1; min-width: 0; }

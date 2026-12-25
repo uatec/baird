@@ -114,7 +114,7 @@
     try { localStorage.setItem("bairdTab", name); } catch (_) {}
     renderStrip();
     if (name === "home") loadHome();
-    if (name === "guide") loadGuide(false);
+    if (name === "guide") { guide.offset = 0; guide.jump = true; loadGuide(false); } // opens on now, at the channel that's playing
     if (name === "search" && !search.query) loadRecent();
     if (name === "settings") loadSettings(true);
     stopSettingsPoll();
@@ -1853,35 +1853,92 @@
   swipesBack(spacePane, () => spaces.length > 0 && !page && !np);
 
   // ==== Guide =======================================================================================================
-  // Now & next: one row per channel. Tap watches it; ⋯ (or holding the row) offers its programme's page and its schedule.
+  // What's on and next: one row per channel, at now or an hour swiped to (sideways, or ‹ ›), a whole hour at a time as on the
+  // TV. It opens on now, scrolled to the channel that's playing. Tap watches a channel; ⋯ (or holding the row) offers its
+  // programme's page and its schedule.
   const GUIDE_FRESH_MS = 60000;
-  const guide = { id: 0, channels: null, at: 0, error: "" };
+  const GUIDE_BACK_H = 24, GUIDE_AHEAD_H = 47;
+  const guide = { id: 0, channels: null, at: 0, error: "", offset: 0, asked: 0, shown: 0, jump: false };
+  /** The time an hour offset stands for (Unix seconds): null for now; else whole hours, +1 the next, −1 the start of this one. */
+  function guideTime(offset) {
+    if (!offset) return null;
+    const h = new Date(); h.setMinutes(0, 0, 0);
+    return Math.floor(h.getTime() / 1000) + (offset > 0 ? offset : offset + 1) * 3600;
+  }
+  function guideLabel(offset) {
+    const at = guideTime(offset);
+    if (at == null) return "Now";
+    const d = new Date(at * 1000), today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - today.getTime()) / 86400000);
+    const day = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short" });
+    return day + " " + String(d.getHours()).padStart(2, "0") + ":00";
+  }
   function loadGuide(force) {
-    if (!force && guide.channels && Date.now() - guide.at < GUIDE_FRESH_MS) return;
-    guide.id = request({ t: "guide" }, { kind: "guide" }, true);
+    if (!force && guide.channels && guide.shown === guide.offset && Date.now() - guide.at < GUIDE_FRESH_MS) { renderGuide(); return; }
+    const msg = { t: "guide" }, at = guideTime(guide.offset);
+    if (at != null) msg.at = at;
+    guide.asked = guide.offset;
+    guide.id = request(msg, { kind: "guide" }, true);
     if (!guide.id && !guide.channels) guide.error = "Not connected to Baird — reconnecting…";
     renderGuide();
   }
+  /** Move the guide's time by whole hours (a swipe or ‹ ›); the list keeps its place, only the time changes. */
+  function stepGuide(hours) {
+    const next = Math.max(-GUIDE_BACK_H, Math.min(GUIDE_AHEAD_H, guide.offset + hours));
+    if (next === guide.offset) return;
+    guide.offset = next;
+    const list = $("guide");
+    list.classList.remove("slide-later", "slide-earlier");
+    void list.offsetWidth; // restart the slide
+    list.classList.add(hours > 0 ? "slide-later" : "slide-earlier");
+    loadGuide(true);
+  }
+  $("guide-earlier").addEventListener("click", () => stepGuide(-1));
+  $("guide-later").addEventListener("click", () => stepGuide(1));
+  (function swipeThroughTime() {
+    const pane = $("guide-pane");
+    let start = null;
+    pane.addEventListener("touchstart", e => {
+      guide.jump = false; // moving the list themselves: leave it where they put it
+      start = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    }, { passive: true });
+    pane.addEventListener("touchend", e => {
+      if (!start || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
+      start = null;
+      // Sideways, plainly: left is later (the time moves on, as the TV's guide scrolls), right is earlier.
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) stepGuide(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  })();
   function onGuide(m) {
     requests.delete(m.id);
     if (m.id !== guide.id) return;
     guide.channels = m.channels || [];
+    guide.shown = guide.asked;
     guide.at = Date.now();
     guide.error = "";
     renderGuide();
   }
   function renderGuide() {
     const root = $("guide");
+    $("guide-at").textContent = guideLabel(guide.offset) + (guide.shown !== guide.offset ? " …" : "");
+    $("guide-earlier").disabled = guide.offset <= -GUIDE_BACK_H;
+    $("guide-later").disabled = guide.offset >= GUIDE_AHEAD_H;
     $("guide-status").textContent = guide.channels ? "" : guide.error || "Loading the guide…";
     root.replaceChildren();
     if (!guide.channels) return;
+    const later = guide.shown !== 0;
+    const playing = tv.nowPlaying && tv.nowPlaying.kind === "live" ? tv.nowPlaying.ref : null;
+    let playingRow = null;
     for (const c of guide.channels) {
       const item = { ref: c.ref, kind: "channel", title: c.name, sub: c.number + " " + c.name, now: true };
       const row = el("div", "ch");
+      if (c.ref === playing) { row.classList.add("playing"); playingRow = row; }
       row.appendChild(art("square", c.ref, c.art, initials(c.name)));
       const meta = el("div", "meta");
-      meta.appendChild(el("span", "num", c.number + "  " + c.name));
+      meta.appendChild(el("span", "num", c.number + "  " + c.name + (c.ref === playing ? "  · Playing" : "")));
       meta.appendChild(el("b", null, c.now ? c.now.title : "No programme information"));
+      if (later && c.now) meta.appendChild(el("span", null, c.now.time)); // a time swiped to: when it's on
       if (c.now && c.now.progress != null) {
         const prog = el("div", "prog"), fill = el("i");
         fill.style.width = Math.min(Math.max(c.now.progress, 0), 1) * 100 + "%";
@@ -1900,6 +1957,12 @@
       root.appendChild(row);
     }
     if (!guide.channels.length) root.appendChild(el("p", "empty", "No channels in the guide."));
+    // Opening the tab: straight to the channel that's playing.
+    // (Kept until it's known what's playing, unless the viewer has started moving the list themselves.)
+    if (guide.jump && guide.shown === 0 && playingRow) {
+      guide.jump = false;
+      playingRow.scrollIntoView({ block: "center" });
+    }
   }
 
   // ==== Settings ====================================================================================================
@@ -2439,6 +2502,7 @@
     title.classList.toggle("none", !m.title);
     $("subtitle").textContent = m.subtitle || "";
     tv = { title: m.title || null, paused: !!m.paused, bar: m.bar || null, nowPlaying: m.nowPlaying || null };
+    if (guide.jump && !$("guide-view").hidden) renderGuide(); // now it's known what's playing: the guide can go to it
     if (np && np.starting && np.starting.reconnected) { clearTimeout(np.startTimer); np.starting = null; }
     $("playpause").textContent = !tv.bar ? "⏯" : ppText();
     $("playpause").disabled = connecting();
