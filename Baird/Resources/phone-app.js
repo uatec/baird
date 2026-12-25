@@ -451,7 +451,7 @@
   const DEBOUNCE_MS = 350;
   const field = $("search-field"), resultsPane = $("results-pane"), showPane = $("show-pane");
   /** The search on screen: its id (the latest sent), query, last results, whether they're final, and a failure to show. */
-  const search = { id: 0, query: "", results: null, done: true, error: "", timer: 0 };
+  const search = { id: 0, query: "", results: null, done: true, error: "", timer: 0, tab: "main" };
 
   field.addEventListener("input", () => {
     $("search-clear").hidden = !field.value;
@@ -524,6 +524,7 @@
   function runSearch(again) {
     const q = field.value.trim().slice(0, 200);
     if (!again && q === search.query && search.id) return;
+    if (q !== search.query) search.tab = "main"; // a new search starts on TV and films
     search.query = q;
     search.error = "";
     if (!q) {
@@ -556,7 +557,10 @@
     else s.textContent = "";
   }
 
-  /** The results so far, grouped as the TV groups them: Live · On demand · On TV · YouTube. */
+  /**
+   * The results so far, grouped as the TV groups them: Live · On demand · On TV. YouTube is never among them: it has a tab of
+   * its own (TV and films · YouTube), shown when it found something, and the one shown when nothing else did.
+   */
   function renderResults() {
     const list = $("results");
     list.replaceChildren();
@@ -564,7 +568,23 @@
     renderRecent();
     const r = search.results;
     if (!r || !search.query) return;
-    const groups = [["Live", r.live || []], ["On demand", r.onDemand || []], ["On TV", r.onTv || []], ["YouTube", r.youTube || []]];
+    const main = [["Live", r.live || []], ["On demand", r.onDemand || []], ["On TV", r.onTv || []]];
+    const youTube = r.youTube || [];
+    const hasMain = main.some(([, items]) => items.length > 0);
+    const tab = !youTube.length ? "main" : !hasMain ? "youtube" : search.tab;
+    if (youTube.length) {
+      const tabs = el("div", "res-tabs");
+      const add = (key, label) => {
+        const b = el("button", "res-tab" + (key === tab ? " on" : ""), label);
+        b.type = "button";
+        b.addEventListener("click", () => { search.tab = key; renderResults(); });
+        tabs.appendChild(b);
+      };
+      if (hasMain) add("main", "TV and films");
+      add("youtube", "YouTube");
+      list.appendChild(tabs);
+    }
+    const groups = tab === "youtube" ? [["Found on YouTube", youTube]] : main;
     let any = false;
     for (const [name, items] of groups) {
       if (!items.length) continue;

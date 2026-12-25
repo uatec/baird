@@ -267,15 +267,15 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>
         /// The film or series a programme on air is, found by its name in the library, on the streaming services and in Seerr
-        /// (the guide doesn't say which it is). An entry with an episode title is an episode of a series, so a series wins; else
+        /// (the guide doesn't say which it is; never on YouTube). An entry with an episode title is an episode of a series, so a series wins; else
         /// the best match. Null when nothing has that name.
         /// </summary>
         public async Task<CatalogueTitle?> FindProgrammeAsync(Programme programme, IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct = default)
         {
             var results = await SearchAsync(programme.Title, channels, now, null, ct).ConfigureAwait(false);
             var wanted = SearchRelevance.Normalize(programme.Title);
-            // Best match first; a title only YouTube has comes after one a service has.
-            var same = results.OnDemand.Concat(results.YouTube).Where(h => h.Title != null).Select(h => h.Title!)
+            // Best match first. Never a title only YouTube has: anyone can upload under a programme's name (OnYouTube).
+            var same = results.OnDemand.Where(h => h.Title != null).Select(h => h.Title!)
                 .Where(t => t.Kind != TitleKind.Episode && SearchRelevance.Normalize(t.Name) == wanted)
                 .ToList();
             return (string.IsNullOrWhiteSpace(programme.Subtitle) ? null : same.FirstOrDefault(t => t.Kind == TitleKind.Series)) ?? same.FirstOrDefault();

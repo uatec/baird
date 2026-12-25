@@ -115,8 +115,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Alien", s.ResultRows[0][0].Title!.Name);
         }
 
-        [AvaloniaFact]
-        public void Results_are_live_on_demand_on_tv_then_youtube()
+        private static (SearchScreen S, SearchResults R) TabsRig(bool withMain = true)
         {
             var rig = Build();
             var s = new SearchScreen(rig.Ctx);
@@ -127,10 +126,60 @@ namespace Baird.Tests.NewUi
             var video = new SearchHit(HitKind.Title, C("y", "Video"), new CatalogueTitle("y", TitleKind.Film, "Video", null, null, null, new[] { new TitleSource("YouTube", "y", PlayVia.Mpv) }));
             var channel = new SearchHit(HitKind.Channel, C("c", "BBC One"));
             var listing = new SearchHit(HitKind.Listing, C("l", "Film"));
-            s.Show(new SearchResults("x", new[] { channel }, new[] { title }, new[] { listing }, new[] { video }, Array.Empty<string>()));
-            Assert.Equal(new[] { "Live", "On demand", "On TV", "YouTube" }, s.SectionTitles);
-            Assert.Equal(new[] { "c", "t", "l", "y" }, s.ResultRows.Select(r => r[0].Card.Id));
-            Assert.Equal(4, s.ResultRows.Sum(r => r.Count)); // no Top result: nothing is shown twice or lifted out
+            var r = withMain
+                ? new SearchResults("x", new[] { channel }, new[] { title }, new[] { listing }, new[] { video }, Array.Empty<string>())
+                : new SearchResults("x", Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), new[] { video }, Array.Empty<string>());
+            s.Show(r);
+            return (s, r);
+        }
+
+        private static IEnumerable<string> Shown(SearchScreen s) => s.ResultRows.SelectMany(r => r).Select(h => h.Card.Id);
+
+        [AvaloniaFact]
+        public void Results_are_live_on_demand_then_on_tv_and_youtube_is_never_among_them()
+        {
+            var (s, _) = TabsRig();
+            Assert.Equal(SearchScreen.ResultsTab.Main, s.Tab);
+            Assert.Equal(new[] { "Live", "On demand", "On TV" }, s.SectionTitles);
+            Assert.Equal(new[] { "tab:main", "tab:youtube", "c", "t", "l" }, Shown(s)); // the tabs, then each once; no Top result
+            Assert.DoesNotContain("y", Shown(s));
+        }
+
+        [AvaloniaFact]
+        public void YouTube_has_a_tab_of_its_own_with_nothing_else_on_it()
+        {
+            var (s, _) = TabsRig();
+            ToResults(s);                       // the first result, below the tabs
+            Assert.Equal("c", ((Card)s.LitElement!).Data.Id);
+            s.OnAction(UiAction.Up, false);     // up to the tabs: TV and films is lit
+            Assert.Equal(SearchScreen.ResultsTab.Main, s.Tab);
+            s.OnAction(UiAction.Right, false);  // along to YouTube: lit is shown
+            Assert.Equal(SearchScreen.ResultsTab.YouTube, s.Tab);
+            Assert.Equal(new[] { "Found on YouTube" }, s.SectionTitles);
+            Assert.Equal(new[] { "tab:main", "tab:youtube", "y" }, Shown(s));
+            s.OnAction(UiAction.Left, false); // back to TV and films
+            Assert.Equal(SearchScreen.ResultsTab.Main, s.Tab);
+            Assert.DoesNotContain("y", Shown(s));
+        }
+
+        [AvaloniaFact]
+        public void With_only_youtube_found_its_tab_is_the_one_shown()
+        {
+            var (s, _) = TabsRig(withMain: false);
+            Assert.Equal(SearchScreen.ResultsTab.YouTube, s.Tab);
+            Assert.Equal(new[] { "tab:youtube", "y" }, Shown(s));
+        }
+
+        [AvaloniaFact]
+        public void Without_youtube_results_there_are_no_tabs()
+        {
+            var rig = Build();
+            var s = new SearchScreen(rig.Ctx);
+            Show(s.View);
+            TypeLetter(s, 'x');
+            var title = new CatalogueTitle("t", TitleKind.Film, "Film", null, null, null, Array.Empty<TitleSource>());
+            s.Show(new SearchResults("x", Array.Empty<SearchHit>(), new[] { new SearchHit(HitKind.Title, CatalogueSearch.CardOf(title), title) }, Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<string>()));
+            Assert.Equal(new[] { "t" }, Shown(s));
         }
 
         /// <summary>Results as a search for "x" would give them: a title on Disney+ and Jellyfin (Jellyfin's copy first), one on
