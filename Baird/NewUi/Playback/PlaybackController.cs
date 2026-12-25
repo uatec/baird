@@ -238,6 +238,9 @@ namespace Baird.NewUi.Playback
                     Console.WriteLine($"[Playback] {Current?.Title}: {reason}");
                     Changed?.Invoke();
                 });
+            // A browser engine handed its title to mpv (a clear Tubi stream): it loads as any mpv stream does, under the load timeout.
+            if (engine is EngineRouter handing)
+                handing.HandedOff += (_, _) => _post(() => { if (!OnSonos && IsLoading && Current != null) ArmLoadTimer(); });
             // While the Sonos plays, mpv is stopped: what it says (it ended, it paused) is not about what is playing.
             _engine.FileLoaded += (_, _) => _post(() => { if (OnSonos) return; _seekTarget = null; OnLoaded(); });
             _engine.StreamEnded += (_, _) => _post(() => { if (!OnSonos) OnEnded(); });

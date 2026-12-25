@@ -56,7 +56,9 @@ namespace Baird.Tests.NewUi
             Assert.Equal(HeroStyle.FullWidth, c4.Hero);
             Assert.Equal(OpeningStyle.Channel4Blocks, c4.Opening);
             Assert.Equal(OpeningStyle.PrimeArcs, ProviderSkins.For(Providers.ByKey("prime")!).Opening);
-            Assert.All(Providers.All, p => Assert.NotEqual(OpeningStyle.LogoFade, ProviderSkins.For(p).Opening)); // each its own
+            // Each its own, but Tubi's: none was designed for it, so it has the plain wordmark fade.
+            Assert.All(Providers.All.Where(p => p.Key != "tubi"), p => Assert.NotEqual(OpeningStyle.LogoFade, ProviderSkins.For(p).Opening));
+            Assert.Equal(OpeningStyle.LogoFade, ProviderSkins.For(Providers.ByKey("tubi")!).Opening);
             Assert.Equal("Top 10 in the UK", ProviderSkins.For(Providers.ByKey("prime")!).RowNames[ProviderRowKind.Top10]);
             Assert.Equal("Live now", ProviderSkins.For(Providers.ByKey("itvx")!).RowNames[ProviderRowKind.LiveChannels]);
         }

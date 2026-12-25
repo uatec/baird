@@ -10,7 +10,7 @@ namespace Baird.NewUi.Playback
 {
     /// <summary>
     /// One engine for the playback controller: plays each URL in mpv, or in the browser engine (Netflix, Disney+, ITVX,
-    /// Channel 4) whose CanPlay accepts it. Only the active engine's events come through; switching stops the previous one.
+    /// Channel 4, Tubi) whose CanPlay accepts it; an engine may hand its title back to mpv (<see cref="IHandoffEngine"/>). Only the active engine's events come through; switching stops the previous one.
     /// </summary>
     public sealed class EngineRouter : IPlaybackEngine
     {
@@ -31,6 +31,8 @@ namespace Baird.NewUi.Playback
         public event EventHandler<string>? Failed;
         /// <summary>A prompt ("Skip intro") or a code request appeared, changed or went away.</summary>
         public event EventHandler? QuestionChanged;
+        /// <summary>A browser engine handed its title to mpv (Tubi's clear streams): mpv now plays it, and loads like any mpv stream.</summary>
+        public event EventHandler? HandedOff;
 
         public EngineRouter(IPlaybackEngine mpv, IEnumerable<IBrowserPlaybackEngine> browsers)
         {
@@ -50,6 +52,14 @@ namespace Baird.NewUi.Playback
                 b.StatusChanged += (_, a) => { if (Active == e) StatusChanged?.Invoke(this, a); };
                 b.Failed += (_, reason) => { if (Active == e) Failed?.Invoke(this, reason); };
             }
+            if (e is IHandoffEngine h) h.HandedOff += (_, handoff) =>
+            {
+                if (Active != e) return; // the viewer has moved on since
+                Console.WriteLine("[EngineRouter] Switching to mpv (handed off).");
+                Active = _mpv;
+                _mpv.Play(handoff.Url, handoff.StartSeconds);
+                HandedOff?.Invoke(this, EventArgs.Empty);
+            };
             if (e is IPromptingEngine p) p.PromptChanged += (_, a) => { if (Active == e) QuestionChanged?.Invoke(this, a); };
             if (e is ICodeEntryEngine c) c.CodeRequestChanged += (_, a) => { if (Active == e) QuestionChanged?.Invoke(this, a); };
         }

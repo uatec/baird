@@ -90,6 +90,7 @@ namespace Baird.Services.Cast
             if (DisneySearchParser.IsDisneyUrl(url)) return new CastLink(url, "Disney+");
             if (ItvxCatalogue.IsItvxUrl(url)) return new CastLink(url, "ITVX");
             if (Channel4Catalogue.IsChannel4Url(url)) return new CastLink(url, "Channel 4");
+            if (TubiCatalogue.IsTubiUrl(url)) return new CastLink(url, "Tubi");
             return null;
         }
 

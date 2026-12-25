@@ -44,6 +44,70 @@ namespace Baird.Tests.NewUi
             void Unused() { StreamEnded?.Invoke(this, EventArgs.Empty); PauseStateChanged?.Invoke(this, true); DurationChanged?.Invoke(this, 0); }
         }
 
+        /// <summary>A browser engine that hands its title to mpv (as Tubi's does for a clear stream).</summary>
+        internal sealed class HandingBrowser : IBrowserPlaybackEngine, IHandoffEngine
+        {
+            public string Name => "Tubi";
+            public bool CanPlay(string? url) => url?.StartsWith("https://tubitv.com/") == true;
+            public string StatusText => "";
+            public PlaybackState State => PlaybackState.Idle;
+            public double TimePositionSeconds => 0;
+            public double DurationSeconds => 0;
+            public event EventHandler? StatusChanged { add { } remove { } }
+            public event EventHandler<string>? Failed { add { } remove { } }
+            public event EventHandler? FileLoaded { add { } remove { } }
+            public event EventHandler? StreamEnded { add { } remove { } }
+            public event EventHandler<bool>? PauseStateChanged { add { } remove { } }
+            public event EventHandler<double>? DurationChanged { add { } remove { } }
+            public event EventHandler<Handoff>? HandedOff;
+            public string? Playing;
+            public void Play(string url, double? s = null) => Playing = url;
+            public void Hand(string url, double? start) => HandedOff?.Invoke(this, new Handoff(url, start));
+            public void Pause() { }
+            public void Resume() { }
+            public void Seek(double s) { }
+            public void SeekRelative(double s) { }
+            public void SetSubtitle(bool e) { }
+            public void Stop() { }
+        }
+
+        [Fact]
+        public void A_title_handed_back_plays_in_mpv_from_where_it_was_asked_and_mpvs_events_come_through()
+        {
+            var mpv = new PlaybackControllerTests.FakeEngine();
+            var tubi = new HandingBrowser();
+            var r = new EngineRouter(mpv, new IBrowserPlaybackEngine[] { tubi });
+            var handed = 0; var loaded = 0;
+            r.HandedOff += (_, _) => handed++;
+            r.FileLoaded += (_, _) => loaded++;
+
+            r.Play("https://tubitv.com/movies/1", 90);
+            Assert.Same(tubi, r.ActiveBrowser);
+            tubi.Hand("https://tubitv.com/movies/1", 90);
+
+            Assert.Null(r.ActiveBrowser);
+            Assert.Equal(("https://tubitv.com/movies/1", (double?)90), (mpv.Plays.Single().Url, mpv.Plays.Single().Start));
+            Assert.Equal(1, handed);
+            mpv.Loaded();
+            Assert.Equal(1, loaded);
+        }
+
+        [Fact]
+        public void A_handoff_after_the_viewer_moved_on_is_ignored()
+        {
+            var mpv = new PlaybackControllerTests.FakeEngine();
+            var tubi = new HandingBrowser();
+            var nf = new FakeBrowser("Netflix", "https://www.netflix.com/");
+            var r = new EngineRouter(mpv, new IBrowserPlaybackEngine[] { tubi, nf });
+            r.Play("https://tubitv.com/movies/1");
+            r.Play("https://www.netflix.com/watch/1");
+
+            tubi.Hand("https://tubitv.com/movies/1", null);
+
+            Assert.Same(nf, r.ActiveBrowser);
+            Assert.Empty(mpv.Plays);
+        }
+
         private static (EngineRouter R, PlaybackControllerTests.FakeEngine Mpv, FakeBrowser Netflix) Build()
         {
             var mpv = new PlaybackControllerTests.FakeEngine();

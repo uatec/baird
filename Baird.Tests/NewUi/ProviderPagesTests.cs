@@ -45,15 +45,15 @@ namespace Baird.Tests.NewUi
         {
             var (home, _) = await Shown(FullSeerr());
             await Wait(300);
-            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }.Concat(Providers.All.Select(p => $"Popular on {p.Name}")), home.CurrentRows().Select(r => r.Title));
+            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }.Concat(Providers.All.Where(p => p.TmdbId != Providers.NoTmdb).Select(p => $"Popular on {p.Name}")), home.CurrentRows().Select(r => r.Title));
         }
 
         [AvaloniaFact]
-        public async Task Providers_row_has_the_six_in_order()
+        public async Task Providers_row_has_the_seven_in_order()
         {
             var (home, _) = await Shown(FullSeerr());
             var row = home.CurrentRows().Single(r => r.Title == "Apps");
-            Assert.Equal(new[] { "provider:netflix", "provider:disney", "provider:iplayer", "provider:itvx", "provider:channel4", "provider:prime" }, row.Cards.Select(c => c.Id));
+            Assert.Equal(new[] { "provider:netflix", "provider:disney", "provider:iplayer", "provider:itvx", "provider:channel4", "provider:prime", "provider:tubi" }, row.Cards.Select(c => c.Id));
             Assert.Equal(CardShape.Circle, row.Shape);
             Assert.Equal("Apps", row.Eyebrow);
         }
@@ -68,7 +68,7 @@ namespace Baird.Tests.NewUi
             var home = new HomeScreen(ctx);
             await home.LoadAsync();
             Dispatcher.UIThread.RunJobs();
-            Assert.Contains(home.CurrentRows(), r => r.Title == "Apps" && r.Cards.Count == 6);
+            Assert.Contains(home.CurrentRows(), r => r.Title == "Apps" && r.Cards.Count == Providers.All.Count);
         }
 
         [AvaloniaFact]

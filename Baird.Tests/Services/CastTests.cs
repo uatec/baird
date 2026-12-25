@@ -29,6 +29,17 @@ namespace Baird.Tests.Services
             Assert.Equal(TimeSpan.FromSeconds(seconds), CastLinks.Resolve(shared)!.Start);
 
         [Theory]
+        [InlineData("https://tubitv.com/movies/580545/priest?utm_source=share", "https://tubitv.com/movies/580545/priest")]
+        [InlineData("https://tubitv.com/tv-shows/200435877", "https://tubitv.com/tv-shows/200435877")]
+        public void Tubi_film_and_episode_links_play_as_they_are(string shared, string expected)
+        {
+            var link = CastLinks.Resolve(shared)!;
+            Assert.Equal(expected, link.PlayUrl);
+            Assert.Equal("Tubi", link.Service);
+            Assert.Equal("Tubi", CastTitles.Fallback(link));
+        }
+
+        [Theory]
         [InlineData("https://www.netflix.com/title/80057281?s=i&trkid=1&vlang=en", "https://www.netflix.com/watch/80057281")]
         [InlineData("https://www.netflix.com/gb/title/80057281", "https://www.netflix.com/watch/80057281")]
         [InlineData("https://www.netflix.com/watch/80057281?trackId=1", "https://www.netflix.com/watch/80057281")]

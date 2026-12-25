@@ -43,6 +43,7 @@ namespace Baird.NewUi.Adapters
             "Jellyfin" => 0,
             "BBC iPlayer" => 1,
             "YouTube" => 3,
+            "Tubi" => 5, // free with adverts, and its DRM titles play in the browser: after every other copy
             _ => HomeData.ViaOf(service) == PlayVia.Browser ? 4 : 2,
         };
 

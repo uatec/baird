@@ -28,7 +28,7 @@ namespace Baird.Services.Cast
         internal static string Fallback(CastLink link) => link.Service switch
         {
             "YouTube" => "YouTube video",
-            "Netflix" or "Disney+" or "ITVX" or "Channel 4" or "BBC iPlayer" => link.Service,
+            "Netflix" or "Disney+" or "ITVX" or "Channel 4" or "BBC iPlayer" or "Tubi" => link.Service,
             var host => $"Video from {host}",
         };
 

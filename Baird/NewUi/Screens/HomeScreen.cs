@@ -166,14 +166,14 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// What's popular on each provider, a row each after Discover (<see cref="HomeData.ServiceRowTitle"/>). Each is its own Seerr
-        /// question (cached by the data layer, shared with the provider's own page), so the rows join Home as they answer.
+        /// question (Tubi's is its own Featured row), cached by the data layer and shared with the provider's own page, so the rows join Home as they answer.
         /// </summary>
         public async Task RefreshServiceRowsAsync()
         {
             if (DateTime.UtcNow - _servicesAt < ServiceRowsEvery) return;
             _servicesAt = DateTime.UtcNow;
             IReadOnlyList<HomeCard>[] all;
-            try { all = await Task.WhenAll(Providers.All.Select(p => _ctx.Home.ServiceTrendingAsync(p.TmdbId))); }
+            try { all = await Task.WhenAll(Providers.All.Select(p => _ctx.Home.ServiceRowAsync(p))); }
             catch (Exception ex) { Console.WriteLine($"[Home] Providers' rows failed: {ex.Message}"); return; }
             void Apply()
             {

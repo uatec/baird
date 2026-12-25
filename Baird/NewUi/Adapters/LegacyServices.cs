@@ -9,7 +9,7 @@ namespace Baird.NewUi.Adapters
 {
     /// <summary>
     /// Constructs the existing services for the new UI (as MainView does for the classic one, minus everything UI),
-    /// including the shared browser behind Baird that plays Netflix, Disney+, ITVX and Channel 4.
+    /// including the shared browser behind Baird that plays Netflix, Disney+, ITVX, Channel 4 and Tubi's DRM titles.
     /// </summary>
     public sealed class LegacyServices
     {
@@ -25,6 +25,8 @@ namespace Baird.NewUi.Adapters
         public DisneyService? Disney { get; }
         public ItvxService Itvx { get; }
         public Channel4Service Channel4 { get; }
+        /// <summary>Tubi: its catalogue (plain HTTP, no account) and the browser side of its DRM titles.</summary>
+        public TubiService Tubi { get; }
         /// <summary>The shared browser behind Baird (for keeping it there).</summary>
         public ICdpBrowserService Browser { get; }
         public ICecService Cec { get; }
@@ -75,6 +77,12 @@ namespace Baird.NewUi.Adapters
             itvx.Log += m => Console.WriteLine($"[ItvxService] {m}");
             providers.Add(new ItvxProvider(itvx.Catalogue, itvx));
             engines.Add(new ItvxPlaybackEngine(itvx) { SkipAdverts = !string.Equals(config["Baird:ItvxSkipAdverts"], "false", StringComparison.OrdinalIgnoreCase) });
+
+            // Tubi needs no account: always on. Clear titles go back to mpv; only DRM ones use the shared browser.
+            var tubi = Tubi = new TubiService(netflix.Hub, new TubiCatalogue());
+            tubi.Log += m => Console.WriteLine($"[TubiService] {m}");
+            providers.Add(new TubiProvider(tubi.Catalogue));
+            engines.Add(new TubiPlaybackEngine(tubi) { SkipAdverts = !string.Equals(config["Baird:TubiSkipAdverts"], "false", StringComparison.OrdinalIgnoreCase) });
 
             BrowserEngines = engines;
             Data = new DataService(providers, new JsonHistoryService(), new JsonWatchlistService(), new MediaItemCache(), new JsonMediaDataCache());

@@ -53,7 +53,7 @@ namespace Baird.NewUi.Adapters
 
         public static PlayVia ViaOf(string source) =>
             source.StartsWith("Netflix", StringComparison.OrdinalIgnoreCase) || source.StartsWith("Disney", StringComparison.OrdinalIgnoreCase)
-            || source == ItvxProvider.SourceName || source == Channel4Provider.SourceName ? PlayVia.Browser : PlayVia.Mpv;
+            || source == ItvxProvider.SourceName || source == Channel4Provider.SourceName ? PlayVia.Browser : PlayVia.Mpv; // Tubi: mpv, unless its engine finds DRM
 
         /// <summary>"S4 E2 · The Griffin Incident" when the provider says which episode it is, else the episode's title.</summary>
         private static string EpisodeLine(MediaItemViewModel m)
@@ -395,6 +395,21 @@ namespace Baird.NewUi.Adapters
         /// </summary>
         public static string ServiceRowTitle(Provider p) => $"Popular on {p.Name}";
 
+        /// <summary>
+        /// A provider's row on Home: Seerr's trending for it, or, for a provider with rows of its own (<see cref="Providers.NoTmdb"/>, Tubi),
+        /// what <see cref="OwnPopular"/> gives (nothing when unset or when it fails).
+        /// </summary>
+        public async Task<IReadOnlyList<HomeCard>> ServiceRowAsync(Provider p)
+        {
+            if (p.TmdbId != Providers.NoTmdb) return await ServiceTrendingAsync(p.TmdbId).ConfigureAwait(false);
+            if (OwnPopular is not { } own) return Array.Empty<HomeCard>();
+            try { return await own(p).ConfigureAwait(false); }
+            catch (Exception ex) { Console.WriteLine($"[HomeData] Popular on {p.Name} failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
+        }
+
+        /// <summary>What's popular on a provider with rows of its own (set by the shell: Tubi's from <see cref="TubiRowSource"/>).</summary>
+        public Func<Provider, Task<IReadOnlyList<HomeCard>>>? OwnPopular { get; set; }
+
         /// <summary>The provider whose Home row this is (<see cref="ServiceRowTitle"/>); null for any other row.</summary>
         public static Provider? ServiceOfRow(string? row) => row == null ? null : Providers.All.FirstOrDefault(p => ServiceRowTitle(p) == row);
 
@@ -463,7 +478,7 @@ namespace Baird.NewUi.Adapters
         /// <summary>The cached pair while fresh; else one ask of Seerr (films and series), shared by everyone asking meanwhile.</summary>
         private Task<ServiceTrending> ServiceTrendingPairAsync(int providerId)
         {
-            if (_seerr == null) return Task.FromResult(ServiceTrending.None);
+            if (_seerr == null || providerId == Providers.NoTmdb) return Task.FromResult(ServiceTrending.None);
             if (_service.TryGetValue(providerId, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Trending);
             lock (_serviceLoading)
             {

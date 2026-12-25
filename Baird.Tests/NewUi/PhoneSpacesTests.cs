@@ -80,12 +80,12 @@ namespace Baird.Tests.NewUi
         private static List<string> Titles(JsonElement space) => space.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("title").GetString()!).ToList();
 
         [Fact]
-        public async Task Home_lists_the_six_apps_in_order()
+        public async Task Home_lists_the_seven_apps_in_order()
         {
             var rig = Build();
             await rig.App.HandleAsync(rig.Link, new HomeRequest(1));
             var apps = rig.Link.Last("home", 1).GetProperty("apps").EnumerateArray().ToList();
-            Assert.Equal(new[] { "netflix", "disney", "iplayer", "itvx", "channel4", "prime" }, apps.Select(a => a.GetProperty("key").GetString()));
+            Assert.Equal(new[] { "netflix", "disney", "iplayer", "itvx", "channel4", "prime", "tubi" }, apps.Select(a => a.GetProperty("key").GetString()));
             Assert.Equal("Disney+", apps[1].GetProperty("name").GetString());
             Assert.Equal("provider/disney/logo.png", apps[1].GetProperty("logo").GetString());
         }

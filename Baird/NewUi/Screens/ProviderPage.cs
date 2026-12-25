@@ -529,7 +529,8 @@ namespace Baird.NewUi.Screens
         /// <summary>The title chosen from Home's row for this provider: its page, inside the space, once the opening is gone (skipped or not).</summary>
         private void OpenOnceEntered(HomeCard card)
         {
-            void Go() { if (!_destroyed && !_covered) Open(card); }
+            // Its page, even for a card that could play as it is (Tubi's own films): the row promised the title's page.
+            void Go() { if (!_destroyed && !_covered) { if (card.Kind is CardKind.Film or CardKind.Series) _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service }); else Open(card); } }
             if (_played is not { } opening) { Go(); return; }
             _ = opening.Gone.ContinueWith(_ => Dispatcher.UIThread.Post(Go), TaskScheduler.Default);
         }

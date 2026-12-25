@@ -233,7 +233,8 @@ namespace Baird.NewUi.Adapters
         /// </summary>
         public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, CancellationToken ct)
         {
-            if (seerr == null) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
+            // A provider with rows of its own (Tubi) has no TMDB id to ask Seerr by.
+            if (seerr == null || p.TmdbId == Providers.NoTmdb) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());
             // Categories' page is the pills over the whole page's rows (the same load); the watchlist, live and search aren't Seerr's.
             if (scope?.Kind is MenuTarget.Home or MenuTarget.Categories) scope = null;
             if (scope?.Kind is MenuTarget.Watchlist or MenuTarget.Live or MenuTarget.Search) return Task.FromResult<IReadOnlyList<ProviderRow>>(Array.Empty<ProviderRow>());

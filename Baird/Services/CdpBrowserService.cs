@@ -972,6 +972,14 @@ namespace Baird.Services
             return reader.ReadToEnd();
         }
 
+        public static string LoadTubiPageStyleScript()
+        {
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Baird.Resources.tubi-page-style.js");
+            if (stream == null) return "console.log('[Baird] Tubi page style not found.'); false";
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+
         public static string LoadNetflixPageStyleScript()
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Baird.Resources.netflix-page-style.js");

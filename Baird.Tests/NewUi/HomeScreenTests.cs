@@ -452,7 +452,7 @@ namespace Baird.Tests.NewUi
             seerr.Requests.Add(new JellyseerrRequest { Id = 1, Status = 2, TmdbId = 9, MediaType = "tv", Title = "Severance", CreatedAt = DateTime.UtcNow.ToString("o"), UpdatedAt = DateTime.UtcNow.ToString("o"), MediaInfoStatus = 2 });
             var (home, _, _) = await Shown(seerr);
             await Wait(300);
-            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }.Concat(Providers.All.Select(p => $"Popular on {p.Name}")),
+            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }.Concat(Providers.All.Where(p => p.TmdbId != Providers.NoTmdb).Select(p => $"Popular on {p.Name}")), // Tubi's row is its own, not Seerr's: none here
                 home.CurrentRows().Select(r => r.Title));
             Assert.Equal("Severance", home.CurrentRows().Single(r => r.Title == "Downloads").Cards.Single().Label);
             Assert.Equal("Casper", ((Card)home.LitElement!).Data.Label); // Home still opens on Continue watching

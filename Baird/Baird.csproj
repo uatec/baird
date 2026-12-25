@@ -40,6 +40,7 @@
     <EmbeddedResource Include="Resources/channel4-page-style.js" />
     <EmbeddedResource Include="Resources/channel4-adverts.js" />
     <EmbeddedResource Include="Resources/itvx-page-style.js" />
+    <EmbeddedResource Include="Resources/tubi-page-style.js" />
     <EmbeddedResource Include="Resources/netflix-page-style.js" />
     <EmbeddedResource Include="Resources/netflix-search-query.json" />
     <EmbeddedResource Include="Resources/phone-remote.html" />
