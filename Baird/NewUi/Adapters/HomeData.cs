@@ -283,6 +283,66 @@ namespace Baird.NewUi.Adapters
             catch (Exception ex) { Console.WriteLine($"[HomeData] Guide for {channelId} failed: {ex.Message}"); return null; }
         }
 
+        /// <summary>Home's row of what's worth watching on TV today (<see cref="TodayOnTv"/>).</summary>
+        public const string TodayRow = "On TV today";
+        /// <summary>How far ahead "today" looks.</summary>
+        public static readonly TimeSpan TodayAhead = TimeSpan.FromHours(12);
+        private const int MaxToday = 20;
+
+        /// <summary>
+        /// On TV today, from the guide: what's on now or starts in the next <see cref="TodayAhead"/>, picked from what the guide
+        /// says (it has no genres or ratings). First, programmes of something you've watched (by name); then films (a release year,
+        /// 75 minutes to four hours long, not the news). Each title once, at its earliest showing; radio never. In that order, then
+        /// by start time, so what's on now leads each kind.
+        /// </summary>
+        public static IReadOnlyList<HomeCard> TodayOnTv(GuideModel guide, ISet<string> watched, DateTimeOffset now)
+        {
+            int? Kind(Programme p)
+            {
+                if (watched.Contains(SearchRelevance.Normalize(p.Title))) return 0;
+                var length = p.End - p.Start;
+                var film = p.Year != null && length >= TimeSpan.FromMinutes(75) && length <= TimeSpan.FromHours(4)
+                    && !p.Title.Contains("news", StringComparison.OrdinalIgnoreCase);
+                return film ? 1 : null;
+            }
+            return guide.Channels
+                .Where(c => !c.Channel.IsRadio)
+                .SelectMany(c => c.Schedule.Where(p => !p.NoInfo && p.End > now && p.Start < now + TodayAhead).Select(p => (c.Channel, P: p, Kind: Kind(p))))
+                .Where(x => x.Kind != null)
+                .OrderBy(x => x.P.Start)
+                .GroupBy(x => SearchRelevance.Normalize(x.P.Title)).Select(g => g.First())
+                .OrderBy(x => x.Kind).ThenBy(x => x.P.Start)
+                .Take(MaxToday)
+                .Select(x => TodayCard(x.Channel, x.P, now))
+                .ToList();
+        }
+
+        /// <summary>A programme on Home's On TV today: its picture, and where and when ("Channel 4 · on now", "Film4 · 21:00").</summary>
+        public static HomeCard TodayCard(Channel ch, Programme p, DateTimeOffset now)
+        {
+            var on = p.IsOnAt(now);
+            return new HomeCard(CardKind.Episode, $"today:{ch.Id}:{p.Id}", p.Title, $"{ch.Name} · {(on ? "on now" : CatalogueSearch.When(p, now))}",
+                p.ImageUrl ?? ch.LogoUrl, on ? p.ProgressAt(now) : null, on ? "live" : null, "TV", PlayVia.Mpv, ch.StreamUrl,
+                Channel: ch, Programme: p, Synopsis: p.Synopsis, BackdropUrl: p.ImageUrl);
+        }
+
+        /// <summary>Names of what you've watched (episodes by their series), for <see cref="TodayOnTv"/>.</summary>
+        public async Task<ISet<string>> WatchedNamesAsync()
+        {
+            var names = new HashSet<string>();
+            try
+            {
+                foreach (var m in await _data.GetHistoryItemsAsync().ConfigureAwait(false))
+                {
+                    if (m.IsLive || m.Type == MediaType.Channel) continue;
+                    var key = SeriesKeyOf(m) ?? SearchRelevance.Normalize(m.Name ?? "");
+                    if (key.Length > 0) names.Add(key);
+                }
+            }
+            catch (Exception ex) { Console.WriteLine($"[HomeData] Watched names failed: {ex.Message}"); }
+            return names;
+        }
+
         /// <summary>The channel's programmes the guide service already holds (from asking what's on now), in order; never asks again.</summary>
         public IReadOnlyList<Programme> HeldSchedule(string channelId) =>
             _epg.HeldSchedule(channelId).Select(Map).OfType<Programme>().OrderBy(p => p.Start).ToList();
@@ -304,7 +364,7 @@ namespace Baird.NewUi.Adapters
         public static Programme? Map(EpgProgram? p) => p == null || p.StartUnix <= 0 ? null :
             new Programme(p.Id, p.ChannelId, p.Title, string.IsNullOrWhiteSpace(p.Subtitle) ? null : p.Subtitle,
                 string.IsNullOrWhiteSpace(p.DisplayDetails) ? null : p.DisplayDetails,
-                DateTimeOffset.FromUnixTimeSeconds(p.StartUnix), DateTimeOffset.FromUnixTimeSeconds(p.StopUnix), ImageUrl: p.ImageUrl);
+                DateTimeOffset.FromUnixTimeSeconds(p.StartUnix), DateTimeOffset.FromUnixTimeSeconds(p.StopUnix), ImageUrl: p.ImageUrl, Year: p.Year);
 
         public async Task<IReadOnlyList<HomeCard>> WatchlistAsync()
         {

@@ -19,6 +19,9 @@ namespace Baird.Models
         /// <summary>A poster or still for the programme, when the guide source has one.</summary>
         public string? ImageUrl { get; set; }
 
+        /// <summary>The year it was made, when the guide says (a film's release year).</summary>
+        public int? Year { get; set; }
+
         public bool IsStreamingEpisode { get; set; }
         public double? StreamingProgress { get; set; }
         public MediaItemViewModel? MediaItem { get; set; }

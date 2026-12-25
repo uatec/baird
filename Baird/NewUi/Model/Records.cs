@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Baird.NewUi.Model
 {
@@ -7,11 +8,23 @@ namespace Baird.NewUi.Model
     {
         /// <summary>The words for a card: "702  BBC Radio 2", or just the name for a station with no channel number.</summary>
         public string Label => string.IsNullOrEmpty(Number) || Number == "0" ? Name : $"{Number}  {Name}";
+
+        /// <summary>
+        /// The channel showing this one an hour later ("Channel 4" → "Channel 4 +1", "More 4" → "More4 +1": spaces and case
+        /// don't count); null when there isn't one, and for a +1 channel itself.
+        /// </summary>
+        public static Channel? PlusOneOf(Channel channel, System.Collections.Generic.IEnumerable<Channel> all)
+        {
+            static string Key(string n) => new string(n.ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c == '+').ToArray());
+            var key = Key(channel.Name);
+            if (key.Length == 0 || key.EndsWith("+1", StringComparison.Ordinal) || channel.IsRadio) return null;
+            return all.FirstOrDefault(c => c.Id != channel.Id && Key(c.Name) == key + "+1");
+        }
     }
 
     /// <summary>A broadcast. <paramref name="NoInfo"/> marks a stretch the guide has nothing for (shown honestly, still watchable).</summary>
     public sealed record Programme(string Id, string ChannelId, string Title, string? Subtitle, string? Synopsis, DateTimeOffset Start, DateTimeOffset End, bool NoInfo = false,
-        string? ImageUrl = null)
+        string? ImageUrl = null, int? Year = null)
     {
         public bool IsOnAt(DateTimeOffset t) => Start <= t && t < End;
 

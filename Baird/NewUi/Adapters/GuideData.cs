@@ -20,8 +20,10 @@ namespace Baird.NewUi.Adapters
     public sealed class GuideData
     {
         public const string NoInfoTitle = "No programme information";
-        /// <summary>How far the guide reaches: the prototype's 3 h back is moot (TvHeadend only lists from now on).</summary>
+        /// <summary>How far the guide reaches ahead of now.</summary>
         public static readonly TimeSpan Ahead = TimeSpan.FromHours(48);
+        /// <summary>How far back it reaches before its half hour of context: what was on in the last day (kept by the guide service, since TvHeadend forgets a programme once it's over).</summary>
+        public static readonly TimeSpan Back = TimeSpan.FromHours(24);
         /// <summary>Programmes asked for per channel: two days of a busy channel is ~80. Search's guide asks for as many, so it reaches as far.</summary>
         public const int Limit = 160;
 
@@ -52,7 +54,7 @@ namespace Baird.NewUi.Adapters
         public async Task<GuideModel> LoadAsync(DateTimeOffset now)
         {
             _epg.RequestGrab(); // opening the guide: top the schedule up from the tuner if nobody is watching
-            if (_last is { } last && now >= last.At && now - last.At < Fresh && WindowStartFor(now) == last.Model.Start) return last.Model;
+            if (_last is { } last && now >= last.At && now - last.At < Fresh && WindowStartFor(now) - Back == last.Model.Start) return last.Model;
             var model = await FetchAsync(now).ConfigureAwait(false);
             if (model.Channels.Count > 0) { _last = (now, model); _held = model; }
             return model;
@@ -60,8 +62,8 @@ namespace Baird.NewUi.Adapters
 
         private async Task<GuideModel> FetchAsync(DateTimeOffset now)
         {
-            var start = WindowStartFor(now);
-            var end = start + Ahead;
+            var start = WindowStartFor(now) - Back;
+            var end = WindowStartFor(now) + Ahead;
             var channels = await _home.ChannelsAsync().ConfigureAwait(false);
             var schedules = await Task.WhenAll(channels.Select(c => ScheduleAsync(c.Id))).ConfigureAwait(false);
             return new GuideModel(start, end, channels.Select((c, i) => new GuideChannel(c, Fill(c.Id, schedules[i], start, end))).ToList());
@@ -77,7 +79,8 @@ namespace Baird.NewUi.Adapters
                     Console.WriteLine($"[GuideData] Guide for {channelId} timed out.");
                     return Array.Empty<Programme>();
                 }
-                return (await task.ConfigureAwait(false)).Select(HomeData.Map).OfType<Programme>().ToList();
+                // What has ended first (TvHeadend no longer lists it), then what it lists.
+                return _epg.PastSchedule(channelId).Concat(await task.ConfigureAwait(false)).Select(HomeData.Map).OfType<Programme>().ToList();
             }
             catch (Exception ex) { Console.WriteLine($"[GuideData] Guide for {channelId} failed: {ex.Message}"); return Array.Empty<Programme>(); }
         }

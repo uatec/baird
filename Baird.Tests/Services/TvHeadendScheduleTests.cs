@@ -77,5 +77,29 @@ namespace Baird.Tests.Services
             Assert.Equal(20, (await tvh.GetChannelScheduleAsync("ch", 20)).Count);
             Assert.Equal(new[] { 20, 5, 20 }, server.Asked);
         }
+
+        [Fact]
+        public async Task What_has_ended_is_kept_for_a_day_and_survives_a_restart()
+        {
+            using var server = new Server(DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600); // an hour ahead: the server lists all of it, however slow the run
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"epg-history-{Guid.NewGuid():N}.json");
+            try
+            {
+                var clock = DateTimeOffset.FromUnixTimeSeconds(server.Origin);
+                var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TVH_URL"] = server.Url }).Build();
+                var tvh = new TvHeadendService(config, path, () => clock);
+                await tvh.GetChannelScheduleAsync("ch", 20);
+                Assert.Empty(tvh.PastSchedule("ch"));                       // nothing has ended yet
+                clock = clock.AddHours(2);                                  // P0 to P3 have ended since
+                Assert.Equal(new[] { "P0", "P1", "P2", "P3" }, tvh.PastSchedule("ch").Select(p => p.Title));
+                tvh.SaveHistory();
+
+                var again = new TvHeadendService(config, path, () => clock); // Baird restarted
+                Assert.Equal(new[] { "P0", "P1", "P2", "P3" }, again.PastSchedule("ch").Select(p => p.Title));
+                clock = clock.AddHours(24);                                 // a day on: all over for more than a day
+                Assert.DoesNotContain("P0", again.PastSchedule("ch").Select(p => p.Title));
+            }
+            finally { System.IO.File.Delete(path); }
+        }
     }
 }

@@ -188,7 +188,7 @@ namespace Baird.NewUi
 
         private string PlaceLabel() => Nav.State.Pages.Count > 0 ? Nav.State.Pages[^1].Label : Nav.State.Place switch
         {
-            Place.LiveTv => "Live TV",
+            Place.LiveTv => "Guide",
             Place.Search => "Search",
             Place.Settings => "Settings",
             _ => "Home",
@@ -289,6 +289,8 @@ namespace Baird.NewUi
 
         /// <summary>The guide, lit on a channel at a time (a programme, so a reminder can be set). Wired by the shell.</summary>
         public Action<string, DateTimeOffset> OpenGuide { get; set; } = (_, _) => { };
+        /// <summary>The guide's data (shared with the guide, so a load serves both); null until the shell sets it.</summary>
+        public Func<DateTimeOffset, Task<Adapters.GuideModel>>? LoadGuide { get; set; }
 
         /// <summary>The channel <paramref name="step"/> away from what plays; null (with a toast) when what plays isn't in the
         /// channel list (an internet station), so channel up/down doesn't jump to the first TV channel.</summary>

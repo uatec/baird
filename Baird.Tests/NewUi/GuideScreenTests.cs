@@ -26,10 +26,13 @@ namespace Baird.Tests.NewUi
         private sealed record Rig(GuideScreen Guide, NewUiContext Ctx, PlaybackControllerTests.FakeTimers Timers, List<string> Toasts, List<Channel> Tuned, GuideModel Model, List<GuideLayout> Saved);
 
         /// <summary>Channels numbered 101…; every row is 30-minute programmes, except a 20-minute offset on odd rows and no EPG on rows listed.</summary>
-        internal static GuideModel Model(int channels, params int[] noEpg)
+        internal static GuideModel Model(int channels, params int[] noEpg) => Model(channels, TimeSpan.Zero, noEpg);
+
+        /// <summary>As above, reaching <paramref name="back"/> further back than the half hour of context.</summary>
+        internal static GuideModel Model(int channels, TimeSpan back, params int[] noEpg)
         {
-            var start = GuideData.WindowStartFor(Now);
-            var end = start + GuideData.Ahead;
+            var start = GuideData.WindowStartFor(Now) - back;
+            var end = GuideData.WindowStartFor(Now) + GuideData.Ahead;
             var list = new List<GuideChannel>();
             for (var i = 0; i < channels; i++)
             {
@@ -85,6 +88,16 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Show 0.1", r.Guide.Lit.Title); // 18:00–18:30
             Assert.NotNull(r.Guide.LitElement);
             Assert.Single(r.Guide.View.GetVisualDescendants().OfType<GuideCell>(), c => c.Lit);
+        }
+
+        [AvaloniaFact]
+        public async Task With_the_last_day_kept_it_still_opens_on_now_and_left_goes_back_through_what_has_ended()
+        {
+            var r = await Shown(Model(3, GuideData.Back));
+            Assert.Equal("Show 0.49", r.Guide.Lit.Title); // 18:00–18:30, a day of half hours after the window starts
+            Press(r.Guide, UiAction.Left, 4);
+            Assert.Equal("Show 0.45", r.Guide.Lit.Title); // 16:00: over, and still there
+            Assert.False(r.Guide.Lit.NoInfo);
         }
 
         [AvaloniaFact]

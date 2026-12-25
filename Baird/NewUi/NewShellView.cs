@@ -165,6 +165,7 @@ namespace Baird.NewUi
             _ctx.Warm = new Warmer(_ctx.Work, _ctx.Shows, timers, costly: _ctx.WorkCostly);
             var queueOverlay = bool.TryParse(config["BAIRD_QUEUE_OVERLAY"], out var qo) && qo;
             var guideData = new GuideData(home, services.Epg);
+            _ctx.LoadGuide = guideData.LoadAsync;
             _ctx.Reminders = new Reminders(Reminders.DefaultPath, () => DateTimeOffset.Now);
             _ctx.SetGuideLayout(string.Equals(config["Baird:GuideLayout"], "columns", StringComparison.OrdinalIgnoreCase) ? Model.GuideLayout.Columns : Model.GuideLayout.Rows, save: false);
             _ctx.SaveGuideLayout = l => IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "GuideLayout", l == Model.GuideLayout.Columns ? "columns" : "rows");

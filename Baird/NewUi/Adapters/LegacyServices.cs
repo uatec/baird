@@ -33,7 +33,7 @@ namespace Baird.NewUi.Adapters
 
         public LegacyServices(IConfiguration config)
         {
-            Tvh = new TvHeadendService(config);
+            Tvh = new TvHeadendService(config, TvHeadendService.DefaultHistoryPath);
             Jellyfin = new JellyfinService(config);
             var providers = new List<IMediaProvider> { Tvh, Jellyfin, new BbcIPlayerService(), new YouTubeService(), new RadioBrowserService() };
             var engines = new List<IBrowserPlaybackEngine>();

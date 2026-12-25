@@ -121,8 +121,8 @@ namespace Baird.NewUi.Screens
     }
 
     /// <summary>
-    /// OK while watching: what's on (and next, for live), progress and time behind live, and buttons ⏯ · Subtitles · Audio
-    /// (◂ ▸ choose, OK presses). ⏮ ⏭ still scan; ▴ ▾ on live swap it for the channel list. Auto-hides after 5 s.
+    /// OK while watching: what's on (and next, for live), progress and time behind live, and buttons ⏯ · Subtitles · Audio,
+    /// and on a channel with a +1, that channel (◂ ▸ choose, OK presses). ⏮ ⏭ still scan; ▴ ▾ on live swap it for the channel list. Auto-hides after 5 s.
     /// </summary>
     public sealed class InfoBar : IScreen
     {
@@ -136,12 +136,23 @@ namespace Baird.NewUi.Screens
         private string? _audio;
 
         public Control View => _root;
-        public IReadOnlyList<string> Buttons => new[]
+        public IReadOnlyList<string> Buttons
         {
-            _ctx.Playback.IsPaused ? "Play" : "Pause",
-            _ctx.Playback.SubtitlesOn ? "Subtitles on" : "Subtitles off",
-            _audio ?? "Audio",
-        };
+            get
+            {
+                var labels = new List<string>
+                {
+                    _ctx.Playback.IsPaused ? "Play" : "Pause",
+                    _ctx.Playback.SubtitlesOn ? "Subtitles on" : "Subtitles off",
+                    _audio ?? "Audio",
+                };
+                if (PlusOne is { } plus) labels.Add(plus.Name);
+                return labels;
+            }
+        }
+
+        /// <summary>The live channel's +1, when it has one (<see cref="Channel.PlusOneOf"/>).</summary>
+        private Channel? PlusOne => _ctx.Playback.Current is { Kind: "live", Channel: { } ch } ? Channel.PlusOneOf(ch, _ctx.Channels) : null;
         public int LitButton => _button;
         public bool OnScrubRow => _scrub;
         private bool _scrub = true;
@@ -265,7 +276,8 @@ namespace Baird.NewUi.Screens
                 case UiAction.Ok:
                     if (_button == 0) _ctx.Playback.TogglePause();
                     else if (_button == 1) _ctx.Playback.ToggleSubtitles();
-                    else _audio = _ctx.CycleAudio() ?? "Only one audio track";
+                    else if (_button == 2) _audio = _ctx.CycleAudio() ?? "Only one audio track";
+                    else if (PlusOne is { } plus) { _ctx.Nav.CloseOverlay(); _ctx.PlayLive(plus); return true; }
                     Draw(); return true;
                 case UiAction.PlayPause: _ctx.Playback.TogglePause(); Draw(); return true;
                 case UiAction.Prev or UiAction.Next: _ctx.Playback.SeekRelative(TimeSpan.FromSeconds(a == UiAction.Prev ? -10 : 30)); Draw(); return true;

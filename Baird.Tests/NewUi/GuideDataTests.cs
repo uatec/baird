@@ -32,7 +32,7 @@ namespace Baird.Tests.NewUi
             var (home, _, epg, _) = HomeDataTests.Build();
             epg.MockSchedules["ch1"] = new List<EpgProgram>
             {
-                Ep("a", "ch1", "Long Gone", -600, -300), // entirely before the window: dropped
+                Ep("a", "ch1", "Long Gone", -1600, -1500), // more than a day before the window: dropped
                 Ep("b", "ch1", "News", -10, 20),
                 Ep("c", "ch1", "Quiz", 20, 50),
                 Ep("d", "ch1", "Drama", 80, 140),        // a gap 50 → 80 before it
@@ -61,7 +61,7 @@ namespace Baird.Tests.NewUi
             var model = await guide.LoadAsync(Now);
             var s = model.Channels[0].Schedule;
             Assert.Equal(model.Start, s[0].Start);
-            Assert.True(s[0].NoInfo); // 17:30 → 18:00: before the first known programme
+            Assert.True(s[0].NoInfo); // a day before 17:30 → 18:00: before the first known programme
             Assert.Equal(new[] { "News", "Quiz" }, s.Skip(1).Take(2).Select(p => p.Title));
             Assert.Equal("desc", s[1].Synopsis);
             Assert.True(s[3].NoInfo);
@@ -71,6 +71,19 @@ namespace Baird.Tests.NewUi
             Assert.Equal(model.End, s[^1].End);
             for (var i = 1; i < s.Count; i++) Assert.Equal(s[i - 1].End, s[i].Start); // gap-free
             Assert.DoesNotContain(s, p => p.Title == "Long Gone");
+        }
+
+        [Fact]
+        public async Task What_has_ended_today_is_still_in_the_guide_not_a_gap()
+        {
+            var (guide, epg) = Build();
+            epg.MockPast["ch1"] = new List<EpgProgram> { Ep("p1", "ch1", "Breakfast", -300, -120), Ep("p2", "ch1", "Film", -120, -10) };
+            var model = await guide.LoadAsync(Now);
+            Assert.Equal(Now.AddHours(-24).AddMinutes(-40), model.Start); // a day before the half hour of context
+            var s = model.Channels[0].Schedule;
+            Assert.Equal(new[] { "Breakfast", "Film", "News", "Quiz" }, s.Where(p => !p.NoInfo).Take(4).Select(p => p.Title));
+            var film = s.Single(p => p.Title == "Film");
+            Assert.Equal(film.End, s.Single(p => p.Title == "News").Start); // no gap where it finished
         }
 
         [Fact]
