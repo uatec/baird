@@ -23,7 +23,9 @@ namespace Baird.NewUi.Screens
     /// A provider page's route parameters when it's narrowed to a <paramref name="Scope"/> (a Disney+ brand); a page opened
     /// from Home has the bare provider key as its parameter instead.
     /// </summary>
-    public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope);
+    /// <param name="Open">A title chosen from the provider's row on Home: the space is entered (its opening plays) and the title's page
+    /// opens inside it once the opening has gone. Back from that page returns to the space.</param>
+    public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope, HomeCard? Open = null);
 
     /// <summary>Where a provider page's focus is: on the rows (a card lit), on the hero's buttons, or on the header's menu.</summary>
     public enum ProviderFocus { Rows, Buttons, Menu }
@@ -117,6 +119,10 @@ namespace Baird.NewUi.Screens
         public IReadOnlyList<string> RowTitles => _browser.CurrentRows().Select(r => r.Title).ToList();
         /// <summary>Narrowed to a brand (a page pushed from a brand tile) or a menu word's page: no opening, as it's the same space.</summary>
         public bool Scoped => _scope != null;
+        /// <summary>A title to open inside the space as it's entered (<see cref="ProviderPageParams.Open"/>), once its opening has gone.</summary>
+        public HomeCard? Then { get; init; }
+        /// <summary>Covered by something else (<see cref="OnHide"/>): a title waiting on the opening isn't opened over whatever that is.</summary>
+        private bool _covered;
         /// <summary>A menu word's page (TV Shows, My List, Categories...): its rows are shown as its sources give them, none left out.</summary>
         private bool MenuPage => _scope?.Kind is { } kind && kind != MenuTarget.Home;
 
@@ -127,6 +133,7 @@ namespace Baird.NewUi.Screens
         public static ProviderPage? For(NewUiContext ctx, PageRef page) => page switch
         {
             { Name: Navigator.ProviderPage, Params: string key } when Providers.ByKey(key) is { } p => new ProviderPage(ctx, p),
+            { Name: Navigator.ProviderPage, Params: ProviderPageParams { Scope: null } pp } when Providers.ByKey(pp.ProviderKey) is { } p => new ProviderPage(ctx, p) { Then = pp.Open },
             { Name: Navigator.ProviderPage, Params: ProviderPageParams pp } when Providers.ByKey(pp.ProviderKey) is { } p => new ProviderPage(ctx, p, pp.Scope, page.Title),
             _ => null,
         };
@@ -519,6 +526,14 @@ namespace Baird.NewUi.Screens
             _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service });
         }
 
+        /// <summary>The title chosen from Home's row for this provider: its page, inside the space, once the opening is gone (skipped or not).</summary>
+        private void OpenOnceEntered(HomeCard card)
+        {
+            void Go() { if (!_destroyed && !_covered) Open(card); }
+            if (_played is not { } opening) { Go(); return; }
+            _ = opening.Gone.ContinueWith(_ => Dispatcher.UIThread.Post(Go), TaskScheduler.Default);
+        }
+
         /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
         private void PlayOpening()
         {
@@ -779,14 +794,18 @@ namespace Baird.NewUi.Screens
         public void OnHide()
         {
             _opening = null;
+            _covered = true;
             _playing?.Cancel();
             _played?.Stop();
         }
 
         public void OnShow()
         {
+            _covered = false;
+            var entering = !_shown;
             if (!_shown && !Scoped) PlayOpening(); // entered from Home: a brand page is the same space, a return isn't an entry
             _shown = true;
+            if (entering && Then is { } chosen) OpenOnceEntered(chosen);
             _browser.ForgetHero();
             _browser.Layout();
             if (Loaded.IsCompleted) _ = RefreshAsync();

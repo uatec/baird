@@ -50,7 +50,8 @@ namespace Baird.NewUi.Remote
             var rows = await read().ConfigureAwait(false);
             var now = _now();
             var list = rows.Where(x => !NotOnPhoneHome.Contains(x.Title) && x.Cards.Count > 0)
-                .Select(x => new PhoneRow(x.Title, x.Cards.Select(c => HomeItem(c, x.Title == ContinueWatching, now)).ToList())).ToList();
+                // A provider's row ("Popular on Netflix"): its titles open inside that provider's space, as on the TV.
+                .Select(x => new PhoneRow(x.Title, x.Cards.Select(c => HomeItem(c, x.Title == ContinueWatching, now, HomeData.ServiceOfRow(x.Title))).ToList())).ToList();
             link.Send(PhoneAppJson.Home(r.Id, list, Apps));
         }
 

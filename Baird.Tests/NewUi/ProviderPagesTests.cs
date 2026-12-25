@@ -45,7 +45,7 @@ namespace Baird.Tests.NewUi
         {
             var (home, _) = await Shown(FullSeerr());
             await Wait(300);
-            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }, home.CurrentRows().Select(r => r.Title));
+            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }.Concat(Providers.All.Select(p => $"Popular on {p.Name}")), home.CurrentRows().Select(r => r.Title));
         }
 
         [AvaloniaFact]
@@ -81,6 +81,41 @@ namespace Baird.Tests.NewUi
             Assert.Equal("provider:netflix", ((Card)home.LitElement!).Data.Id);
             home.OnAction(UiAction.Ok, false);
             Assert.Equal(new PageRef("provider", "netflix", "Netflix"), rig.Ctx.Nav.State.Pages[^1]);
+        }
+
+        [AvaloniaFact]
+        public async Task A_title_chosen_from_a_providers_row_on_home_enters_that_space()
+        {
+            var (home, rig) = await Shown(FullSeerr());
+            var rows = home.CurrentRows();
+            var at = rows.FindIndex(r => r.Title == "Popular on Netflix");
+            for (var i = 0; i < at; i++) home.OnAction(UiAction.Down, false);
+            await Wait(700);
+            var card = ((Card)home.LitElement!).Data;
+            Assert.Equal(rows[at].Cards[0].Id, card.Id);
+            Assert.Null(card.Badge); // as inside the space: no pills
+            home.OnAction(UiAction.Ok, false);
+            Assert.Equal(new PageRef(NewUiContext.ProviderPage, new ProviderPageParams("netflix", null, rows[at].Cards[0]), "Netflix"), rig.Ctx.Nav.State.Pages[^1]);
+            // Hold OK: the space's own menu, not Home's.
+            home.OnAction(UiAction.HoldOk, false);
+            Assert.Equal(new OverlayRef(ItemActions.ProviderOverlay, new ProviderItem(rows[at].Cards[0], "netflix")), rig.Ctx.Nav.State.Overlay);
+        }
+
+        [AvaloniaFact]
+        public async Task Entering_a_space_for_a_title_plays_the_opening_then_opens_the_title_inside_it()
+        {
+            var rig = HomeScreenTests.Context();
+            var chosen = Discovered(7);
+            var page = await Opened(rig.Ctx, new PageRef(NewUiContext.ProviderPage, new ProviderPageParams("netflix", null, chosen), "Netflix"), new FakeRows(NetflixRows()));
+            Assert.False(page.Scoped);
+            page.OnShow();
+            Assert.DoesNotContain(rig.Ctx.Nav.State.Pages, p => p.Name == "show"); // the opening plays first
+            page.OnAction(UiAction.Ok, false); // a key skips it
+            await Wait(500);
+            var show = rig.Ctx.Nav.State.Pages[^1];
+            Assert.Equal("show", show.Name);
+            var t = (CatalogueTitle)show.Params!;
+            Assert.Equal(("tmdb:tv:7", "Netflix"), (t.Key, t.PreferService)); // inside Netflix: its look, its copy first, Back to the space
         }
 
         [AvaloniaFact]

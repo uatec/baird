@@ -303,6 +303,15 @@ namespace Baird.NewUi.Adapters
             catch (Exception ex) { Console.WriteLine($"[HomeData] Discover failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
         }
 
+        /// <summary>
+        /// Home's row of what's popular on a provider ("Popular on Netflix"), one per provider after Discover, in the icons' order. Choosing
+        /// from one enters that provider's space (its opening, then the title's page inside it), so it's clearly part of that app.
+        /// </summary>
+        public static string ServiceRowTitle(Provider p) => $"Popular on {p.Name}";
+
+        /// <summary>The provider whose Home row this is (<see cref="ServiceRowTitle"/>); null for any other row.</summary>
+        public static Provider? ServiceOfRow(string? row) => row == null ? null : Providers.All.FirstOrDefault(p => ServiceRowTitle(p) == row);
+
         /// <summary>The providers row on Home: one round icon per provider, in order. Needs no network.</summary>
         public static IReadOnlyList<HomeCard> ProviderCards() => Providers.All
             .Select(p => new HomeCard(CardKind.Provider, $"provider:{p.Key}", p.Name, null, null, null, null, p.Service, PlayVia.None))

@@ -55,7 +55,8 @@ namespace Baird.Tests.NewUi
             new ProviderRow("New on Netflix", new[] { Seerr("4", "Fresh") }, ProviderRowKind.New),
         };
 
-        private static Rig Build(Func<Provider, ProviderScope?, IReadOnlyList<ProviderRow>>? rows = null, bool progress = false, IWatchlistService? watchlist = null)
+        private static Rig Build(Func<Provider, ProviderScope?, IReadOnlyList<ProviderRow>>? rows = null, bool progress = false, IWatchlistService? watchlist = null,
+            List<(string, IReadOnlyList<HomeCard>)>? home = null)
         {
             var w = watchlist != null ? CatalogueTests.BuildWith(watchlist) : CatalogueTests.Build();
             var player = new Player();
@@ -63,7 +64,7 @@ namespace Baird.Tests.NewUi
             var asked = new List<(Provider, ProviderScope?)>();
             rows ??= (_, _) => NetflixRows();
             var browse = new PhoneBrowse(
-                HomeRows: () => Task.FromResult<IReadOnlyList<(string, IReadOnlyList<HomeCard>)>>(new List<(string, IReadOnlyList<HomeCard>)>()),
+                HomeRows: () => Task.FromResult<IReadOnlyList<(string, IReadOnlyList<HomeCard>)>>(home ?? new List<(string, IReadOnlyList<HomeCard>)>()),
                 SpaceRows: (p, scope, ct, report) =>
                 {
                     lock (asked) asked.Add((p, scope));
@@ -158,6 +159,24 @@ namespace Baird.Tests.NewUi
             Assert.True(rig.Refs.TryGet<PhoneApp.TitleRef>(wednesday, out var t));
             Assert.Equal("Netflix", t.Title.PreferService);
             Assert.Equal("get", t.Card.Badge); // the card itself still says it can be requested (its page offers that)
+        }
+
+        [Fact]
+        public async Task A_title_in_a_providers_row_on_home_opens_inside_that_space()
+        {
+            var rig = Build(home: new() { ("Popular on Netflix", new[] { Seerr("1", "Wednesday") }), ("Discover", new[] { Seerr("2", "Squid Game") }) });
+            await rig.App.HandleAsync(rig.Link, new HomeRequest(1));
+            var rows = rig.Link.Last("home", 1).GetProperty("rows").EnumerateArray().ToList();
+            PhoneApp.TitleRef Item(int row)
+            {
+                var item = rows[row].GetProperty("items")[0];
+                Assert.True(rig.Refs.TryGet<PhoneApp.TitleRef>(item.GetProperty("ref").GetString()!, out var t));
+                return t;
+            }
+            Assert.Equal("Popular on Netflix", rows[0].GetProperty("title").GetString());
+            Assert.Equal("Netflix", Item(0).Title.PreferService);                                         // in Netflix's space, as on the TV
+            Assert.Equal(JsonValueKind.Null, rows[0].GetProperty("items")[0].GetProperty("badge").ValueKind); // no pill, as inside it
+            Assert.Null(Item(1).Title.PreferService);                                                     // Discover's stays Baird's own
         }
 
         [Fact]
