@@ -6,7 +6,7 @@ using Baird.NewUi.Model;
 namespace Baird.NewUi.Core
 {
     /// <summary>
-    /// Where focus is in the guide: a channel row, the lit programme, and the cursor's time (the anchor): ◂ ▸ move it an hour,
+    /// Where focus is in the guide: a channel row, the lit programme, and the cursor's time (the anchor): ◂ ▸ move it a quarter hour,
     /// ▴ ▾ keep it, and the lit programme is whatever is on at it.
     /// </summary>
     public sealed record GuidePos(int Ch, string ProgId, DateTimeOffset Anchor);
@@ -35,9 +35,9 @@ namespace Baird.NewUi.Core
             var list = grid.Channels[pos.Ch];
             if (move is GuideMove.Left or GuideMove.Right)
             {
-                // The cursor is a time: ◂ ▸ move it to the previous or next whole hour, whatever is on, so it moves the same
+                // The cursor is a time: ◂ ▸ move it to the previous or next quarter hour, whatever is on, so it moves the same
                 // way every time; what's on at the cursor is lit. Never before the window or past the end of the schedule.
-                var t = move == GuideMove.Right ? HourOf(pos.Anchor).AddHours(1) : PreviousHour(pos.Anchor);
+                var t = move == GuideMove.Right ? Floor(pos.Anchor, Step) + Step : Before(pos.Anchor, Step);
                 if (t < grid.WindowStart) t = grid.WindowStart;
                 if (t == pos.Anchor || list.Count == 0 || t >= list[^1].End) return pos;
                 return ToTime(grid, pos, t);
@@ -47,10 +47,17 @@ namespace Baird.NewUi.Core
             return ch == pos.Ch ? pos : ToChannel(grid, ch, pos.Anchor);
         }
 
-        /// <summary>The whole hour <paramref name="t"/> is in (18:10 → 18:00).</summary>
-        public static DateTimeOffset HourOf(DateTimeOffset t) => new(t.Year, t.Month, t.Day, t.Hour, 0, 0, t.Offset);
+        /// <summary>How far ◂ ▸ move the cursor.</summary>
+        public static readonly TimeSpan Step = TimeSpan.FromMinutes(15);
 
-        /// <summary>The whole hour before <paramref name="t"/> (18:10 → 18:00, 18:00 → 17:00).</summary>
-        public static DateTimeOffset PreviousHour(DateTimeOffset t) => HourOf(t) == t ? t.AddHours(-1) : HourOf(t);
+        /// <summary>The start of the <paramref name="step"/> <paramref name="t"/> is in, on the clock (18:10 → 18:00 for a quarter hour).</summary>
+        public static DateTimeOffset Floor(DateTimeOffset t, TimeSpan step)
+        {
+            var sinceHour = new TimeSpan(0, t.Minute, t.Second) + TimeSpan.FromTicks(t.Ticks % TimeSpan.TicksPerSecond);
+            return t - TimeSpan.FromTicks(sinceHour.Ticks % step.Ticks);
+        }
+
+        /// <summary>The step boundary before <paramref name="t"/> (18:10 → 18:00, 18:00 → 17:45).</summary>
+        public static DateTimeOffset Before(DateTimeOffset t, TimeSpan step) => Floor(t, step) == t ? t - step : Floor(t, step);
     }
 }

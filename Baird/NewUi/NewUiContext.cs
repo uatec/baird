@@ -178,6 +178,20 @@ namespace Baird.NewUi
             GuideLayoutChanged?.Invoke();
         }
 
+        /// <summary>How much time the guide shows across (or down) the screen at once (Settings: "Guide shows"); two hours unless set.</summary>
+        public TimeSpan GuideSpan { get; private set; } = GuideSpans.Default;
+        /// <summary>Persists it (the composition root writes Baird:GuideMinutes; tests leave it a no-op).</summary>
+        public Action<TimeSpan> SaveGuideSpan { get; set; } = _ => { };
+
+        public void SetGuideSpan(TimeSpan span, bool save = true)
+        {
+            span = GuideSpans.Nearest(span);
+            if (GuideSpan == span) return;
+            GuideSpan = span;
+            if (save) SaveGuideSpan(span);
+            GuideLayoutChanged?.Invoke();
+        }
+
         public NewUiContext(Navigator nav, PlaybackController playback, HomeData home, Func<DateTimeOffset> now)
         {
             Nav = nav; Playback = playback; Home = home; Now = now;

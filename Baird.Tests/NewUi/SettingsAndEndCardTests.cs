@@ -240,5 +240,30 @@ namespace Baird.Tests.NewUi
             var s4 = (ChoiceList)rig.Ctx.Nav.State.Overlay!.Params!;
             Assert.Equal(new[] { "Request season 4", "Add The Simpsons to watchlist" }, s4.Choices.Select(c => c.Label));
         }
+
+        [Fact]
+        public void Guide_shows_steps_through_the_spans_and_saves_each()
+        {
+            var span = TimeSpan.FromHours(2);
+            var set = new List<TimeSpan>();
+            var m = new SettingsModel(1.0, _ => { }, getGuideSpan: () => span, setGuideSpan: v => { span = v; set.Add(v); });
+            Assert.Equal("2 hours", m.Value(SettingsModel.GuideSpan));
+            Assert.True(m.Act(SettingsModel.GuideSpan, SettingOp.Next));
+            Assert.Equal("3 hours", m.Value(SettingsModel.GuideSpan));
+            Assert.True(m.Act(SettingsModel.GuideSpan, SettingOp.Prev));
+            Assert.True(m.Act(SettingsModel.GuideSpan, SettingOp.Prev));
+            Assert.Equal("1.5 hours", m.Value(SettingsModel.GuideSpan));
+            Assert.Equal(new[] { TimeSpan.FromHours(3), TimeSpan.FromHours(2), TimeSpan.FromHours(1.5) }, set);
+        }
+
+        [Fact]
+        public void Guide_spans_wrap_round_and_snap_odd_values_to_a_choice()
+        {
+            Assert.Equal(TimeSpan.FromHours(1), GuideSpans.Step(TimeSpan.FromHours(4), 1));
+            Assert.Equal(TimeSpan.FromHours(4), GuideSpans.Step(TimeSpan.FromHours(1), -1));
+            Assert.Equal(TimeSpan.FromHours(3), GuideSpans.Nearest(TimeSpan.FromMinutes(170)));
+            Assert.Equal("1 hour", GuideSpans.Text(TimeSpan.FromHours(1)));
+            Assert.Equal("4 hours", GuideSpans.Text(TimeSpan.FromHours(4)));
+        }
     }
 }

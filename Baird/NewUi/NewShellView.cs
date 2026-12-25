@@ -169,6 +169,8 @@ namespace Baird.NewUi
             _ctx.Reminders = new Reminders(Reminders.DefaultPath, () => DateTimeOffset.Now);
             _ctx.SetGuideLayout(string.Equals(config["Baird:GuideLayout"], "columns", StringComparison.OrdinalIgnoreCase) ? Model.GuideLayout.Columns : Model.GuideLayout.Rows, save: false);
             _ctx.SaveGuideLayout = l => IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "GuideLayout", l == Model.GuideLayout.Columns ? "columns" : "rows");
+            if (int.TryParse(config["Baird:GuideMinutes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var gm) && gm > 0) _ctx.SetGuideSpan(TimeSpan.FromMinutes(gm), save: false);
+            _ctx.SaveGuideSpan = t => IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "GuideMinutes", ((int)t.TotalMinutes).ToString(CultureInfo.InvariantCulture));
             // Settings: subtitles and autoplay (Baird:Subtitles / Baird:Autoplay in config.ini, on unless set to false).
             static bool Flag(string? v) => v == null || !(v.Equals("false", StringComparison.OrdinalIgnoreCase) || v.Equals("off", StringComparison.OrdinalIgnoreCase) || v == "0");
             _ctx.Autoplay = Flag(config["Baird:Autoplay"]);
@@ -214,7 +216,7 @@ namespace Baird.NewUi
             {
                 ApplyScale(v);
                 IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
-            }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions));
+            }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions, () => _ctx.GuideSpan, t => _ctx.SetGuideSpan(t)));
             _shell = new Shell.Shell(new Shell.ShellDeps(
                 surface, nav,
                 CreatePlace: p => p switch

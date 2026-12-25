@@ -56,7 +56,7 @@ namespace Baird.NewUi.Screens
         public GuideScreen(NewUiContext ctx, Func<DateTimeOffset, Task<GuideModel>> load, ITimers timers)
         {
             _ctx = ctx; _load = load; _timers = timers;
-            _grid = new GuideGridView(GuideGeometry.For(ctx.GuideLayout));
+            _grid = new GuideGridView(GuideGeometry.For(ctx.GuideLayout, ctx.GuideSpan));
             _root.Children.Add(_header);
             _root.Children.Add(_grid);
             _root.Children.Add(_status);
@@ -106,6 +106,7 @@ namespace Baird.NewUi.Screens
         public void RunAction(string label) => _actions.Run(label);
         public bool StripFocused => _strip != null;
         public GuideLayout Layout => _grid.Geometry.Layout;
+        public TimeSpan Span => _grid.Geometry.Span;
         /// <summary>The earliest time in view (tests).</summary>
         public DateTimeOffset WindowStart => _grid.WinStart;
 
@@ -126,9 +127,10 @@ namespace Baird.NewUi.Screens
         /// <summary>Switch layout in place, keeping the channel and time you're on.</summary>
         private void Relayout()
         {
-            if (_grid.Geometry.Layout == _ctx.GuideLayout) return;
+            var want = GuideGeometry.For(_ctx.GuideLayout, _ctx.GuideSpan);
+            if (_grid.Geometry == want) return;
             var i = _root.Children.IndexOf(_grid);
-            _grid = new GuideGridView(GuideGeometry.For(_ctx.GuideLayout));
+            _grid = new GuideGridView(want);
             _root.Children[i] = _grid;
             if (_model != null) _grid.SetModel(_model);
             Draw();

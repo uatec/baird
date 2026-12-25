@@ -24,6 +24,17 @@ namespace Baird.NewUi.Screens
         public static readonly GuideGeometry Rows = new(GuideLayout.Rows, 548, 84, 6, 376, 12, TimeSpan.FromMinutes(120));
         public static readonly GuideGeometry Columns = new(GuideLayout.Columns, 200, 344, 5, 560, 4.4, TimeSpan.FromMinutes(118));
         public static GuideGeometry For(GuideLayout l) => l == GuideLayout.Columns ? Columns : Rows;
+
+        /// <summary>
+        /// The layout showing <paramref name="span"/> of time in the same room: the time axis keeps its length on screen, and a
+        /// minute is wider or narrower to fit (columns show two minutes less, so the last label clears the bottom).
+        /// </summary>
+        public static GuideGeometry For(GuideLayout l, TimeSpan span)
+        {
+            var g = For(l);
+            var shown = l == GuideLayout.Columns ? span - TimeSpan.FromMinutes(2) : span;
+            return g with { Span = shown, PxPerMin = g.PxPerMin * g.Span.TotalMinutes / shown.TotalMinutes };
+        }
         public bool IsColumns => Layout == GuideLayout.Columns;
     }
 
@@ -168,13 +179,14 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// Where the time window starts for a cursor at <paramref name="cursor"/>, from where it was (<paramref name="was"/>). It
-        /// stays put while the cursor is in it, with an hour to its right (so what the cursor is on shows); a cursor stepped an hour
-        /// past either edge slides it that hour; any other jump (opening, a channel's schedule, a showing) puts the window half an
+        /// stays put while the cursor is in it, with an hour to its right (so what the cursor is on shows); a cursor stepped up to an
+        /// hour past either edge slides it that far; any other jump (opening, a channel's schedule, a showing) puts the window half an
         /// hour before the cursor. What's lit never moves it, so programmes of any length can't make it jump about.
         /// </summary>
         public DateTimeOffset WindowFor(DateTimeOffset cursor, DateTimeOffset? was)
         {
-            var keep = _g.Span - TimeSpan.FromHours(1); // the cursor stays in [start, start + keep]
+            // The cursor stays in [start, start + keep]: what it's on shows to its right (an hour, or half of a short window).
+            var keep = _g.Span - TimeSpan.FromMinutes(Math.Min(60, _g.Span.TotalMinutes / 2));
             DateTimeOffset ws;
             if (was is { } w && cursor >= w && cursor <= w + keep) ws = w;
             else if (was is { } r && cursor > r + keep && cursor <= r + keep + TimeSpan.FromHours(1)) ws = cursor - keep;

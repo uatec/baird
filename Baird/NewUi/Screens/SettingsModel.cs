@@ -22,13 +22,15 @@ namespace Baird.NewUi.Screens
     public sealed class SettingsModel
     {
         public const string Version = "version", RestartBaird = "restart", SystemUpdates = "system", RestartDevice = "reboot", Size = "size",
-            Layout = "layout", Subtitles = "subtitles", Autoplay = "autoplay", Saver = "saver", ConnectPhone = "phone", Phones = "phones";
+            Layout = "layout", GuideSpan = "guidespan", Subtitles = "subtitles", Autoplay = "autoplay", Saver = "saver", ConnectPhone = "phone", Phones = "phones";
 
         private readonly SettingsOptions? _options;
         private readonly UpdateService? _updates;
         private readonly Action<double> _setScale;
         private readonly Func<Model.GuideLayout>? _getLayout;
         private readonly Action<Model.GuideLayout>? _setLayout;
+        private readonly Func<TimeSpan>? _getSpan;
+        private readonly Action<TimeSpan>? _setSpan;
         private readonly List<string> _order = new();
         private readonly Dictionary<string, SettingRow> _rows = new();
         private double _scale;
@@ -36,9 +38,10 @@ namespace Baird.NewUi.Screens
         private bool _updating, _checking, _confirmDevice;
 
         public SettingsModel(double scale, Action<double> setScale, Func<Model.GuideLayout>? getGuideLayout = null, Action<Model.GuideLayout>? setGuideLayout = null,
-            UpdateService? updates = null, SettingsOptions? options = null)
+            UpdateService? updates = null, SettingsOptions? options = null, Func<TimeSpan>? getGuideSpan = null, Action<TimeSpan>? setGuideSpan = null)
         {
             _scale = scale; _setScale = setScale; _getLayout = getGuideLayout; _setLayout = setGuideLayout; _updates = updates; _options = options;
+            _getSpan = getGuideSpan; _setSpan = setGuideSpan;
             // About Baird: version and update, restart Baird.
             string? group = "About Baird";
             if (updates != null) { Add(Version, group, "Baird version", $"{updates.Current} · checking…", SettingKind.Button); group = null; _ = CheckAsync(); }
@@ -50,6 +53,7 @@ namespace Baird.NewUi.Screens
             if (options?.RestartDevice != null) Add(RestartDevice, group, "Restart device", "OK to restart", SettingKind.Button);
             Add(Size, "Picture and sound", "Interface size", $"{_scale * 100:0}%", SettingKind.Choice);
             if (_getLayout != null && _setLayout != null) Add(Layout, null, "Guide layout", LayoutText(_getLayout()), SettingKind.Choice);
+            if (_getSpan != null && _setSpan != null) Add(GuideSpan, null, "Guide shows", Model.GuideSpans.Text(_getSpan()), SettingKind.Choice);
             if (options != null)
             {
                 Add(Subtitles, null, "Subtitles by default", OnOff(options.GetSubtitles()), SettingKind.Choice);
@@ -115,6 +119,7 @@ namespace Baird.NewUi.Screens
         public void Refresh()
         {
             if (_getLayout != null) Set(Layout, LayoutText(_getLayout()));
+            if (_getSpan != null) Set(GuideSpan, Model.GuideSpans.Text(_getSpan()));
             if (_options?.Phones != null) Set(Phones, PhonesText(_options.Phones.Connected()));
             if (_options?.Sources != null) Loaded = RefreshSourcesAsync();
         }
@@ -181,6 +186,13 @@ namespace Baird.NewUi.Screens
                     Set(Size, $"{_scale * 100:0}%");
                     _setScale(_scale);
                     return true;
+                case GuideSpan when _getSpan != null:
+                    {
+                        var next = Model.GuideSpans.Step(_getSpan(), op == SettingOp.Prev ? -1 : 1);
+                        _setSpan!(next);
+                        Set(GuideSpan, Model.GuideSpans.Text(next));
+                        return true;
+                    }
                 case Layout when _getLayout != null:
                     {
                         var next = _getLayout() == Model.GuideLayout.Rows ? Model.GuideLayout.Columns : Model.GuideLayout.Rows;
