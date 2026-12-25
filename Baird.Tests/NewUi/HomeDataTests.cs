@@ -126,6 +126,50 @@ namespace Baird.Tests.NewUi
             Assert.DoesNotContain(cards, c => c.Id == "ep1");
         }
 
+        /// <summary>Severance S1 E1–E4 on Apple (skimmed), Slow Horses E1 on Jellyfin, and a film: each with its own history.</summary>
+        private static (HomeData Home, History History) Skimmed(params (string Id, int Minutes, bool Finished)[] watched)
+        {
+            MediaItemData Ep(string id, string show, int n, string source) =>
+                Item(id, $"Episode {n}", source: source, stream: $"http://stream/{id}") with { Details = $"S1:E{n}", SeriesId = $"{source}:{show}", SeriesName = show };
+            var items = new[]
+            {
+                Ep("sev1", "Severance", 1, "Apple"), Ep("sev2", "Severance", 2, "Apple"), Ep("sev3", "Severance", 3, "Apple"), Ep("sev4", "Severance", 4, "Apple"),
+                Ep("sh1", "Slow Horses", 1, "Jellyfin: x"), Item("film1", "Casper", stream: "http://stream/film1"),
+            };
+            var history = new History();
+            foreach (var (id, minutes, finished) in watched)
+                history.Items.Add(new HistoryItem { Id = id, LastPosition = TimeSpan.FromMinutes(finished ? 50 : 10), Duration = TimeSpan.FromMinutes(50), LastWatched = DateTime.Now.AddMinutes(-minutes), IsFinished = finished });
+            var data = new DataService(new List<IMediaProvider> { new Baird.Tests.Mocks.MockMediaProvider("P", items) }, history, new Watchlist(), new MediaItemCache(), new MockMediaDataCache());
+            var home = new HomeData(data, new MockEpgService(), new Seerr())
+            {
+                // The episode after a finished one: the next number in its show.
+                FindNextAfter = (m, ct) => Task.FromResult<HomeCard?>(m.Id == "sev3"
+                    ? new HomeCard(CardKind.Episode, "sev4", "Severance", "S1 E4", null, null, null, "Apple", PlayVia.Mpv, "http://stream/sev4")
+                    : null),
+            };
+            return (home, history);
+        }
+
+        [Fact]
+        public async Task Skimming_a_series_leaves_one_entry_for_it_the_episode_watched_last()
+        {
+            var (home, _) = Skimmed(("sev1", 40, false), ("sev2", 30, false), ("sev4", 10, false), ("sev3", 20, false), ("sh1", 5, false), ("film1", 50, false));
+            var cards = await home.UpNextAsync();
+            Assert.Equal(new[] { "sh1", "sev4", "film1" }, cards.Select(c => c.Id)); // one Severance, the last watched; other shows and films keep theirs
+            Assert.Equal(TimeSpan.FromMinutes(10), cards[1].Resume);
+        }
+
+        [Fact]
+        public async Task A_series_whose_last_watched_episode_was_finished_offers_the_next_one_only()
+        {
+            var (home, _) = Skimmed(("sev1", 40, false), ("sev2", 30, false), ("sev3", 10, true));
+            var cards = await home.UpNextAsync();
+            Assert.Equal(new[] { "sev4" }, cards.Select(c => c.Id)); // not E1 or E2 to resume as well
+            // Watched E1 again since: that's where you are now.
+            var (again, _) = Skimmed(("sev1", 5, false), ("sev2", 30, false), ("sev3", 10, true));
+            Assert.Equal(new[] { "sev1" }, (await again.UpNextAsync()).Select(c => c.Id));
+        }
+
         [Fact]
         public async Task A_lookup_that_fails_leaves_continue_watching_as_it_was()
         {

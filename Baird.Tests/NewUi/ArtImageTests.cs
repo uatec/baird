@@ -1,3 +1,5 @@
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
 using System.Linq;
 using System;
 using Avalonia;
@@ -74,25 +76,22 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void A_channels_card_takes_its_next_programme_in_place()
+        public void A_channels_tile_is_the_channel_with_whats_on_under_it()
         {
-            Bitmap first = Bmp(16, 9), second = Bmp(16, 9);
-            var was = ImageCache.Memory;
-            ImageCache.Memory = url => url == "http://img/p1" ? first : url == "http://img/p2" ? second : null;
-            try
-            {
-                HomeCard Ch(string prog) => new(CardKind.Channel, "ch1", "101  BBC One", prog, null, 0.5, "live", "TV", PlayVia.Mpv, "http://tvh/1",
-                    Programme: new Programme(prog, "ch1", prog, null, null, DateTimeOffset.Now, DateTimeOffset.Now.AddHours(1), ImageUrl: "http://img/" + prog));
-                var card = new Card(Ch("p1"), CardShape.Wide);
-                var picture = card.Picture;
-                Assert.Same(first, picture.Main.Source);
-                card.Update(Ch("p2"));
-                Assert.Same(picture, card.Picture);                 // the same picture control, not a new one fading in from nothing
-                Assert.Same(second, picture.Main.Source);
-                Assert.Same(first, picture.Previous!.Main.Source);  // the new programme's picture crossfades over the old
-                Assert.Equal("p2", card.Data.Sublabel);
-            }
-            finally { ImageCache.Memory = was; }
+            var now = DateTimeOffset.Now;
+            var bbcOne = new Channel("ch1", "101", "BBC One", null, "http://tvh/1");
+            HomeCard Ch(string prog) => new(CardKind.Channel, "ch1", bbcOne.Label, prog, null, 0.5, "live", "TV", PlayVia.Mpv, "http://tvh/1", Channel: bbcOne,
+                Programme: new Programme(prog, "ch1", prog, null, null, now.AddMinutes(-20), now.AddMinutes(12), ImageUrl: "http://img/" + prog));
+            var card = new Card(Ch("Pointless"), CardShape.Wide);
+            string[] Words() => card.GetLogicalDescendants().OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text ?? "").ToArray();
+            Assert.Null(card.Picture.Url);           // no picture of the programme: the tile is the channel (its logo, or its name, on its colours)
+            Assert.Contains("101", Words());         // its number
+            Assert.Contains("● Live", Words());
+            Assert.Contains("BBC One", Words());     // named under the tile
+            Assert.Contains(Words(), w => w.StartsWith("Now: Pointless · ", StringComparison.Ordinal) && w.EndsWith(" min left", StringComparison.Ordinal));
+            card.Update(Ch("Eggheads"));
+            Assert.Contains(Words(), w => w.StartsWith("Now: Eggheads", StringComparison.Ordinal)); // the next programme, in place
+            Assert.Null(card.Picture.Url);
         }
     }
 }

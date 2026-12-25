@@ -140,7 +140,8 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>
         /// Continue watching: what you've watched for a minute or more, most recent first — channels, and videos you haven't finished.
-        /// A finished episode leaves it, but its show's next episode (found through the library and Seerr) takes its place.
+        /// One entry per series: the episode watched last, to resume, or, when that one was finished, the episode after it (found
+        /// through the library and Seerr). Episodes skimmed before it don't each ask to be resumed.
         /// </summary>
         public async Task<IReadOnlyList<HomeCard>> UpNextAsync()
         {
@@ -155,26 +156,51 @@ namespace Baird.NewUi.Adapters
         public async Task<IReadOnlyList<HomeCard>> UpNextOrThrowAsync()
         {
             {
-                var items = (await _data.GetContinueWatchingAsync().ConfigureAwait(false))
-                    .Where(i => !IsHidden(i.Id, i.History?.LastWatched ?? DateTime.MinValue))
-                    .OrderByDescending(i => i.History?.LastWatched ?? DateTime.MinValue).ToList();
+                var watching = (await _data.GetContinueWatchingAsync().ConfigureAwait(false))
+                    .Where(i => !IsHidden(i.Id, When(i))).OrderByDescending(When).ToList();
+                var finished = FindNextAfter != null ? await FinishedAsync().ConfigureAwait(false) : new List<MediaItemViewModel>();
+
+                // Each series is where it was watched last: only that episode counts, finished or not (most recent first, so the first seen wins).
+                var taken = new HashSet<string>();
+                bool Latest(MediaItemViewModel m) => SeriesKeyOf(m) is not { } k || taken.Add(k);
+                var last = watching.Select(m => (m, Finished: false)).Concat(finished.Select(m => (m, Finished: true)))
+                    .OrderByDescending(x => When(x.m)).Where(x => Latest(x.m)).ToList();
+                var items = last.Where(x => !x.Finished).Select(x => x.m).ToList();
                 var cards = await Task.WhenAll(items.Select(async i => i.IsLive || i.Type == MediaType.Channel ? await ChannelCardAsync(i).ConfigureAwait(false) : ItemCard(i))).ConfigureAwait(false);
-                var list = items.Zip(cards, (m, c) => (When: m.History?.LastWatched ?? DateTime.MinValue, Card: c)).Where(x => x.Card != null).Select(x => (x.When, Card: x.Card!)).ToList();
+                var list = items.Zip(cards, (m, c) => (When: When(m), Card: c)).Where(x => x.Card != null).Select(x => (x.When, Card: x.Card!)).ToList();
 
                 if (FindNextAfter != null)
-                    list.AddRange(await NextEpisodesAsync(list.Select(x => x.Card.Id).ToHashSet()).ConfigureAwait(false));
+                    list.AddRange(await NextEpisodesAsync(last.Where(x => x.Finished).Select(x => x.m).Take(MaxFinishedLookups).ToList(), list.Select(x => x.Card.Id).ToHashSet()).ConfigureAwait(false));
                 return LastUpNext = list.OrderByDescending(x => x.When).Select(x => x.Card).ToList();
             }
         }
 
-        private async Task<IReadOnlyList<(DateTime When, HomeCard Card)>> NextEpisodesAsync(HashSet<string> already)
+        private static DateTime When(MediaItemViewModel m) => m.History?.LastWatched ?? DateTime.MinValue;
+
+        /// <summary>
+        /// The series an episode belongs to, by name (the same show on two services is one), so Continue watching keeps one entry for it.
+        /// Null for anything that isn't an episode (a film, a channel): each of those is its own entry.
+        /// </summary>
+        internal static string? SeriesKeyOf(MediaItemViewModel m)
+        {
+            if (m.IsLive || m.Type is MediaType.Channel or MediaType.Brand) return null;
+            var series = ShowData.SeriesOf(m.Data);
+            if (series == null && string.IsNullOrWhiteSpace(m.Subtitle)) return null; // as ItemCard tells an episode from a film
+            return SearchRelevance.Normalize(series?.Name ?? m.Name);
+        }
+
+        /// <summary>Videos watched to the end (not taken off Continue watching), most recent first: each may be followed by its next episode.</summary>
+        private async Task<List<MediaItemViewModel>> FinishedAsync()
         {
             IEnumerable<MediaItemViewModel> history;
             try { history = await _data.GetHistoryItemsAsync().ConfigureAwait(false); }
-            catch (Exception ex) { Console.WriteLine($"[HomeData] Finished episodes failed: {ex.Message}"); return Array.Empty<(DateTime, HomeCard)>(); }
+            catch (Exception ex) { Console.WriteLine($"[HomeData] Finished episodes failed: {ex.Message}"); return new(); }
+            return history.Where(i => i.History is { IsFinished: true } && !i.IsLive && i.Type == MediaType.Video && !IsHidden(i.Id, i.History!.LastWatched))
+                .OrderByDescending(When).ToList();
+        }
 
-            var finished = history.Where(i => i.History is { IsFinished: true } && !i.IsLive && i.Type == MediaType.Video && !IsHidden(i.Id, i.History!.LastWatched))
-                .OrderByDescending(i => i.History!.LastWatched).Take(MaxFinishedLookups).ToList();
+        private async Task<IReadOnlyList<(DateTime When, HomeCard Card)>> NextEpisodesAsync(IReadOnlyList<MediaItemViewModel> finished, HashSet<string> already)
+        {
             var found = await Task.WhenAll(finished.Select(async m =>
             {
                 var key = $"{m.Id}@{m.History!.LastWatched.Ticks}";
