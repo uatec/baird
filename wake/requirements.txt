@@ -1,3 +1,7 @@
-openwakeword==0.6.0
-webrtcvad-wheels
+onnxruntime
+tqdm
+scipy
+scikit-learn
+requests
 numpy
+webrtcvad-wheels

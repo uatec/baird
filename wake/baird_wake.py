@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 import wave
 from typing import NamedTuple
 
@@ -18,7 +19,7 @@ from endpoint import Endpointer
 
 CONFIG_PATH = "~/.baird/config.ini"
 SOCKET_PATH = "~/.baird/voice.sock"
-HEARD_PATH = "~/.baird/voice/heard.wav"
+AUDIO_DIR = "~/.baird/voice"
 
 RATE = 16000
 WAKE_BYTES = 1280 * 2  # 80 ms of 16-bit mono, what openWakeWord takes
@@ -142,15 +143,17 @@ def write_wav(path, audio):
         file.setsampwidth(2)
         file.setframerate(RATE)
         file.writeframes(audio)
-    os.replace(partial, path)  # Baird may still be reading the last one
+    os.replace(partial, path)
 
 
-def request(stream, is_speech, config, heard_path):
+def request(stream, is_speech, config, audio_dir):
     """The lines of one wake, recording the request between the first and the second."""
     yield "woke"
     try:
         audio = record(stream, is_speech, config)
         if audio is not None:
+            # A new name each time: Baird deletes a recording when it has finished with it, which may be after the next.
+            heard_path = os.path.join(audio_dir, f"heard-{uuid.uuid4().hex}.wav")
             write_wav(heard_path, audio)
     except (StreamEnded, OSError):
         yield "nothing"  # so Baird turns the sound back up now
@@ -172,7 +175,7 @@ def listen(stream, model, is_speech, config):
             continue
         log(f"Woke, score {woke:.2f}.")
         send(os.path.expanduser(SOCKET_PATH),
-             request(stream, is_speech, config, os.path.expanduser(HEARD_PATH)))
+             request(stream, is_speech, config, os.path.expanduser(AUDIO_DIR)))
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
         for _ in range(COOLDOWN_FRAMES):
             score()

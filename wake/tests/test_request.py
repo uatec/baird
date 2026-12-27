@@ -13,26 +13,36 @@ CONFIG = baird_wake.Config(True, "hey_jarvis", 0.5, 300, 8, 1, "")
 SPEECH, SILENCE = b"\x01" * 960, bytes(960)
 
 
-def lines(audio, heard):
-    return baird_wake.request(io.BytesIO(audio), lambda frame: frame == SPEECH, CONFIG, str(heard))
+def lines(audio, directory):
+    return baird_wake.request(io.BytesIO(audio), lambda frame: frame == SPEECH, CONFIG, str(directory))
 
 
 def test_a_request_is_recorded_as_16khz_mono_16_bit_wav(tmp_path):
-    heard = tmp_path / "voice" / "heard.wav"
-    assert list(lines(SPEECH * 10 + SILENCE * 50, heard)) == ["woke", f"heard {heard}"]
-    with wave.open(str(heard)) as file:
+    directory = tmp_path / "voice"
+    woke, heard = lines(SPEECH * 30 + SILENCE * 50, directory)
+    path = Path(heard.removeprefix("heard "))
+    assert woke == "woke" and heard.startswith("heard ")
+    assert path.parent == directory and path.name.startswith("heard-") and path.suffix == ".wav"
+    assert list(directory.iterdir()) == [path]
+    with wave.open(str(path)) as file:
         assert (file.getframerate(), file.getnchannels(), file.getsampwidth()) == (16000, 1, 2)
-        assert file.readframes(file.getnframes()) == SPEECH * 10 + SILENCE * 10
+        assert file.readframes(file.getnframes()) == SPEECH * 30 + SILENCE * 10
+
+
+def test_each_wake_gets_its_own_file(tmp_path):
+    audio = SPEECH * 30 + SILENCE * 50
+    first, second = list(lines(audio, tmp_path))[1], list(lines(audio, tmp_path))[1]
+    assert first != second
+    assert len(list(tmp_path.iterdir())) == 2
 
 
 def test_nobody_speaking_is_nothing(tmp_path):
-    heard = tmp_path / "heard.wav"
-    assert list(lines(SILENCE * 50, heard)) == ["woke", "nothing"]
-    assert not heard.exists()
+    assert list(lines(SILENCE * 50, tmp_path)) == ["woke", "nothing"]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_microphone_stopping_mid_request_still_says_nothing(tmp_path):
-    request = lines(SPEECH * 3, tmp_path / "heard.wav")
+    request = lines(SPEECH * 3, tmp_path)
     assert [next(request), next(request)] == ["woke", "nothing"]
     with pytest.raises(baird_wake.StreamEnded):
         next(request)

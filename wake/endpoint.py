@@ -2,11 +2,13 @@
 
 
 class Endpointer:
-    def __init__(self, silence_ms=800, max_s=8, no_speech_s=4, frame_ms=30):
+    def __init__(self, silence_ms=800, max_s=8, no_speech_s=4, frame_ms=30, grace_ms=500):
         self._silence_ms = silence_ms
         self._max_ms = max_s * 1000
         self._no_speech_ms = no_speech_s * 1000
         self._frame_ms = frame_ms
+        # Speech this soon after the wake is taken for the tail of the wake word, unless it carries on past it.
+        self._grace_ms = grace_ms
         self._elapsed = 0
         self._quiet = 0
         self._spoken = False
@@ -15,7 +17,7 @@ class Endpointer:
         """"done" when there is a request to hand over, "nothing" when nobody spoke, None to keep recording."""
         self._elapsed += self._frame_ms
         if is_speech:
-            self._spoken = True
+            self._spoken = self._spoken or self._elapsed > self._grace_ms
             self._quiet = 0
         else:
             self._quiet += self._frame_ms
