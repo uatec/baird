@@ -1,0 +1,112 @@
+using System;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using Baird.NewUi.Adapters;
+using Baird.NewUi.Model;
+using Baird.NewUi.Remote;
+using Baird.ViewModels;
+
+namespace Baird.NewUi.Core
+{
+    /// <summary>
+    /// "Play X" said out loud: watches or plays what's called exactly that, as its page would; anything less certain is shown
+    /// instead. It never requests anything. Its continuations stay on the caller's thread (the UI's), as it opens screens.
+    /// </summary>
+    public sealed class VoicePlay
+    {
+        private readonly Func<string, Task<SearchResults>> _search;
+        private readonly Func<CatalogueTitle, Task<ShowDetails>> _details;
+        private readonly IPhonePlayer _player;
+        private readonly Func<DateTimeOffset> _now;
+        private readonly Action<CatalogueTitle> _openPage;
+        private readonly Action<string> _openSearch;
+        private readonly Action<string> _toast;
+
+        /// <summary><paramref name="details"/> must give the final (settled) details, not the first ones known.</summary>
+        public VoicePlay(Func<string, Task<SearchResults>> search, Func<CatalogueTitle, Task<ShowDetails>> details,
+            IPhonePlayer player, Func<DateTimeOffset> now, Action<CatalogueTitle> openPage, Action<string> openSearch, Action<string> toast)
+        {
+            _search = search;
+            _details = details;
+            _player = player;
+            _now = now;
+            _openPage = openPage;
+            _openSearch = openSearch;
+            _toast = toast;
+        }
+
+        /// <summary>A channel first, then a film or series, then a programme on now.</summary>
+        public async Task PlayAsync(string query)
+        {
+            var results = await _search(query);
+
+            var live = results.Live.Select(h => h.Kind == HitKind.Channel ? h.Card.Channel : null)
+                .FirstOrDefault(c => c != null && Confident(query, c.Name));
+            if (live != null)
+            {
+                await WatchAsync(live);
+                return;
+            }
+
+            var title = results.OnDemand.Select(h => h.Card.Title ?? h.Title ?? ShowData.FromCard(h.Card))
+                .FirstOrDefault(t => Confident(query, t.Name));
+            if (title != null)
+            {
+                await PlayTitleAsync(title);
+                return;
+            }
+
+            var now = _now();
+            var onNow = results.OnTv
+                .FirstOrDefault(h => h.Kind == HitKind.Listing && h.Card.Channel != null && h.Card.Programme is { } p
+                    && p.IsOnAt(now) && Confident(query, p.Title));
+            if (onNow != null)
+                await WatchAsync(onNow.Card.Channel!);
+            else if (!results.IsEmpty)
+                _openSearch(query);
+            else
+                _toast($"I couldn't find {query}.");
+        }
+
+        /// <summary>
+        /// Is <paramref name="name"/> what was asked for? The same words, whatever the case and punctuation, a leading "the"
+        /// and a year in brackets aside.
+        /// </summary>
+        public static bool Confident(string query, string name)
+        {
+            var wanted = Bare(query);
+            return wanted.Length > 0 && wanted == Bare(name);
+        }
+
+        private static string Bare(string text)
+        {
+            var n = SearchRelevance.Normalize(Regex.Replace(text, @"\s*\(\d{4}\)\s*$", ""));
+            return n.StartsWith("the ", StringComparison.Ordinal) ? n[4..] : n;
+        }
+
+        private async Task WatchAsync(Channel channel)
+        {
+            await _player.WatchAsync(channel);
+            _toast($"Watching {channel.Name}");
+        }
+
+        /// <summary>The page's Play button; a title without one opens its page.</summary>
+        private async Task PlayTitleAsync(CatalogueTitle title)
+        {
+            var d = await _details(title);
+            // No request, watchlist, delete or guide buttons: only Play is wanted.
+            var play = ShowActions.For(d, ShowActions.Checking(d), canRequest: false, inWatchlist: null, deleter: null, onTv: null, _now())
+                .FirstOrDefault(a => a.Kind == TitleActionKind.Play);
+            var card = play == null ? null : play.Card ?? ShowActions.EpisodeCard(d, play.Episode!);
+            if (card == null || card.Via == PlayVia.None || card.StreamUrl == null)
+            {
+                _openPage(title);
+                _toast($"{title.Name} isn't available to play.");
+                return;
+            }
+            await _player.PlayAsync(card, d);
+            _toast($"Playing {title.Name}");
+        }
+    }
+}
