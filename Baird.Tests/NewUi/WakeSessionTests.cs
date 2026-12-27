@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Baird.NewUi.Core;
+using Baird.NewUi.Playback;
+using Xunit;
+
+namespace Baird.Tests.NewUi
+{
+    public class WakeSessionTests
+    {
+        private const string Sorry = "toast Sorry, I didn't catch that.";
+        private static readonly TimeSpan Never = TimeSpan.FromMinutes(5);
+
+        private sealed class FakeDuck(List<string> log) : IVoiceDuck
+        {
+            public bool DuckFails;
+
+            public Task DuckAsync()
+            {
+                log.Add("duck");
+                return DuckFails ? Task.FromException(new InvalidOperationException("no sink")) : Task.CompletedTask;
+            }
+
+            public Task RestoreAsync()
+            {
+                log.Add("restore");
+                return Task.CompletedTask;
+            }
+        }
+
+        private readonly List<string> _log = new();
+        private readonly FakeDuck _duck;
+        private Func<string, Task<string?>> _transcribe = _ => Task.FromResult<string?>("play loki");
+        private Func<string, Task> _play;
+
+        public WakeSessionTests()
+        {
+            _duck = new FakeDuck(_log);
+            _play = query => { _log.Add($"play {query}"); return Task.CompletedTask; };
+        }
+
+        private WakeSession Session(TimeSpan? timeout = null) => new(
+            _duck,
+            path => _transcribe(path),
+            query => _play(query),
+            query => _log.Add($"search {query}"),
+            message => _log.Add($"toast {message}"),
+            timeout ?? Never);
+
+        private void Hears(string? heard) => _transcribe = _ => Task.FromResult(heard);
+
+        [Fact]
+        public async Task Waking_turns_the_sound_down_and_says_it_is_listening()
+        {
+            await Session().WokeAsync();
+
+            Assert.Equal(new[] { "toast Listening…", "duck" }, _log);
+        }
+
+        [Fact]
+        public async Task Waking_again_while_busy_does_nothing()
+        {
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.WokeAsync();
+
+            Assert.Empty(_log);
+        }
+
+        [Fact]
+        public async Task The_recording_is_transcribed_and_the_sound_is_back_before_it_plays()
+        {
+            string? transcribed = null;
+            _transcribe = path => { transcribed = path; return Task.FromResult<string?>("play loki"); };
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.HeardAsync("/tmp/said.wav");
+
+            Assert.Equal("/tmp/said.wav", transcribed);
+            Assert.Equal(new[] { "restore", "play loki" }, _log);
+        }
+
+        [Theory]
+        [InlineData("find loki", "search loki")]
+        [InlineData("Simpsons", Sorry)]
+        [InlineData(null, Sorry)]
+        public async Task What_was_heard_searches_or_is_apologised_for(string? heard, string expected)
+        {
+            Hears(heard);
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.HeardAsync("said.wav");
+
+            Assert.Equal(new[] { "restore", expected }, _log);
+        }
+
+        [Fact]
+        public async Task Nothing_said_puts_the_sound_back_quietly()
+        {
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.NothingAsync();
+            Assert.Equal(new[] { "restore" }, _log);
+
+            await session.WokeAsync();
+            Assert.Contains("duck", _log);
+        }
+
+        [Fact]
+        public async Task A_recording_without_a_wake_is_still_handled()
+        {
+            await Session().HeardAsync("said.wav");
+
+            Assert.Equal(new[] { "play loki" }, _log);
+        }
+
+        [Fact]
+        public async Task Hearing_nothing_back_frees_the_session_and_a_late_recording_still_plays()
+        {
+            var session = Session(TimeSpan.FromMilliseconds(50));
+            await session.WokeAsync();
+
+            await Until(() => _log.Contains("restore"));
+            _log.Clear();
+            await session.HeardAsync("said.wav");
+            Assert.Equal(new[] { "play loki" }, _log);
+
+            _log.Clear();
+            await Until(async () =>
+            {
+                await session.WokeAsync();
+                return _log.Contains("duck");
+            });
+        }
+
+        [Fact]
+        public async Task A_transcription_that_never_ends_does_not_keep_the_sound_down()
+        {
+            _transcribe = _ => new TaskCompletionSource<string?>().Task;
+            var session = Session(TimeSpan.FromMilliseconds(50));
+            await session.WokeAsync();
+
+            _ = session.HeardAsync("said.wav");
+
+            await Until(() => _log.Contains("restore"));
+        }
+
+        [Fact]
+        public async Task An_old_recording_that_finishes_late_leaves_the_new_wake_alone()
+        {
+            var transcript = new TaskCompletionSource<string?>();
+            _transcribe = _ => transcript.Task;
+            var session = Session();
+            var old = session.HeardAsync("said.wav");
+            await session.WokeAsync();
+            _log.Clear();
+
+            transcript.SetResult("play loki");
+            await old;
+            await session.WokeAsync();
+
+            Assert.Equal(new[] { "play loki" }, _log);
+        }
+
+        [Fact]
+        public async Task A_failed_transcription_apologises_and_frees_the_session()
+        {
+            _transcribe = _ => Task.FromException<string?>(new InvalidOperationException("bad wav"));
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.HeardAsync("said.wav");
+
+            Assert.Equal(new[] { "restore", Sorry }, _log);
+            await session.WokeAsync();
+            Assert.Contains("duck", _log);
+        }
+
+        [Fact]
+        public async Task A_failed_play_frees_the_session()
+        {
+            _play = _ => Task.FromException(new InvalidOperationException("offline"));
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.HeardAsync("said.wav");
+
+            Assert.Equal(new[] { "restore" }, _log);
+            await session.WokeAsync();
+            Assert.Contains("duck", _log);
+        }
+
+        [Fact]
+        public async Task A_failed_duck_is_restored_and_frees_the_session()
+        {
+            _duck.DuckFails = true;
+            var session = Session();
+
+            await session.WokeAsync();
+            Assert.Equal(new[] { "toast Listening…", "duck", "restore" }, _log);
+
+            _duck.DuckFails = false;
+            _log.Clear();
+            await session.WokeAsync();
+            Assert.Contains("duck", _log);
+        }
+
+        private static Task Until(Func<bool> done) => Until(() => Task.FromResult(done()));
+
+        private static async Task Until(Func<Task<bool>> done)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!await done())
+            {
+                Assert.True(DateTime.UtcNow < deadline, "timed out");
+                await Task.Delay(10);
+            }
+        }
+    }
+}
