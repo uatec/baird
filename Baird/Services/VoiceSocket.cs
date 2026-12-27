@@ -10,7 +10,8 @@ namespace Baird.Services
     /// <summary>
     /// A Unix socket, private to this user, for the wake-word service. It connects once per wake and sends lines:
     /// "woke", then "heard &lt;wav path&gt;" (a recording inside the audio directory) or "nothing". Connections are served one
-    /// at a time, and the callbacks run in the order the lines arrive.
+    /// at a time, and the callbacks run in the order the lines arrive. When "woke" answers false (the wake is ignored), the
+    /// rest of that connection is dropped, and its recording deleted.
     /// </summary>
     public sealed class VoiceSocket : IDisposable
     {
@@ -18,7 +19,7 @@ namespace Baird.Services
 
         private readonly string _path;
         private readonly string _audioDir;
-        private readonly Func<Task> _woke;
+        private readonly Func<Task<bool>> _woke;
         private readonly Func<string, Task> _heard;
         private readonly Func<Task> _nothing;
         private readonly CancellationTokenSource _stop = new();
@@ -26,7 +27,7 @@ namespace Baird.Services
 
         internal TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
-        public VoiceSocket(string path, string audioDir, Func<Task> woke, Func<string, Task> heard, Func<Task> nothing)
+        public VoiceSocket(string path, string audioDir, Func<Task<bool>> woke, Func<string, Task> heard, Func<Task> nothing)
         {
             _path = path;
             _audioDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(audioDir)) + Path.DirectorySeparatorChar;
@@ -69,7 +70,13 @@ namespace Baird.Services
                 }
                 catch (Exception) when (_stop.IsCancellationRequested) { return; }
                 catch (OperationCanceledException) { Console.WriteLine("[VoiceSocket] Closed an idle connection."); }
-                catch (Exception ex) { Console.WriteLine($"[VoiceSocket] Connection failed: {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VoiceSocket] Connection failed: {ex.Message}");
+                    // Accept may be what failed, and would fail again at once.
+                    try { await Task.Delay(1000, _stop.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
+                }
             }
         }
 
@@ -77,6 +84,7 @@ namespace Baird.Services
         {
             var buffer = new byte[MaxLine + 1]; // the longest line and its newline
             var length = 0;
+            var ignored = false;
             while (true)
             {
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
@@ -89,7 +97,9 @@ namespace Baird.Services
                 int end;
                 while ((end = Array.IndexOf(buffer, (byte)'\n', start, length - start)) >= 0)
                 {
-                    await HandleAsync(Encoding.UTF8.GetString(buffer, start, end - start)).ConfigureAwait(false);
+                    var line = Encoding.UTF8.GetString(buffer, start, end - start);
+                    if (ignored) Drop(line);
+                    else ignored = !await HandleAsync(line).ConfigureAwait(false);
                     start = end + 1;
                 }
                 length -= start;
@@ -103,20 +113,31 @@ namespace Baird.Services
             }
         }
 
-        private async Task HandleAsync(string line)
+        private const string Heard = "heard ";
+
+        /// <summary>False when the line was a wake that is ignored.</summary>
+        private async Task<bool> HandleAsync(string line)
         {
-            const string heard = "heard ";
             try
             {
-                if (line == "woke") await _woke().ConfigureAwait(false);
+                if (line == "woke") return await _woke().ConfigureAwait(false);
                 else if (line == "nothing") await _nothing().ConfigureAwait(false);
-                else if (line.StartsWith(heard, StringComparison.Ordinal))
+                else if (line.StartsWith(Heard, StringComparison.Ordinal))
                 {
-                    if (Recording(line[heard.Length..]) is { } path) await _heard(path).ConfigureAwait(false);
+                    if (Recording(line[Heard.Length..]) is { } path) await _heard(path).ConfigureAwait(false);
                     else Console.WriteLine($"[VoiceSocket] Ignored a recording outside {_audioDir}");
                 }
             }
             catch (Exception ex) { Console.WriteLine($"[VoiceSocket] Handling a line failed: {ex.Message}"); }
+            return true;
+        }
+
+        /// <summary>Nothing will transcribe an ignored wake's recording, so it is deleted here.</summary>
+        private void Drop(string line)
+        {
+            if (!line.StartsWith(Heard, StringComparison.Ordinal) || Recording(line[Heard.Length..]) is not { } path) return;
+            try { File.Delete(path); }
+            catch (Exception ex) { Console.WriteLine($"[VoiceSocket] Couldn't delete {path}: {ex.Message}"); }
         }
 
         /// <summary>The resolved path, if it is an absolute one inside the audio directory.</summary>

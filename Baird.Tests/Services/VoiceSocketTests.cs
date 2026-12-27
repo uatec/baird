@@ -33,9 +33,9 @@ namespace Baird.Tests.Services
 
         private Task Record(string call) { _calls.Writer.TryWrite(call); return Task.CompletedTask; }
 
-        private VoiceSocket Start(Func<Task>? woke = null, TimeSpan? idle = null)
+        private VoiceSocket Start(Func<Task<bool>>? woke = null, TimeSpan? idle = null)
         {
-            _socket = new VoiceSocket(_path, _audio, woke ?? (() => Record("woke")), p => Record("heard " + p), () => Record("nothing"))
+            _socket = new VoiceSocket(_path, _audio, woke ?? (async () => { await Record("woke"); return true; }), p => Record("heard " + p), () => Record("nothing"))
             {
                 IdleTimeout = idle ?? TimeSpan.FromSeconds(30)
             };
@@ -146,6 +146,24 @@ namespace Baird.Tests.Services
 
             Assert.Equal("nothing", await NextAsync());
             Assert.Equal("nothing", await NextAsync());
+        }
+
+        [Fact]
+        public async Task DropsTheRestOfAConnectionWhoseWakeWasIgnored()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            var wakes = 0;
+            Start(woke: async () => { await Record("woke"); return ++wakes > 1; });
+            var dropped = Path.Combine(_audio, "dropped.wav");
+            File.WriteAllText(dropped, "audio");
+
+            await SendAsync($"woke\nheard {dropped}\nnothing\n");
+            await SendAsync($"woke\nheard {_audio}/b.wav\n");
+
+            Assert.Equal("woke", await NextAsync());
+            Assert.Equal("woke", await NextAsync());
+            Assert.Equal($"heard {_audio}/b.wav", await NextAsync());
+            Assert.False(File.Exists(dropped));
         }
 
         [Fact]

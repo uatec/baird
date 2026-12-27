@@ -62,10 +62,10 @@ namespace Baird.Tests.NewUi
         public async Task Waking_again_while_busy_does_nothing()
         {
             var session = Session();
-            await session.WokeAsync();
+            Assert.True(await session.WokeAsync());
             _log.Clear();
 
-            await session.WokeAsync();
+            Assert.False(await session.WokeAsync());
 
             Assert.Empty(_log);
         }
@@ -155,20 +155,44 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public async Task An_old_recording_that_finishes_late_leaves_the_new_wake_alone()
+        public async Task A_wake_while_a_recording_is_being_handled_is_ignored()
+        {
+            var playing = new TaskCompletionSource();
+            _play = _ => playing.Task;
+            var session = Session();
+            Assert.True(await session.WokeAsync());
+            var old = session.HeardAsync("said.wav");
+            _log.Clear();
+
+            Assert.False(await session.WokeAsync());
+            Assert.Empty(_log);
+
+            playing.SetResult();
+            await old;
+            Assert.True(await session.WokeAsync());
+        }
+
+        [Fact]
+        public async Task The_sound_coming_back_on_time_out_does_not_let_a_second_request_in()
         {
             var transcript = new TaskCompletionSource<string?>();
-            _transcribe = _ => transcript.Task;
-            var session = Session();
-            var old = session.HeardAsync("said.wav");
+            var transcriptions = 0;
+            _transcribe = _ => { transcriptions++; return transcript.Task; };
+            var session = Session(TimeSpan.FromMilliseconds(50));
             await session.WokeAsync();
+            var old = session.HeardAsync("said.wav");
+            await Until(() => _log.Contains("restore"));
             _log.Clear();
+
+            Assert.False(await session.WokeAsync());
+            await session.HeardAsync("another.wav");
+            Assert.Empty(_log);
+            Assert.Equal(1, transcriptions);
 
             transcript.SetResult("play loki");
             await old;
-            await session.WokeAsync();
-
             Assert.Equal(new[] { "play loki" }, _log);
+            Assert.True(await session.WokeAsync());
         }
 
         [Fact]

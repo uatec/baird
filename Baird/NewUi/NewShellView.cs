@@ -544,7 +544,7 @@ namespace Baird.NewUi
                     title => { Wake(); _ctx.OpenShow(title); },
                     text => { Wake(); OpenSearch(text); },
                     _shell.Toast);
-                Task Play(string query) => VoiceOnUiAsync(() => voicePlay.PlayAsync(query));
+                Task Play(string query) => VoiceActAsync(() => voicePlay.PlayAsync(query));
                 if (voiceKey != Key.None)
                     _voice = new VoiceSearch(speech, OpenSearch, Play, _shell.Toast);
                 if (wakeOn)
@@ -611,18 +611,36 @@ namespace Baird.NewUi
                     }
                 },
                 play,
-                text => _ = VoiceOnUiAsync(() => { openSearch(text); return Task.CompletedTask; }),
+                text => _ = VoiceActAsync(() => { openSearch(text); return Task.CompletedTask; }),
                 text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
-                TimeSpan.FromSeconds(15));
+                // The service records for up to WakeMaxSeconds; transcribing it needs a while more.
+                TimeSpan.FromSeconds((double.TryParse(config["Baird:WakeMaxSeconds"], NumberStyles.Float, CultureInfo.InvariantCulture,
+                    out var max) && max is > 0 and <= 600 ? max : 8) + 7));
             var baird = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird");
             // The session lives on the UI thread. Only the wake is waited for: a slow transcription must not hold up the socket.
             var socket = new VoiceSocket(Path.Combine(baird, "voice.sock"), Path.Combine(baird, "voice"),
-                woke: () => VoiceOnUiAsync(session.WokeAsync),
+                woke: async () =>
+                {
+                    var taken = true;
+                    await VoiceOnUiAsync(async () => taken = await session.WokeAsync());
+                    return taken;
+                },
                 heard: path => { Dispatcher.UIThread.Post(() => _ = session.HeardAsync(path)); return Task.CompletedTask; },
                 nothing: () => { Dispatcher.UIThread.Post(() => _ = session.NothingAsync()); return Task.CompletedTask; });
             socket.Start();
             return socket;
         }
+
+        /// <summary>Plays or searches for what was asked, saying so on screen if that fails.</summary>
+        private Task VoiceActAsync(Func<Task> work) => VoiceOnUiAsync(async () =>
+        {
+            try { await work(); }
+            catch
+            {
+                _shell.Toast("Sorry, something went wrong.");
+                throw;
+            }
+        });
 
         /// <summary>Runs voice work on the UI thread; a failure is logged, not thrown.</summary>
         private static Task VoiceOnUiAsync(Func<Task> work) => Dispatcher.UIThread.InvokeAsync(async () =>

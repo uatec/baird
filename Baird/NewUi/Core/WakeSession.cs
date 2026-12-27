@@ -23,6 +23,8 @@ namespace Baird.NewUi.Core
         /// <summary>Counts wakes, so work left over from an earlier one can't end a later one. The first is 1.</summary>
         private int _wake;
         private bool _busy;
+        /// <summary>A recording is being acted on. That can outlast its wake's time, and nothing else is taken until it ends.</summary>
+        private bool _handling;
         private bool _ducked;
         private CancellationTokenSource? _expiry;
 
@@ -37,9 +39,10 @@ namespace Baird.NewUi.Core
             _timeout = timeout;
         }
 
-        public async Task WokeAsync()
+        /// <summary>False when the wake is ignored because an earlier one isn't finished: its recording is to be dropped.</summary>
+        public async Task<bool> WokeAsync()
         {
-            if (_busy) return;
+            if (_busy || _handling) return false;
             _busy = true;
             _ducked = true;
             var wake = ++_wake;
@@ -53,11 +56,14 @@ namespace Baird.NewUi.Core
                 Console.WriteLine($"[Voice] Couldn't turn the sound down: {ex.Message}");
                 await EndAsync(wake);
             }
+            return true;
         }
 
-        /// <summary>Handled even without a wake, or after its time ran out.</summary>
+        /// <summary>Handled even without a wake, or after its time ran out; ignored while another is being handled.</summary>
         public async Task HeardAsync(string wavPath)
         {
+            if (_handling) return;
+            _handling = true;
             var wake = _busy ? _wake : 0;
             try
             {
@@ -66,7 +72,9 @@ namespace Baird.NewUi.Core
                 catch (Exception ex) { Console.WriteLine($"[Voice] Transcription failed: {ex.Message}"); }
 
                 await RestoreAsync(wake);
-                switch (heard == null ? null : VoiceCommand.Parse(heard, fromWake: true))
+                var intent = heard == null ? null : VoiceCommand.Parse(heard, fromWake: true);
+                Console.WriteLine($"[Voice] heard \"{heard}\" → {Describe(intent)}");
+                switch (intent)
                 {
                     case PlayIntent play: await _play(play.Query); break;
                     case SearchIntent search: _search(search.Query); break;
@@ -74,8 +82,19 @@ namespace Baird.NewUi.Core
                 }
             }
             catch (Exception ex) { Console.WriteLine($"[Voice] Couldn't do what was asked: {ex.Message}"); }
-            finally { await EndAsync(wake); }
+            finally
+            {
+                await EndAsync(wake);
+                _handling = false;
+            }
         }
+
+        private static string Describe(VoiceIntent? intent) => intent switch
+        {
+            PlayIntent play => $"play \"{play.Query}\"",
+            SearchIntent search => $"search \"{search.Query}\"",
+            _ => "unknown",
+        };
 
         public Task NothingAsync() => EndAsync(_wake);
 
