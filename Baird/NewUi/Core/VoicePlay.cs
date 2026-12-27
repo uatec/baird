@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Model;
 using Baird.NewUi.Remote;
+using Baird.Services;
 using Baird.ViewModels;
 
 namespace Baird.NewUi.Core
@@ -36,13 +37,17 @@ namespace Baird.NewUi.Core
             _toast = toast;
         }
 
-        /// <summary>A channel first, then a film or series that can play, then a programme on now.</summary>
+        /// <summary>
+        /// A TV channel first, then a film or series that can play, then a programme on now, then a radio station: there are
+        /// thousands of stations, so one may well be named like a show.
+        /// </summary>
         public async Task PlayAsync(string query)
         {
             var results = await _search(query);
 
-            var live = results.Live.Select(h => h.Kind == HitKind.Channel ? h.Card.Channel : null)
-                .FirstOrDefault(c => c != null && Confident(query, c.Name));
+            var channels = results.Live.Select(h => h.Kind == HitKind.Channel ? h.Card.Channel : null)
+                .OfType<Channel>().Where(c => Confident(query, c.Name)).ToList();
+            var live = channels.FirstOrDefault(c => !IsStation(c));
             if (live != null)
             {
                 await WatchAsync(live);
@@ -61,6 +66,8 @@ namespace Baird.NewUi.Core
                     && p.IsOnAt(now) && Confident(query, p.Title));
             if (onNow != null)
                 await WatchAsync(onNow.Card.Channel!);
+            else if (channels.FirstOrDefault(IsStation) is { } station)
+                await WatchAsync(station);
             else if (titles.Count > 0)
             {
                 _openPage(titles[0]);
@@ -71,6 +78,8 @@ namespace Baird.NewUi.Core
             else
                 _toast($"I couldn't find {query}.");
         }
+
+        private static bool IsStation(Channel channel) => channel.Id.StartsWith(RadioBrowserService.IdPrefix, StringComparison.Ordinal);
 
         /// <summary>
         /// Is <paramref name="name"/> what was asked for? The same words, whatever the case and punctuation, a leading "the"
@@ -104,7 +113,8 @@ namespace Baird.NewUi.Core
             var card = first.Card ?? ShowActions.EpisodeCard(d, first.Episode!);
             if (card.Via == PlayVia.None || card.StreamUrl == null) return false;
             await _player.PlayAsync(card, d);
-            _toast($"Playing {title.Name}");
+            var service = CatalogueSearch.ServiceOf(card.Source);
+            _toast(service.Length > 0 ? $"Playing {title.Name} on {service}" : $"Playing {title.Name}");
             return true;
         }
     }

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Baird.NewUi.Core;
 using Baird.NewUi.Model;
 using Baird.NewUi.Remote;
+using Baird.Services;
 using Xunit;
 
 namespace Baird.Tests.NewUi
@@ -13,6 +14,8 @@ namespace Baird.Tests.NewUi
     {
         private static readonly DateTimeOffset Now = new(2026, 12, 27, 20, 0, 0, TimeSpan.Zero);
         private static readonly Channel BbcOne = new("ch1", "101", "BBC One", null, "http://tvh/1");
+
+        private static readonly Channel Station = new(RadioBrowserService.IdPrefix + "abc", "", "Loki", null, "http://radio/loki", IsRadio: true);
 
         [Theory]
         [InlineData("the simpsons", "The Simpsons", true)]
@@ -38,7 +41,7 @@ namespace Baird.Tests.NewUi
             var (card, show) = Assert.Single(rig.Played);
             Assert.Equal("e2", card.Id);
             Assert.Same(d, show);
-            Assert.Equal(new[] { "Playing The Simpsons" }, rig.Toasts);
+            Assert.Equal(new[] { "Playing The Simpsons on Jellyfin" }, rig.Toasts);
             Assert.Empty(rig.Pages);
         }
 
@@ -52,7 +55,7 @@ namespace Baird.Tests.NewUi
 
             var (card, _) = Assert.Single(rig.Played);
             Assert.Equal(("heat", TimeSpan.FromMinutes(40)), (card.Id, card.Resume));
-            Assert.Equal(new[] { "Playing Heat" }, rig.Toasts);
+            Assert.Equal(new[] { "Playing Heat on Jellyfin" }, rig.Toasts);
         }
 
         [Theory]
@@ -111,6 +114,56 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task The_service_it_plays_on_is_named()
+        {
+            var t = Title(TitleKind.Film, "Loki", new TitleSource("Disney+", "disney:loki", PlayVia.Browser, "https://disney/loki"));
+            var rig = new Rig(Results(onDemand: new[] { Hit(t) }), new ShowDetails(t, Array.Empty<Season>()));
+
+            await rig.Voice.PlayAsync("loki");
+
+            Assert.Equal(new[] { "Playing Loki on Disney+" }, rig.Toasts);
+        }
+
+        [Fact]
+        public async Task A_title_that_can_play_beats_a_radio_station()
+        {
+            var t = Title(TitleKind.Film, "Loki", Source("loki"));
+            var rig = new Rig(Results(live: new[] { ChannelHit(Station) }, onDemand: new[] { Hit(t) }), new ShowDetails(t, Array.Empty<Season>()));
+
+            await rig.Voice.PlayAsync("loki");
+
+            Assert.Equal("loki", Assert.Single(rig.Played).Card.Id);
+            Assert.Empty(rig.Watched);
+        }
+
+        [Fact]
+        public async Task A_programme_on_now_beats_a_radio_station()
+        {
+            var rig = new Rig(Results(live: new[] { ChannelHit(Station) }, onTv: new[] { Listing(BbcOne, "Loki", Now.AddMinutes(-10)) }));
+
+            await rig.Voice.PlayAsync("loki");
+
+            Assert.Equal(new[] { BbcOne }, rig.Watched);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)] // and a title of that name with nothing to play
+        public async Task A_radio_station_is_listened_to_when_nothing_else_can_play(bool unplayableTitle)
+        {
+            var t = Title(TitleKind.Film, "Loki");
+            var rig = new Rig(Results(live: new[] { ChannelHit(Station) }, onDemand: unplayableTitle ? new[] { Hit(t) } : null),
+                new ShowDetails(t, Array.Empty<Season>()));
+
+            await rig.Voice.PlayAsync("loki");
+
+            Assert.Equal(new[] { Station }, rig.Watched);
+            Assert.Empty(rig.Pages);
+            Assert.Empty(rig.Searches);
+            Assert.Equal(new[] { "Watching Loki" }, rig.Toasts);
+        }
+
+        [Fact]
         public async Task A_programme_on_now_is_watched_when_there_is_no_title()
         {
             var two = new Channel("ch2", "102", "BBC Two", null, "http://tvh/2");
@@ -147,7 +200,7 @@ namespace Baird.Tests.NewUi
 
             Assert.Equal("owned", Assert.Single(rig.Played).Card.Id);
             Assert.Empty(rig.Pages);
-            Assert.Equal(new[] { "Playing The Simpsons" }, rig.Toasts);
+            Assert.Equal(new[] { "Playing The Simpsons on Jellyfin" }, rig.Toasts);
         }
 
         [Fact]

@@ -19,6 +19,33 @@ namespace Baird.Tests.NewUi
         public void Asking_to_play_something_plays_it(string heard, string query) =>
             Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, true));
 
+        // The recording starts with the tail of the wake word, as Whisper writes it.
+        [Theory]
+        [InlineData("Jarvis, play Loki")]
+        [InlineData("Bird, play Loki")]
+        [InlineData("Beard, play Loki")]
+        [InlineData("Bared play Loki")]
+        [InlineData("Bayard. Play Loki.")]
+        [InlineData("Hey Beard, play Loki")]
+        [InlineData("Bird, can you play Loki?")]
+        public void The_tail_of_the_wake_word_is_ignored(string heard)
+        {
+            Assert.Equal(new PlayIntent("Loki"), VoiceCommand.Parse(heard, true));
+            Assert.Equal(new PlayIntent("Loki"), VoiceCommand.Parse(heard, false));
+        }
+
+        [Theory]
+        [InlineData("Bird Box")]
+        [InlineData("Jarvis")]
+        [InlineData("Beard Club")]
+        [InlineData("Birdman")]
+        public void From_the_voice_key_a_name_starting_like_the_wake_word_is_kept(string heard) =>
+            Assert.Equal(new SearchIntent(heard), VoiceCommand.Parse(heard, false));
+
+        [Fact]
+        public void After_the_wake_word_a_wake_word_tail_alone_is_unknown() =>
+            Assert.Equal(new UnknownIntent("Bird Box"), VoiceCommand.Parse("Bird Box", true));
+
         [Theory]
         [InlineData("Search for Loki", "Loki")]
         [InlineData("find loki", "loki")]
