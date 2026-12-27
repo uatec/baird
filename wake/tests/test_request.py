@@ -46,3 +46,28 @@ def test_the_microphone_stopping_mid_request_still_says_nothing(tmp_path):
     assert [next(request), next(request)] == ["woke", "nothing"]
     with pytest.raises(baird_wake.StreamEnded):
         next(request)
+
+
+def test_a_model_that_will_not_load_is_logged_and_waits_before_failing(monkeypatch, capsys):
+    def broken(name):
+        raise RuntimeError("no model")
+
+    monkeypatch.setitem(sys.modules, "webrtcvad", type(sys)("webrtcvad"))
+    monkeypatch.setattr(baird_wake, "load_config", lambda path: CONFIG)
+    monkeypatch.setattr(baird_wake, "load_model", broken)
+    slept = []
+
+    assert baird_wake.main(sleep=slept.append) == 1
+    assert slept == [600]
+    out = capsys.readouterr().out
+    assert out.startswith("[wake] ") and "no model" in out
+
+
+def test_a_missing_vad_package_waits_before_failing(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "webrtcvad", None)  # makes the import fail
+    monkeypatch.setattr(baird_wake, "load_config", lambda path: CONFIG)
+    slept = []
+
+    assert baird_wake.main(sleep=slept.append) == 1
+    assert slept == [600]
+    assert capsys.readouterr().out.startswith("[wake] ")

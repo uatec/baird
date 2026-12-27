@@ -197,8 +197,8 @@ page use (`CatalogueSearch`, `ShowData.DetailsAsync`, `ShowActions.For`, `IPhone
 ### Task 8: Pi trial with "hey jarvis" (gate — manual, not released)
 
 Coordinate before restarting Baird on the Pi (see the Pi ops notes). Deploy the branch build by hand; copy `wake/` to
-`~/.baird/wake/`, `python3 -m venv ~/.baird/wake/venv && ~/.baird/wake/venv/bin/pip install -r requirements.txt`,
-install the unit, set `Voice=on`.
+a temporary directory on the Pi and run `install.sh` from it (it builds the venv and copies the service into
+`~/.baird/wake/`), install the unit, set `Voice=on`.
 
 - [ ] **Step 1:** Say "hey jarvis, play The Simpsons", "hey jarvis, play BBC One", "hey jarvis, find Loki" — each does what the spec says; check on screen (screenshot), not from logs alone.
 - [ ] **Step 2:** One evening of normal live TV with `BAIRD_AV_LOG=true`: count `baird-wake` wake log lines (`journalctl --user -u baird-wake`) and compare `vo_drops` with a night without the service.

@@ -27,6 +27,7 @@ VAD_MS = 30
 VAD_BYTES = RATE * VAD_MS // 1000 * 2
 COOLDOWN_FRAMES = 25  # 2 s of wake frames
 RESTART_SECONDS = 2
+LOAD_RETRY_SECONDS = 600
 
 
 class Config(NamedTuple):
@@ -209,16 +210,22 @@ def load_model(name):
     return openwakeword.Model(wakeword_models=[path if custom else name], inference_framework=framework)
 
 
-def main():
+def main(sleep=time.sleep):
     config = load_config(os.path.expanduser(CONFIG_PATH))
     if not config.voice:
         log("Voice isn't on in config.ini; not listening.")
         return 0
 
-    import webrtcvad
+    try:
+        import webrtcvad
 
-    model = load_model(config.model)
-    vad = webrtcvad.Vad(2)
+        model = load_model(config.model)
+        vad = webrtcvad.Vad(2)
+    except Exception as error:
+        log(f"Couldn't load the wake word model {config.model}: {type(error).__name__}: {error}")
+        log(f"Run install.sh again if something is missing. Trying again in {LOAD_RETRY_SECONDS} s.")
+        sleep(LOAD_RETRY_SECONDS)  # so systemd doesn't restart it over and over
+        return 1
 
     def is_speech(frame):
         return vad.is_speech(frame, RATE)

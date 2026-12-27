@@ -2,6 +2,9 @@
 Description=Baird wake word listener
 PartOf=graphical-session.target
 After=graphical-session.target
+# Give up on a service that keeps crashing, rather than restarting it for ever.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 ExecStart=%h/.baird/wake/venv/bin/python %h/.baird/wake/baird_wake.py
