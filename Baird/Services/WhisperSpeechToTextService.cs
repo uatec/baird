@@ -94,7 +94,15 @@ namespace Baird.Services
                 return null;
             }
 
-            // ── 3. Load model (lazy) ─────────────────────────────────────────
+            var result = await TranscribeFileAsync(TempWavPath);
+            try { File.Delete(TempWavPath); } catch { }
+            return result;
+        }
+
+        /// <summary>What was said in a WAV recording, or null if nothing could be made of it. The file is left where it is.</summary>
+        public async Task<string?> TranscribeFileAsync(string wavPath)
+        {
+            // ── Load model (lazy) ─────────────────────────────────────────
             if (_whisperFactory == null)
             {
                 if (string.IsNullOrWhiteSpace(_modelPath) || !File.Exists(_modelPath))
@@ -116,14 +124,15 @@ namespace Baird.Services
                 }
             }
 
-            // ── 4. Transcribe ────────────────────────────────────────────────
+            // ── Transcribe ────────────────────────────────────────────────
             try
             {
                 using var processor = _whisperFactory.CreateBuilder()
                     .WithLanguage("auto")
+                    .WithThreads(2) // the other two cores stay with the video decoder
                     .Build();
 
-                using var fileStream = File.OpenRead(TempWavPath);
+                using var fileStream = File.OpenRead(wavPath);
 
                 var transcript = new System.Text.StringBuilder();
                 await foreach (var segment in processor.ProcessAsync(fileStream))
@@ -139,10 +148,6 @@ namespace Baird.Services
             {
                 Console.WriteLine($"[WhisperSTT] Transcription error: {ex.Message}");
                 return null;
-            }
-            finally
-            {
-                try { File.Delete(TempWavPath); } catch { }
             }
         }
 
