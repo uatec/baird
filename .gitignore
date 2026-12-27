@@ -5,3 +5,5 @@ publish
 config.ini
 example-seer-payloads
 .superpowers/
+__pycache__/
+.pytest_cache/
