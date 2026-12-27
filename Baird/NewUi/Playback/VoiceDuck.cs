@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Baird.NewUi.Playback
@@ -30,6 +32,31 @@ namespace Baird.NewUi.Playback
             _run = run;
             _percent = percent;
         }
+
+        /// <summary>
+        /// Runs a volume command (a program and its space-separated arguments) off the caller's thread. Never throws: a command
+        /// that fails or outlasts <paramref name="timeout"/> (and is killed) is only logged.
+        /// </summary>
+        internal static Task RunCommandAsync(string command, TimeSpan timeout) => Task.Run(async () =>
+        {
+            try
+            {
+                var parts = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var start = new ProcessStartInfo(parts[0]) { UseShellExecute = false };
+                foreach (var argument in parts[1..]) start.ArgumentList.Add(argument);
+                using var process = Process.Start(start)!;
+                using var limit = new CancellationTokenSource(timeout);
+                try { await process.WaitForExitAsync(limit.Token); }
+                catch (OperationCanceledException)
+                {
+                    process.Kill(entireProcessTree: true);
+                    Console.WriteLine($"[Voice] Gave up on '{command}' after {timeout.TotalSeconds:0.#} s.");
+                    return;
+                }
+                if (process.ExitCode != 0) Console.WriteLine($"[Voice] '{command}' failed with exit code {process.ExitCode}.");
+            }
+            catch (Exception ex) { Console.WriteLine($"[Voice] Couldn't run '{command}': {ex.Message}"); }
+        });
 
         public Task DuckAsync() => _ducked ??= TurnDownAsync();
 

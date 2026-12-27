@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Baird.NewUi.Playback;
 using Xunit;
@@ -100,6 +102,20 @@ namespace Baird.Tests.NewUi
             await up;
 
             Assert.Equal(new[] { -10, 10 }, _sonos);
+        }
+
+        [Fact]
+        public async Task A_volume_command_that_cannot_run_never_throws()
+        {
+            await VoiceDuck.RunCommandAsync("baird-no-such-program 1", TimeSpan.FromSeconds(3));
+        }
+
+        [Fact]
+        public async Task A_volume_command_that_hangs_is_given_up_on()
+        {
+            var started = Stopwatch.StartNew();
+            await VoiceDuck.RunCommandAsync("sleep 30", TimeSpan.FromMilliseconds(200));
+            Assert.True(started.Elapsed < TimeSpan.FromSeconds(10));
         }
     }
 }

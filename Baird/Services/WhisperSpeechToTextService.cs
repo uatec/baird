@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Whisper.net;
 using Whisper.net.Ggml;
@@ -14,6 +15,7 @@ namespace Baird.Services
         private static readonly string TempWavPath = Path.Combine(Path.GetTempPath(), "baird_voice.wav");
 
         private readonly string? _modelPath;
+        private readonly SemaphoreSlim _transcribing = new(1); // the voice key and the wake word share this service
         private WhisperFactory? _whisperFactory;
         private Process? _recorderProcess;
         private bool _isDisposed;
@@ -94,13 +96,23 @@ namespace Baird.Services
                 return null;
             }
 
-            var result = await TranscribeFileAsync(TempWavPath);
-            try { File.Delete(TempWavPath); } catch { }
-            return result;
+            // Set aside under its own name: the key may be pressed again while this one waits its turn.
+            var recording = Path.ChangeExtension(TempWavPath, $"{Guid.NewGuid():N}.wav");
+            File.Move(TempWavPath, recording);
+            try { return await TranscribeFileAsync(recording); }
+            finally { try { File.Delete(recording); } catch { } }
         }
 
         /// <summary>What was said in a WAV recording, or null if nothing could be made of it. The file is left where it is.</summary>
         public async Task<string?> TranscribeFileAsync(string wavPath)
+        {
+            // One at a time, and off the caller's thread: loading the model blocks.
+            await _transcribing.WaitAsync();
+            try { return await Task.Run(() => LoadAndTranscribeAsync(wavPath)); }
+            finally { _transcribing.Release(); }
+        }
+
+        private async Task<string?> LoadAndTranscribeAsync(string wavPath)
         {
             // ── Load model (lazy) ─────────────────────────────────────────
             if (_whisperFactory == null)

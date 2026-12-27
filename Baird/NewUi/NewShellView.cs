@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -41,6 +42,7 @@ namespace Baird.NewUi
         private CecRemoteControl? _tvRemote;
         private readonly Key _voiceKey;
         private readonly VoiceSearch? _voice;
+        private VoiceSocket? _voiceSocket;
         private Intro? _intro = new();
 
         public NewShellView(IConfiguration config)
@@ -472,12 +474,6 @@ namespace Baird.NewUi
                 surface.RequestNextFrameRendering();
             };
 
-            if (voiceKey != Key.None)
-                _voice = new VoiceSearch(new WhisperSpeechToTextService(config), text =>
-                {
-                    _shell.ShowPlace(Place.Search); // already on Search: stay put (no re-entry, focus kept)
-                    if (_shell.PlaceScreen(Place.Search) is SearchScreen search) search.SetQuery(text);
-                }, _shell.Toast);
             // Motion budget measurement: BAIRD_AV_LOG=true logs dropped frames every 5 s with what's on screen.
             if (bool.TryParse(config["BAIRD_AV_LOG"], out var avLog) && avLog)
             {
@@ -529,6 +525,32 @@ namespace Baird.NewUi
             _life.MenuIdleAfter = TimeSpan.FromMinutes(_saverMinutes);
             _life.Start();
 
+            // Voice: the remote's voice key and, with Baird:Voice = on, the wake word. Both use one speech model and one "play X".
+            var wakeOn = string.Equals(config["Baird:Voice"]?.Trim(), "on", StringComparison.OrdinalIgnoreCase);
+            if (voiceKey != Key.None || wakeOn)
+            {
+                void OpenSearch(string text)
+                {
+                    _shell.ShowPlace(Place.Search); // already on Search: stay put (no re-entry, focus kept)
+                    if (_shell.PlaceScreen(Place.Search) is SearchScreen search) search.SetQuery(text);
+                }
+                void Wake() => _life.HandleInput(RemoteInput.Other); // so what was asked for can be seen
+                var speech = new WhisperSpeechToTextService(config);
+                var voicePlay = new VoicePlay(
+                    q => _ctx.Search.SearchAsync(q, _ctx.Channels, DateTimeOffset.Now),
+                    title => _ctx.Shows!.DetailsAsync(title),
+                    new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run())),
+                    () => DateTimeOffset.Now,
+                    title => { Wake(); _ctx.OpenShow(title); },
+                    text => { Wake(); OpenSearch(text); },
+                    _shell.Toast);
+                Task Play(string query) => VoiceOnUiAsync(() => voicePlay.PlayAsync(query));
+                if (voiceKey != Key.None)
+                    _voice = new VoiceSearch(speech, OpenSearch, Play, _shell.Toast);
+                if (wakeOn)
+                    _voiceSocket = StartWakeWord(config, speech, playback, Play, text => { Wake(); OpenSearch(text); });
+            }
+
             if (phonesOn)
             {
                 // The phone remote: its sockets live with the server; what they drive is attached once Baird is on screen.
@@ -570,6 +592,44 @@ namespace Baird.NewUi
             Content = _shell;
             _holdTick.Tick += (_, _) => { if (_hold.Tick() is { } held) Dispatch(held, false); };
         }
+
+        /// <summary>Listens for the baird-wake service on ~/.baird/voice.sock; its recordings are in ~/.baird/voice/.</summary>
+        private VoiceSocket StartWakeWord(IConfiguration config, WhisperSpeechToTextService speech, PlaybackController playback,
+            Func<string, Task> play, Action<string> openSearch)
+        {
+            var percent = int.TryParse(config["Baird:VoiceDuckPercent"], out var p) && p is >= 0 and <= 100 ? p : 25;
+            var duck = new VoiceDuck(() => playback.Output == AudioOutput.Sonos, playback.ChangeSonosVolumeAsync,
+                command => VoiceDuck.RunCommandAsync(command, TimeSpan.FromSeconds(3)), percent);
+            var session = new WakeSession(duck,
+                async path =>
+                {
+                    try { return await speech.TranscribeFileAsync(path); }
+                    finally
+                    {
+                        try { File.Delete(path); }
+                        catch (Exception ex) { Console.WriteLine($"[Voice] Couldn't delete {path}: {ex.Message}"); }
+                    }
+                },
+                play,
+                text => _ = VoiceOnUiAsync(() => { openSearch(text); return Task.CompletedTask; }),
+                text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
+                TimeSpan.FromSeconds(15));
+            var baird = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird");
+            // The session lives on the UI thread. Only the wake is waited for: a slow transcription must not hold up the socket.
+            var socket = new VoiceSocket(Path.Combine(baird, "voice.sock"), Path.Combine(baird, "voice"),
+                woke: () => VoiceOnUiAsync(session.WokeAsync),
+                heard: path => { Dispatcher.UIThread.Post(() => _ = session.HeardAsync(path)); return Task.CompletedTask; },
+                nothing: () => { Dispatcher.UIThread.Post(() => _ = session.NothingAsync()); return Task.CompletedTask; });
+            socket.Start();
+            return socket;
+        }
+
+        /// <summary>Runs voice work on the UI thread; a failure is logged, not thrown.</summary>
+        private static Task VoiceOnUiAsync(Func<Task> work) => Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            try { await work(); }
+            catch (Exception ex) { Console.WriteLine($"[Voice] Failed: {ex}"); }
+        });
 
         public const string PhoneItemPrefix = "phone:";
         private const string PhonesPageName = "phones";
@@ -676,6 +736,8 @@ namespace Baird.NewUi
             _tvRemote = null;
             _phoneRemote?.Dispose();
             _phoneRemote = null;
+            _voiceSocket?.Dispose();
+            _voiceSocket = null;
             _ctx.Work?.Dispose();
             base.OnDetachedFromVisualTree(e);
         }
