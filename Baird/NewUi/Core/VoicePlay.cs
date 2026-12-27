@@ -36,7 +36,7 @@ namespace Baird.NewUi.Core
             _toast = toast;
         }
 
-        /// <summary>A channel first, then a film or series, then a programme on now.</summary>
+        /// <summary>A channel first, then a film or series that can play, then a programme on now.</summary>
         public async Task PlayAsync(string query)
         {
             var results = await _search(query);
@@ -49,13 +49,11 @@ namespace Baird.NewUi.Core
                 return;
             }
 
-            var title = results.OnDemand.Select(h => h.Card.Title ?? h.Title ?? ShowData.FromCard(h.Card))
-                .FirstOrDefault(t => Confident(query, t.Name));
-            if (title != null)
-            {
-                await PlayTitleAsync(title);
-                return;
-            }
+            var titles = results.OnDemand.Select(h => h.Card.Title ?? h.Title ?? ShowData.FromCard(h.Card))
+                .Where(t => Confident(query, t.Name)).ToList();
+            foreach (var title in titles)
+                if (await TryPlayAsync(title))
+                    return;
 
             var now = _now();
             var onNow = results.OnTv
@@ -63,6 +61,11 @@ namespace Baird.NewUi.Core
                     && p.IsOnAt(now) && Confident(query, p.Title));
             if (onNow != null)
                 await WatchAsync(onNow.Card.Channel!);
+            else if (titles.Count > 0)
+            {
+                _openPage(titles[0]);
+                _toast($"{titles[0].Name} isn't available to play.");
+            }
             else if (!results.IsEmpty)
                 _openSearch(query);
             else
@@ -91,22 +94,18 @@ namespace Baird.NewUi.Core
             _toast($"Watching {channel.Name}");
         }
 
-        /// <summary>The page's Play button; a title without one opens its page.</summary>
-        private async Task PlayTitleAsync(CatalogueTitle title)
+        /// <summary>Presses the page's Play button; false when it has none that can play.</summary>
+        private async Task<bool> TryPlayAsync(CatalogueTitle title)
         {
             var d = await _details(title);
             // No request, watchlist, delete or guide buttons: only Play is wanted.
-            var play = ShowActions.For(d, ShowActions.Checking(d), canRequest: false, inWatchlist: null, deleter: null, onTv: null, _now())
-                .FirstOrDefault(a => a.Kind == TitleActionKind.Play);
-            var card = play == null ? null : play.Card ?? ShowActions.EpisodeCard(d, play.Episode!);
-            if (card == null || card.Via == PlayVia.None || card.StreamUrl == null)
-            {
-                _openPage(title);
-                _toast($"{title.Name} isn't available to play.");
-                return;
-            }
+            var first = ShowActions.For(d, ShowActions.Checking(d), canRequest: false, inWatchlist: null, deleter: null, onTv: null, _now())[0];
+            if (first.Kind != TitleActionKind.Play) return false;
+            var card = first.Card ?? ShowActions.EpisodeCard(d, first.Episode!);
+            if (card.Via == PlayVia.None || card.StreamUrl == null) return false;
             await _player.PlayAsync(card, d);
             _toast($"Playing {title.Name}");
+            return true;
         }
     }
 }

@@ -123,6 +123,34 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task A_programme_on_now_beats_a_title_with_nothing_to_play()
+        {
+            var t = Title(TitleKind.Film, "The Simpsons");
+            var rig = new Rig(Results(onDemand: new[] { Hit(t) }, onTv: new[] { Listing(BbcOne, "The Simpsons", Now.AddMinutes(-10)) }),
+                new ShowDetails(t, Array.Empty<Season>()));
+
+            await rig.Voice.PlayAsync("the simpsons");
+
+            Assert.Equal(new[] { BbcOne }, rig.Watched);
+            Assert.Empty(rig.Pages);
+            Assert.Equal(new[] { "Watching BBC One" }, rig.Toasts);
+        }
+
+        [Fact]
+        public async Task A_later_title_that_can_play_beats_an_earlier_one_that_cannot()
+        {
+            var bare = Title(TitleKind.Film, "Simpsons");
+            var owned = Title(TitleKind.Film, "The Simpsons", Source("owned"));
+            var rig = new Rig(Results(onDemand: new[] { Hit(bare), Hit(owned) }), t => new ShowDetails(t, Array.Empty<Season>()));
+
+            await rig.Voice.PlayAsync("simpsons");
+
+            Assert.Equal("owned", Assert.Single(rig.Played).Card.Id);
+            Assert.Empty(rig.Pages);
+            Assert.Equal(new[] { "Playing The Simpsons" }, rig.Toasts);
+        }
+
+        [Fact]
         public async Task Only_a_near_match_shows_the_search()
         {
             var t = Title(TitleKind.Film, "The Simpsons Movie", Source("movie"));
@@ -179,8 +207,10 @@ namespace Baird.Tests.NewUi
             public readonly List<string> Toasts = new();
             public readonly VoicePlay Voice;
 
-            public Rig(SearchResults results, ShowDetails? details = null) =>
-                Voice = new VoicePlay(_ => Task.FromResult(results), _ => Task.FromResult(details!), this, () => Now, Pages.Add, Searches.Add, Toasts.Add);
+            public Rig(SearchResults results, ShowDetails? details = null) : this(results, _ => details!) { }
+
+            public Rig(SearchResults results, Func<CatalogueTitle, ShowDetails> details) =>
+                Voice = new VoicePlay(_ => Task.FromResult(results), t => Task.FromResult(details(t)), this, () => Now, Pages.Add, Searches.Add, Toasts.Add);
 
             public Task PlayAsync(HomeCard card, ShowDetails? show = null) { Played.Add((card, show)); return Task.CompletedTask; }
             public Task WatchAsync(Channel channel) { Watched.Add(channel); return Task.CompletedTask; }
