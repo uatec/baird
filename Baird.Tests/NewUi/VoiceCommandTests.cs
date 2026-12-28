@@ -19,6 +19,32 @@ namespace Baird.Tests.NewUi
         public void Asking_to_play_something_plays_it(string heard, string query) =>
             Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, true));
 
+        // A recording can run on into the room's talk: only the first sentence is the request.
+        [Theory]
+        [InlineData("Play red dwarf. Play! Pretty look. Interesting.", "red dwarf")]
+        [InlineData("Play Loki? I don't know.", "Loki")]
+        [InlineData("Play Loki… then we'll see", "Loki")]
+        [InlineData("Play Loki... then we'll see", "Loki")]
+        [InlineData("Play Loki please. Thanks.", "Loki")]
+        [InlineData("Hey Jarvis. Play Loki.", "Loki")]
+        [InlineData("Hey Jarvis. Hey Jarvis! Play Loki. Stop it.", "Loki")]
+        [InlineData("Jarvis. Play Loki. Okay.", "Loki")]
+        [InlineData("Please. Play Loki.", "Loki")]
+        [InlineData("Play Mr. Bean", "Mr. Bean")]
+        [InlineData("Play Mrs. Doubtfire. Lovely.", "Mrs. Doubtfire")]
+        [InlineData("Play Dr. Who.", "Dr. Who")]
+        [InlineData("Play St. Trinian's. Yes.", "St. Trinian's")]
+        [InlineData("Play 9.5 Weeks", "9.5 Weeks")]
+        public void Only_the_first_sentence_is_the_request(string heard, string query)
+        {
+            Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, true));
+            Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, false));
+        }
+
+        [Fact]
+        public void A_later_sentence_is_not_taken_for_the_request() =>
+            Assert.Equal(new UnknownIntent("John is here. Play Loki."), VoiceCommand.Parse("John is here. Play Loki.", true));
+
         // The recording starts with the tail of the wake word, as Whisper writes it.
         [Theory]
         [InlineData("Jarvis, play Loki")]
