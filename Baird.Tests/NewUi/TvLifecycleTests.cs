@@ -126,6 +126,73 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Asking_for_the_tv_off_puts_it_in_standby_as_the_power_key_does()
+        {
+            var r = Build(playing: true);
+            await r.Life.PowerAsync(false);
+            Assert.Equal(new[] { "off" }, r.Cec.Calls);
+            Assert.Equal(new[] { "pause" }, r.Player.Calls);
+            Assert.True(r.State.Idle);
+            Assert.True(r.Life.InputsBlocked);
+        }
+
+        [Fact]
+        public async Task Asking_for_the_tv_off_leaves_the_sonos_playing()
+        {
+            var r = Build(playing: true, onSonos: true);
+            await r.Life.PowerAsync(false);
+            Assert.Equal(new[] { "off" }, r.Cec.Calls);
+            Assert.Empty(r.Player.Calls);
+        }
+
+        [Fact]
+        public async Task A_start_up_claim_still_waiting_does_not_undo_tv_off()
+        {
+            var r = Build(playing: true);
+            await r.Life.PowerAsync(true);
+            await r.Life.PowerAsync(false);
+            r.Timers.Advance(TvLifecycle.UnblockFallback);
+            Assert.True(r.Life.InputsBlocked);
+            Assert.Equal(new[] { "pause" }, r.Player.Calls);
+        }
+
+        [Fact]
+        public async Task Asking_for_the_tv_on_claims_it_even_just_after_a_key()
+        {
+            var r = Build();
+            r.Life.HandleInput(RemoteInput.Other);
+            r.Cec.Calls.Clear();
+            await r.Life.PowerAsync(true);
+            Assert.Equal(new[] { "on", "input" }, r.Cec.Calls);
+        }
+
+        [Fact]
+        public async Task Asking_for_the_tv_on_after_off_wakes_it_and_resumes()
+        {
+            var r = Build(playing: true);
+            await r.Life.PowerAsync(false);
+            r.Cec.Calls.Clear();
+            await r.Life.PowerAsync(true);
+            Assert.Equal(new[] { "on", "input" }, r.Cec.Calls);
+            Assert.False(r.State.Idle);
+            r.Timers.Advance(TvLifecycle.UnblockFallback); // the TV never confirms
+            Assert.False(r.Life.InputsBlocked);
+            Assert.Equal(new[] { "pause", "resume" }, r.Player.Calls);
+        }
+
+        [Fact]
+        public async Task Asking_for_the_tv_on_wakes_the_screensaver()
+        {
+            var r = Build(playing: true, stream: true);
+            r.Player.IsPlaying = false;
+            r.Wait(TvLifecycle.StreamIdle + TvLifecycle.PromptWait);
+            Assert.True(r.Saver.IsActive);
+            await r.Life.PowerAsync(true);
+            Assert.False(r.Saver.IsActive);
+            Assert.False(r.State.Idle);
+        }
+
+        [Fact]
         public void Volume_keys_go_to_the_tv_and_a_held_key_is_throttled()
         {
             var r = Build();

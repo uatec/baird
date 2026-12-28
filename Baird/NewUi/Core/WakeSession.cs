@@ -17,6 +17,7 @@ namespace Baird.NewUi.Core
         private readonly Func<string, Task<string?>> _transcribe;
         private readonly Func<string, Task> _play;
         private readonly Action<string> _search;
+        private readonly Func<bool, Task> _power;
         private readonly Action<string> _toast;
         private readonly TimeSpan _timeout;
         private readonly VoiceLog? _log;
@@ -30,12 +31,13 @@ namespace Baird.NewUi.Core
         private CancellationTokenSource? _expiry;
 
         public WakeSession(IVoiceDuck duck, Func<string, Task<string?>> transcribe, Func<string, Task> play,
-            Action<string> search, Action<string> toast, TimeSpan timeout, VoiceLog? log = null)
+            Action<string> search, Func<bool, Task> power, Action<string> toast, TimeSpan timeout, VoiceLog? log = null)
         {
             _duck = duck;
             _transcribe = transcribe;
             _play = play;
             _search = search;
+            _power = power;
             _toast = toast;
             _timeout = timeout;
             _log = log;
@@ -87,8 +89,13 @@ namespace Baird.NewUi.Core
                 _log?.Add(line);
                 switch (intent)
                 {
-                    case PlayIntent play: await _play(play.Query); break;
-                    case SearchIntent search: _search(search.Query); break;
+                    // The TV goes on first: finding what was asked for can take a while. Not on the wake alone, which may be false.
+                    case PlayIntent play: await _power(true); await _play(play.Query); break;
+                    case SearchIntent search: await _power(true); _search(search.Query); break;
+                    case PowerIntent power:
+                        _toast(VoiceCommand.PowerMessage(power));
+                        await _power(power.On);
+                        break;
                     default:
                         _log?.Add(Sorry);
                         _toast(Sorry);

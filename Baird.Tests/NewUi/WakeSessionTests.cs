@@ -49,6 +49,7 @@ namespace Baird.Tests.NewUi
             path => _transcribe(path),
             query => _play(query),
             query => _log.Add($"search {query}"),
+            on => { _log.Add(on ? "power on" : "power off"); return Task.CompletedTask; },
             message => _log.Add($"toast {message}"),
             timeout ?? Never,
             _voiceLog);
@@ -61,6 +62,16 @@ namespace Baird.Tests.NewUi
             await Session().WokeAsync();
 
             Assert.Equal(new[] { "toast Listening…", "duck" }, _log);
+        }
+
+        [Fact]
+        public async Task A_wake_alone_leaves_the_tv_alone()
+        {
+            var session = Session();
+            await session.WokeAsync();
+            await session.NothingAsync();
+
+            Assert.DoesNotContain("power on", _log);
         }
 
         [Fact]
@@ -87,7 +98,7 @@ namespace Baird.Tests.NewUi
             await session.HeardAsync("/tmp/said.wav");
 
             Assert.Equal("/tmp/said.wav", transcribed);
-            Assert.Equal(new[] { "restore", WorkingItOut, "play loki" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "power on", "play loki" }, _log);
         }
 
         [Fact]
@@ -100,14 +111,16 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut, "transcribe", "play loki" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "transcribe", "power on", "play loki" }, _log);
         }
 
         [Theory]
-        [InlineData("find loki", "search loki")]
-        [InlineData("Simpsons", Sorry)]
-        [InlineData(null, Sorry)]
-        public async Task What_was_heard_searches_or_is_apologised_for(string? heard, string expected)
+        [InlineData("find loki", new[] { "power on", "search loki" })]
+        [InlineData("tv off", new[] { "toast Turning the TV off", "power off" })]
+        [InlineData("turn on the telly", new[] { "toast Turning the TV on", "power on" })]
+        [InlineData("Simpsons", new[] { Sorry })]
+        [InlineData(null, new[] { Sorry })]
+        public async Task What_was_heard_is_acted_on_or_apologised_for(string? heard, string[] expected)
         {
             Hears(heard);
             var session = Session();
@@ -116,7 +129,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut, expected }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut }.Concat(expected), _log);
         }
 
         [Fact]
@@ -138,7 +151,7 @@ namespace Baird.Tests.NewUi
         {
             await Session().HeardAsync("said.wav");
 
-            Assert.Equal(new[] { WorkingItOut, "play loki" }, _log);
+            Assert.Equal(new[] { WorkingItOut, "power on", "play loki" }, _log);
         }
 
         [Fact]
@@ -150,7 +163,7 @@ namespace Baird.Tests.NewUi
             await Until(() => _log.Contains("restore"));
             _log.Clear();
             await session.HeardAsync("said.wav");
-            Assert.Equal(new[] { WorkingItOut, "play loki" }, _log);
+            Assert.Equal(new[] { WorkingItOut, "power on", "play loki" }, _log);
 
             _log.Clear();
             await Until(async () =>
@@ -209,7 +222,7 @@ namespace Baird.Tests.NewUi
 
             transcript.SetResult("play loki");
             await old;
-            Assert.Equal(new[] { "play loki" }, _log);
+            Assert.Equal(new[] { "power on", "play loki" }, _log);
             Assert.True(await session.WokeAsync());
         }
 
@@ -238,7 +251,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "power on" }, _log);
             await session.WokeAsync();
             Assert.Contains("duck", _log);
         }
@@ -271,6 +284,8 @@ namespace Baird.Tests.NewUi
         [Theory]
         [InlineData("play loki", new[] { "Heard \"play loki\" → play \"loki\"" })]
         [InlineData("find loki", new[] { "Heard \"find loki\" → search \"loki\"" })]
+        [InlineData("TV off", new[] { "Heard \"TV off\" → tv off" })]
+        [InlineData("TV on", new[] { "Heard \"TV on\" → tv on" })]
         [InlineData("Simpsons", new[] { "Heard \"Simpsons\" → not understood", "Sorry, I didn't catch that." })]
         [InlineData(null, new[] { "Heard nothing", "Sorry, I didn't catch that." })]
         public async Task What_was_heard_is_logged_with_what_it_meant(string? heard, string[] expected)

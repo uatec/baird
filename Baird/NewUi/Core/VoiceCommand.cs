@@ -6,9 +6,10 @@ namespace Baird.NewUi.Core
     public abstract record VoiceIntent;
     public sealed record PlayIntent(string Query) : VoiceIntent;
     public sealed record SearchIntent(string Query) : VoiceIntent;
+    public sealed record PowerIntent(bool On) : VoiceIntent;
     public sealed record UnknownIntent(string Heard) : VoiceIntent;
 
-    /// <summary>Turns transcribed speech into play, search or unknown.</summary>
+    /// <summary>Turns transcribed speech into play, search, TV power or unknown.</summary>
     public static class VoiceCommand
     {
         private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
@@ -22,8 +23,20 @@ namespace Baird.NewUi.Core
         private static readonly Regex TrailingFiller = new(@"(?<![\w'])(?:please|for me)$", Options);
         private static readonly Regex Verb = new(@"^(?:(?<play>play|put on|watch)|search for|search|find)(?![\w'])", Options);
 
+        // The whole request, so "turn off the lights" isn't the TV's: only a bare "turn off"/"switch off" may leave it out.
+        private const string Tv = @"(?:the[\s,]+)?(?:tv|telly|television)";
+        private static readonly Regex PowerOff = new(
+            $@"^(?:(?:turn|switch)[\s,]+off(?:[\s,]+{Tv})?|(?:turn|switch)[\s,]+{Tv}[\s,]+off|{Tv}[\s,]+off)$", Options);
+        private static readonly Regex PowerOn = new(
+            $@"^(?:(?:turn|switch|put)[\s,]+on[\s,]+{Tv}|(?:turn|switch|put)[\s,]+{Tv}[\s,]+on|{Tv}[\s,]+on)$", Options);
+        // "T.V." would end a sentence in the middle of "turn the T.V. off".
+        private static readonly Regex DottedTv = new(@"\bt\.\s?v\b(?:\.(?=\s+o(?:n|ff)\b))?", Options);
+
         // Where a sentence ends: not the dot of a title ("Mr. Bean"), nor one inside a word or number ("9.5 Weeks").
         private static readonly Regex SentenceEnd = new(@"(?:[!?…]|(?<!\b(?:mr|mrs|dr|st))\.)+(?=\s|$)", Options);
+
+        /// <summary>What the screen says as the TV is turned on or off.</summary>
+        public static string PowerMessage(PowerIntent power) => power.On ? "Turning the TV on" : "Turning the TV off";
 
         /// <summary>
         /// Only the first sentence counts: a recording can run on into other talk.
@@ -32,7 +45,8 @@ namespace Baird.NewUi.Core
         /// </summary>
         public static VoiceIntent Parse(string heard, bool fromWake)
         {
-            var said = FirstSentence(heard, fromWake);
+            var said = FirstSentence(DottedTv.Replace(heard, "TV"), fromWake);
+            if (Power(said) is { } power) return power; // before the verbs: "put on the telly" isn't a title
             var verb = Verb.Match(said);
             if (verb.Success)
             {
@@ -43,6 +57,9 @@ namespace Baird.NewUi.Core
 
             return fromWake || said.Length == 0 ? new UnknownIntent(heard) : new SearchIntent(said);
         }
+
+        private static PowerIntent? Power(string said) =>
+            PowerOff.IsMatch(said) ? new PowerIntent(false) : PowerOn.IsMatch(said) ? new PowerIntent(true) : null;
 
         /// <summary>The first sentence that says more than the wake word or a filler.</summary>
         private static string FirstSentence(string heard, bool fromWake)
@@ -63,7 +80,7 @@ namespace Baird.NewUi.Core
             if (WakeTail.Match(said) is { Success: true } tail)
             {
                 var rest = WithoutFillers(Trim(said[tail.Length..]));
-                if (fromWake || Verb.IsMatch(rest)) said = rest;
+                if (fromWake || Verb.IsMatch(rest) || Power(rest) != null) said = rest;
             }
             return said;
         }

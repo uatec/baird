@@ -153,6 +153,29 @@ namespace Baird.NewUi.Lifecycle
             return answeredPrompt;   // a key that answers "Still watching?" does nothing else
         }
 
+        /// <summary>
+        /// The TV on or off because it was asked for, not toggled. On is as a key press would, but never skipped: it may well be
+        /// off, whatever was pressed just before. Off is as the power key does.
+        /// </summary>
+        public async System.Threading.Tasks.Task PowerAsync(bool on)
+        {
+            if (on)
+            {
+                Interacted();
+                _lastAssert = _now();
+                RequestInput();
+                if (_saver.IsActive) WakeSaver();
+                return;
+            }
+            _fallback?.Dispose(); // a claim still waiting for the TV would unblock, and resume, with it off
+            try
+            {
+                await _cec.PowerOffAsync();
+                OnStandby(); // the TV doesn't announce a standby we asked for
+            }
+            catch (Exception ex) { Console.WriteLine($"[TvLifecycle] Power off failed: {ex.Message}"); }
+        }
+
         /// <summary>A volume key: to the Sonos while it plays, to the TV over CEC otherwise, or if the Sonos doesn't answer.</summary>
         private async System.Threading.Tasks.Task Volume(Func<ISonosVolume, System.Threading.Tasks.Task<bool>> sonos, Func<System.Threading.Tasks.Task> cec)
         {

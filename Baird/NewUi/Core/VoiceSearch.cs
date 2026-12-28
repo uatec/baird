@@ -5,7 +5,7 @@ using Baird.Services;
 namespace Baird.NewUi.Core
 {
     /// <summary>
-    /// The remote's voice key: hold to talk, let go to play ("play X") or search for what was said (the classic speech service, Whisper).
+    /// The remote's voice key: hold to talk, let go to play ("play X"), turn the TV on or off, or search for what was said (the classic speech service, Whisper).
     /// Key repeats while held don't start a second recording.
     /// </summary>
     public sealed class VoiceSearch
@@ -13,13 +13,14 @@ namespace Baird.NewUi.Core
         private readonly ISpeechToTextService _speech;
         private readonly Action<string> _search;
         private readonly Func<string, Task> _play;
+        private readonly Func<bool, Task> _power;
         private readonly Action<string> _status;
         private readonly VoiceLog? _log;
         private bool _listening;
 
-        public VoiceSearch(ISpeechToTextService speech, Action<string> search, Func<string, Task> play, Action<string> status, VoiceLog? log = null)
+        public VoiceSearch(ISpeechToTextService speech, Action<string> search, Func<string, Task> play, Func<bool, Task> power, Action<string> status, VoiceLog? log = null)
         {
-            _speech = speech; _search = search; _play = play; _status = status; _log = log;
+            _speech = speech; _search = search; _play = play; _power = power; _status = status; _log = log;
         }
 
         public bool Listening => _listening;
@@ -46,8 +47,12 @@ namespace Baird.NewUi.Core
             if (intent == null) { Report("Sorry, I didn't catch that. Hold the voice button and try again."); return; }
             switch (intent)
             {
-                case PlayIntent play: await _play(play.Query); break;
-                case SearchIntent search: _search(search.Query); break;
+                case PlayIntent play: await _power(true); await _play(play.Query); break;
+                case SearchIntent search: await _power(true); _search(search.Query); break;
+                case PowerIntent power:
+                    _status(VoiceCommand.PowerMessage(power));
+                    await _power(power.On);
+                    break;
                 default: Report("Sorry, I didn't catch that."); break;
             }
         }

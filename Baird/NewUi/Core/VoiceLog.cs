@@ -41,6 +41,7 @@ namespace Baird.NewUi.Core
             {
                 PlayIntent play => $"play \"{play.Query}\"",
                 SearchIntent search => $"search \"{search.Query}\"",
+                PowerIntent power => power.On ? "tv on" : "tv off",
                 _ => "not understood",
             };
             return $"Heard \"{heard}\" → {meant}";

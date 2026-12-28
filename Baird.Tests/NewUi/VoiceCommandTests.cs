@@ -92,5 +92,52 @@ namespace Baird.Tests.NewUi
         [Fact]
         public void From_the_voice_key_a_bare_name_is_a_search() =>
             Assert.Equal(new SearchIntent("Simpsons"), VoiceCommand.Parse("Simpsons", false));
+
+        [Theory]
+        [InlineData("TV off")]
+        [InlineData("Turn off the TV.")]
+        [InlineData("turn the tv off")]
+        [InlineData("Switch off the telly")]
+        [InlineData("switch the television off")]
+        [InlineData("turn off")]
+        [InlineData("Switch off.")]
+        [InlineData("Hey Jarvis, turn off the TV please.")]
+        [InlineData("Hey Jarvis. TV off. Thanks.")]
+        [InlineData("Jarvis telly off")]
+        [InlineData("Turn off the T.V.")]
+        [InlineData("Turn the T.V. off")]
+        public void Asking_for_the_tv_off_turns_it_off(string heard)
+        {
+            Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: true));
+            Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: false));
+        }
+
+        [Theory]
+        [InlineData("tv on")]
+        [InlineData("Turn on the TV.")]
+        [InlineData("turn the telly on")]
+        [InlineData("switch on the television")]
+        [InlineData("Switch the TV on, please")]
+        [InlineData("Hey Jarvis, put on the telly")]
+        public void Asking_for_the_tv_on_turns_it_on(string heard)
+        {
+            Assert.Equal(new PowerIntent(true), VoiceCommand.Parse(heard, fromWake: true));
+            Assert.Equal(new PowerIntent(true), VoiceCommand.Parse(heard, fromWake: false));
+        }
+
+        [Theory]
+        [InlineData("turn off the lights")]
+        [InlineData("switch off the kettle")]
+        [InlineData("turn the heating off")]
+        [InlineData("turn on")]
+        [InlineData("tv offers")]
+        [InlineData("the tv is off")]
+        public void Other_things_are_not_the_tvs_power(string heard) =>
+            Assert.IsType<UnknownIntent>(VoiceCommand.Parse(heard, fromWake: true));
+
+        [Fact]
+        public void Playing_something_named_after_the_tv_still_plays_it() =>
+            Assert.Equal(new PlayIntent("TV Off"), VoiceCommand.Parse("play TV Off", fromWake: true));
+
     }
 }
