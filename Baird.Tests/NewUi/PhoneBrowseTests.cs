@@ -257,6 +257,19 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task The_phone_cannot_open_the_Voice_monitor_on_the_TV()
+        {
+            var opened = 0;
+            var model = new SettingsModel(1.0, _ => { }, options: new SettingsOptions(() => true, _ => { }, () => true, _ => { },
+                VoiceMonitor: () => opened++));
+            var rig = Build(new PhoneBrowse(Settings: () => model, OnUi: work => Task.FromResult(work())));
+
+            await rig.App.HandleAsync(rig.Link, new SettingCommand(1, SettingsModel.VoiceMonitor, "ok", false));
+
+            Assert.Equal(0, opened);
+        }
+
+        [Fact]
         public void New_messages_parse()
         {
             Assert.Equal(new HomeRequest(3), RemoteProtocol.Parse("""{"t":"home","id":3}"""));

@@ -1,12 +1,15 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Baird.NewUi.Adapters;
 using Baird.NewUi.Core;
 using Baird.NewUi.Screens;
+using Baird.NewUi.Theme;
 using Baird.Services;
 using Xunit;
 
@@ -76,6 +79,56 @@ namespace Baird.Tests.NewUi
 
             Assert.Contains(Texts(page), t => t.StartsWith("Microphone: not available ("));
             page.Destroy();
+        }
+
+        private sealed class Saver : IScreensaverWatch
+        {
+            public bool IsActive { get; private set; }
+            public event Action? Changed;
+            public void Set(bool active) { IsActive = active; Changed?.Invoke(); }
+        }
+
+        [AvaloniaFact]
+        public void The_microphone_is_not_read_under_the_screensaver()
+        {
+            var mic = new MicLevel(null, "baird-no-such-recorder");
+            var saver = new Saver();
+            var page = new VoiceMonitorPage(new VoiceLog(), mic, "hey_jarvis", wakeOn: true, saver);
+            page.OnShow();
+            Assert.True(mic.Running);
+
+            saver.Set(true);
+            Assert.False(mic.Running);
+            saver.Set(false);
+            Assert.True(mic.Running);
+
+            // Once the page is off screen the screensaver ending doesn't start it again.
+            saver.Set(true);
+            page.OnHide();
+            saver.Set(false);
+            Assert.False(mic.Running);
+            page.Destroy();
+        }
+
+        [AvaloniaFact]
+        public void A_full_log_stays_above_the_safe_bottom_with_the_newest_line_showing()
+        {
+            var log = new VoiceLog();
+            for (var i = 1; i <= VoiceLog.Capacity; i++) log.Add($"entry {i}");
+            var page = new VoiceMonitorPage(log, new MicLevel(null, "baird-no-such-recorder"), "hey_jarvis", wakeOn: true);
+            var window = new Window { Width = 1920, Height = 1080, Content = page.View };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            var newest = page.View.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text!.EndsWith("entry 50"));
+            var bottom = newest.TranslatePoint(new Point(0, newest.Bounds.Height), window)!.Value.Y;
+            var list = (Control)newest.Parent!;
+            var listBottom = list.TranslatePoint(new Point(0, list.Bounds.Height), window)!.Value.Y;
+
+            Assert.InRange(bottom, 900, T.SafeBottom);
+            Assert.True(listBottom <= T.SafeBottom, $"the log reaches {listBottom}");
+            Assert.True(list.ClipToBounds);
+            window.Close();
         }
 
         private static string[] Texts(VoiceMonitorPage page) =>

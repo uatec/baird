@@ -1,10 +1,10 @@
 using System;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Baird.NewUi.Adapters;
 using Baird.NewUi.Core;
 using Baird.NewUi.Theme;
 using Baird.Services;
@@ -13,26 +13,28 @@ namespace Baird.NewUi.Screens
 {
     /// <summary>
     /// Settings › Voice monitor, for debugging voice control: the microphone's level over the last 10 s and what voice control
-    /// heard and did. It only watches; the microphone is read while the page is on screen.
+    /// heard and did. It only watches; the microphone is read while the page is on screen and not under the screensaver.
     /// </summary>
     public sealed class VoiceMonitorPage : IScreen
     {
-        private const double LineH = 40, ListTop = 510;
+        private const double LineH = 40;
 
         private readonly VoiceLog _log;
         private readonly MicLevel _mic;
         private readonly Panel _root = new() { Background = new SolidColorBrush(Color.Parse("#F0000000")) };
         private readonly TextBlock _microphone = new() { Text = "Microphone", FontSize = T.H3, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap };
         private readonly Waveform _wave = new() { Height = 200 };
-        private readonly StackPanel _lines = new();
-        private bool _watching;
+        private readonly TailPanel _lines = new() { ClipToBounds = true };
+        private readonly IScreensaverWatch? _saver;
+        private bool _shown, _watching;
 
         public Control View => _root;
 
-        public VoiceMonitorPage(VoiceLog log, MicLevel mic, string wakeWord, bool wakeOn)
+        public VoiceMonitorPage(VoiceLog log, MicLevel mic, string wakeWord, bool wakeOn, IScreensaverWatch? saver = null)
         {
             _log = log;
             _mic = mic;
+            _saver = saver;
             var header = new Grid
             {
                 Children =
@@ -45,19 +47,48 @@ namespace Baird.NewUi.Screens
                     },
                 },
             };
-            _root.Children.Add(new StackPanel
+            // The log takes what is left above the safe area's bottom.
+            var page = new Grid
             {
-                Margin = new Thickness(T.SafeX, 110, T.SafeX, 0),
-                Spacing = 24,
-                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(T.SafeX, 110, T.SafeX, T.H - T.SafeBottom),
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"),
+                RowSpacing = 24,
                 Children = { header, _microphone, _wave, _lines },
-            });
+            };
+            Grid.SetRow(_microphone, 1);
+            Grid.SetRow(_wave, 2);
+            Grid.SetRow(_lines, 3);
+            _root.Children.Add(page);
             DrawLines();
         }
 
         public void OnShow()
         {
-            if (_watching) return;
+            if (!_shown && _saver != null) _saver.Changed += Update;
+            _shown = true;
+            Update();
+        }
+
+        public void OnHide() => Leave();
+        public void Destroy() => Leave();
+
+        private void Leave()
+        {
+            if (_shown && _saver != null) _saver.Changed -= Update;
+            _shown = false;
+            Update();
+        }
+
+        /// <summary>Watches while the page can be seen.</summary>
+        private void Update()
+        {
+            var seen = _shown && _saver?.IsActive != true;
+            if (seen == _watching) return;
+            if (seen) Watch(); else Unwatch();
+        }
+
+        private void Watch()
+        {
             _watching = true;
             _log.Added += LogAdded;
             _mic.Level += Heard;
@@ -68,12 +99,8 @@ namespace Baird.NewUi.Screens
             _mic.Start();
         }
 
-        public void OnHide() => Unwatch();
-        public void Destroy() => Unwatch();
-
         private void Unwatch()
         {
-            if (!_watching) return;
             _watching = false;
             _log.Added -= LogAdded;
             _mic.Level -= Heard;
@@ -88,12 +115,11 @@ namespace Baird.NewUi.Screens
         private void Heard(double level) => Dispatcher.UIThread.Post(() => _wave.Add(level));
         private void Unavailable(string reason) => Dispatcher.UIThread.Post(() => _microphone.Text = $"Microphone: not available ({reason})");
 
-        /// <summary>The newest entries that fit, newest last.</summary>
+        /// <summary>The entries, newest last.</summary>
         private void DrawLines()
         {
-            var fit = Math.Max(1, (int)((T.SafeBottom - ListTop) / LineH));
             _lines.Children.Clear();
-            foreach (var entry in _log.Entries.TakeLast(fit))
+            foreach (var entry in _log.Entries)
                 _lines.Children.Add(new TextBlock
                 {
                     Text = $"{entry.At:HH:mm:ss}  {entry.Text}",
@@ -102,6 +128,23 @@ namespace Baird.NewUi.Screens
                     Foreground = T.Text,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 });
+        }
+
+        /// <summary>Lines from the top; when they don't all fit, the oldest go off the top (clipped), a whole line at a time.</summary>
+        private sealed class TailPanel : Panel
+        {
+            protected override Size MeasureOverride(Size available)
+            {
+                foreach (var line in Children) line.Measure(new Size(available.Width, LineH));
+                return new Size(0, Math.Min(Children.Count * LineH, available.Height));
+            }
+
+            protected override Size ArrangeOverride(Size size)
+            {
+                var first = Math.Max(0, Children.Count - (int)(size.Height / LineH));
+                for (var i = 0; i < Children.Count; i++) Children[i].Arrange(new Rect(0, (i - first) * LineH, size.Width, LineH));
+                return size;
+            }
         }
 
         /// <summary>A bar for each 50 ms of the last 10 s, scrolling in from the right.</summary>

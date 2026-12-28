@@ -34,6 +34,8 @@ namespace Baird.Services
         /// <summary>The microphone can't be read, and why.</summary>
         public event Action<string>? Failed;
 
+        internal bool Running => _run != null;
+
         public void Start()
         {
             if (_run != null) return;
@@ -82,7 +84,7 @@ namespace Baird.Services
                 using var kill = stopped.Register(() => Kill(recorder));
                 try
                 {
-                    var errors = recorder.StandardError.ReadToEndAsync(stopped);
+                    var errors = Observed(recorder.StandardError.ReadToEndAsync(stopped));
                     var chunk = new byte[ChunkBytes];
                     var output = recorder.StandardOutput.BaseStream;
                     while (await output.ReadAtLeastAsync(chunk, ChunkBytes, throwOnEndOfStream: false, stopped) == ChunkBytes)
@@ -103,12 +105,19 @@ namespace Baird.Services
             using var help = Process.Start(Command(new[] { "--help" }))!;
             try
             {
-                var errors = help.StandardError.ReadToEndAsync(limit.Token);
+                var errors = Observed(help.StandardError.ReadToEndAsync(limit.Token));
                 var text = await help.StandardOutput.ReadToEndAsync(limit.Token);
                 await errors;
                 return text;
             }
             finally { Kill(help); }
+        }
+
+        /// <summary>A read left behind when stopped may still fail; that is nobody's concern.</summary>
+        private static Task<string> Observed(Task<string> read)
+        {
+            _ = read.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return read;
         }
 
         private ProcessStartInfo Command(IEnumerable<string> arguments)

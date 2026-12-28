@@ -228,6 +228,7 @@ namespace Baird.NewUi
                 ApplyScale(v);
                 IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
             }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions, () => _ctx.GuideSpan, t => _ctx.SetGuideSpan(t)));
+            var saver = new ScreensaverLayer(services.Screensaver);
             _shell = new Shell.Shell(new Shell.ShellDeps(
                 surface, nav,
                 CreatePlace: p => p switch
@@ -241,7 +242,7 @@ namespace Baird.NewUi
                     : ProviderPage.For(_ctx, p) is { } space ? space
                     : p.Name == NewUiContext.ProviderSearchPage && p.Params is string key && Model.Providers.ByKey(key) is { } within ? new SearchScreen(_ctx, within: within)
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
-                    : p.Name == VoiceMonitorPageName ? new VoiceMonitorPage(_voiceLog, new MicLevel(config["Baird:WakeMic"]), WakeWordName(config), wakeOn)
+                    : p.Name == VoiceMonitorPageName ? new VoiceMonitorPage(_voiceLog, new MicLevel(config["Baird:WakeMic"]), WakeWordName(config), wakeOn, saver)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch
                 {
@@ -356,7 +357,6 @@ namespace Baird.NewUi
             };
             nearEnd.Start();
             new ReminderClock(_ctx.Reminders, nav, timers).Start(); // a minute before a reminder: the card, over whatever is showing
-            var saver = new ScreensaverLayer(services.Screensaver);
             _shell.Children.Add(_intro!);       // the start-up animation, over everything until it's done
             var stillWatching = new StillWatchingPrompt();
             _shell.Children.Add(stillWatching.View);   // "Still watching?", under only the screensaver

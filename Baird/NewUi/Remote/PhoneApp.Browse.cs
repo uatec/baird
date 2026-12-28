@@ -308,7 +308,9 @@ namespace Baird.NewUi.Remote
                 Send(link, c.Id, new Outcome(false, "Restart the device? Baird is off the TV for a minute or two.", "Restart the device? Baird is off the TV for a minute or two."));
                 return;
             }
-            await onUi(() => get().Act(c.Row, op, c.Confirmed)).ConfigureAwait(false);
+            // The Voice monitor is the TV's own: the phone's list leaves it out, so it can't open it either.
+            if (c.Row != SettingsModel.VoiceMonitor)
+                await onUi(() => get().Act(c.Row, op, c.Confirmed)).ConfigureAwait(false);
             await SettingsAsync(link, c.Id, false).ConfigureAwait(false);
         }
     }
