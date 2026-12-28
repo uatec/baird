@@ -618,7 +618,7 @@ namespace Baird.NewUi
                 text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
                 // The service records for up to WakeMaxSeconds; transcribing it needs a while more.
                 TimeSpan.FromSeconds((double.TryParse(config["Baird:WakeMaxSeconds"], NumberStyles.Float, CultureInfo.InvariantCulture,
-                    out var max) && max is > 0 and <= 600 ? max : 8) + 7),
+                    out var max) && max is > 0 and <= 600 ? max : 6) + 7),
                 _voiceLog);
             var baird = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird");
             // The session lives on the UI thread. Only the wake is waited for: a slow transcription must not hold up the socket.

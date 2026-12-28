@@ -3,7 +3,7 @@
 The wake-word service: listens to the microphone for the wake word, records what is said next and tells Baird over
 ~/.baird/voice.sock. One connection per wake, carrying "woke" and then "heard <wav path>" or "nothing".
 
-openwakeword, webrtcvad and numpy are imported where they are used, so the rest can be tested without them.
+openwakeword (which also brings the Silero voice activity detector) and numpy are imported where they are used, so the rest can be tested without them.
 """
 import configparser
 import os
@@ -38,6 +38,7 @@ class Config(NamedTuple):
     max_s: float
     no_speech_s: float
     mic: str
+    vad_threshold: float = 0.5
 
 
 class StreamEnded(Exception):
@@ -89,10 +90,11 @@ def load_config(path):
         voice=text("Voice", "").lower() == "on",
         model=text("WakeModel", "hey_jarvis"),
         threshold=number("WakeThreshold", 0.5, float),
-        silence_ms=number("WakeSilenceMs", 800, int),
-        max_s=number("WakeMaxSeconds", 8, float),
+        silence_ms=number("WakeSilenceMs", 600, int),
+        max_s=number("WakeMaxSeconds", 6, float),
         no_speech_s=number("WakeNoSpeechSeconds", 4, float),
         mic=text("WakeMic", ""),
+        vad_threshold=number("WakeVadThreshold", 0.5, float),
     )
 
 
@@ -122,6 +124,23 @@ def read_frame(stream, size):
     if len(frame) < size:
         raise StreamEnded()
     return frame
+
+
+class SileroSpeech:
+    """Whether a frame is speech, from openWakeWord's Silero VAD. Music and noise score low, unlike with an energy-based one."""
+
+    def __init__(self, vad, threshold):
+        self._vad = vad
+        self._threshold = threshold
+
+    def __call__(self, frame):
+        import numpy as np
+
+        return bool(self._vad.predict(np.frombuffer(frame, dtype=np.int16)) >= self._threshold)
+
+    def reset(self):
+        """The VAD carries state from frame to frame: called between requests."""
+        self._vad.reset_states()
 
 
 def record(stream, is_speech, config):
@@ -175,6 +194,7 @@ def listen(stream, model, is_speech, config):
         if woke < config.threshold:
             continue
         log(f"Woke, score {woke:.2f}.")
+        is_speech.reset()
         send(os.path.expanduser(SOCKET_PATH),
              request(stream, is_speech, config, os.path.expanduser(AUDIO_DIR)))
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
@@ -217,18 +237,15 @@ def main(sleep=time.sleep):
         return 0
 
     try:
-        import webrtcvad
+        model = load_model(config.model)  # also downloads the VAD's model
+        from openwakeword.vad import VAD
 
-        model = load_model(config.model)
-        vad = webrtcvad.Vad(2)
+        is_speech = SileroSpeech(VAD(), config.vad_threshold)
     except Exception as error:
         log(f"Couldn't load the wake word model {config.model}: {type(error).__name__}: {error}")
         log(f"Run install.sh again if something is missing. Trying again in {LOAD_RETRY_SECONDS} s.")
         sleep(LOAD_RETRY_SECONDS)  # so systemd doesn't restart it over and over
         return 1
-
-    def is_speech(frame):
-        return vad.is_speech(frame, RATE)
 
     while True:
         try:

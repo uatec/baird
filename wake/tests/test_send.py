@@ -59,10 +59,16 @@ def test_config_reads_the_baird_section_of_a_file_that_starts_without_one(tmp_pa
     config = baird_wake.load_config(str(ini))
     assert config.voice is True
     assert config.threshold == 0.7
-    assert config.silence_ms == 800
+    assert config.silence_ms == 600
     assert config.mic == "usb mic"
     assert config.model == "hey_jarvis"
-    assert (config.max_s, config.no_speech_s) == (8, 4)
+    assert (config.max_s, config.no_speech_s, config.vad_threshold) == (6, 4, 0.5)
+
+
+def test_the_vad_threshold_is_read(tmp_path):
+    ini = tmp_path / "config.ini"
+    ini.write_text("[Baird]\nWakeVadThreshold=0.8\n")
+    assert baird_wake.load_config(str(ini)).vad_threshold == 0.8
 
 
 def test_voice_is_off_without_a_config_file(tmp_path):

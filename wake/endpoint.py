@@ -2,7 +2,7 @@
 
 
 class Endpointer:
-    def __init__(self, silence_ms=800, max_s=8, no_speech_s=4, frame_ms=30, grace_ms=500):
+    def __init__(self, silence_ms=600, max_s=6, no_speech_s=4, frame_ms=30, grace_ms=500):
         self._silence_ms = silence_ms
         self._max_ms = max_s * 1000
         self._no_speech_ms = no_speech_s * 1000

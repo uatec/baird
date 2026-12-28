@@ -48,26 +48,66 @@ def test_the_microphone_stopping_mid_request_still_says_nothing(tmp_path):
         next(request)
 
 
+def fail_to_start(monkeypatch):
+    monkeypatch.setattr(baird_wake, "load_config", lambda path: CONFIG)
+    slept = []
+    assert baird_wake.main(sleep=slept.append) == 1
+    assert slept == [600]
+
+
 def test_a_model_that_will_not_load_is_logged_and_waits_before_failing(monkeypatch, capsys):
     def broken(name):
         raise RuntimeError("no model")
 
-    monkeypatch.setitem(sys.modules, "webrtcvad", type(sys)("webrtcvad"))
-    monkeypatch.setattr(baird_wake, "load_config", lambda path: CONFIG)
     monkeypatch.setattr(baird_wake, "load_model", broken)
-    slept = []
-
-    assert baird_wake.main(sleep=slept.append) == 1
-    assert slept == [600]
+    fail_to_start(monkeypatch)
     out = capsys.readouterr().out
     assert out.startswith("[wake] ") and "no model" in out
 
 
-def test_a_missing_vad_package_waits_before_failing(monkeypatch, capsys):
-    monkeypatch.setitem(sys.modules, "webrtcvad", None)  # makes the import fail
-    monkeypatch.setattr(baird_wake, "load_config", lambda path: CONFIG)
-    slept = []
-
-    assert baird_wake.main(sleep=slept.append) == 1
-    assert slept == [600]
+def test_a_vad_that_will_not_load_waits_before_failing(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "openwakeword.vad", None)  # makes the import fail
+    monkeypatch.setattr(baird_wake, "load_model", lambda name: object())
+    fail_to_start(monkeypatch)
     assert capsys.readouterr().out.startswith("[wake] ")
+
+
+class FakeVad:
+    def __init__(self, *probabilities):
+        self.probabilities = iter(probabilities)
+        self.fed = []
+        self.resets = 0
+
+    def predict(self, samples):
+        self.fed.append((samples.dtype.name, len(samples)))
+        return next(self.probabilities)
+
+    def reset_states(self):
+        self.resets += 1
+
+
+def test_a_frame_is_speech_from_the_threshold_up():
+    pytest.importorskip("numpy")
+    vad = FakeVad(0.49, 0.5, 0.9)
+    speech = baird_wake.SileroSpeech(vad, 0.5)
+    assert [speech(SILENCE) for _ in range(3)] == [False, True, True]
+    assert vad.fed[0] == ("int16", 480)
+
+
+def test_the_vad_forgets_the_last_request_before_the_next(monkeypatch, tmp_path):
+    pytest.importorskip("numpy")
+
+    class Model:
+        def predict(self, frame):
+            return {"hey_jarvis": 0.9}
+
+        def reset(self):
+            pass
+
+    vad = FakeVad()
+    resets = []
+    monkeypatch.setattr(baird_wake, "send", lambda path, lines: resets.append(vad.resets))
+    frames = io.BytesIO(bytes(baird_wake.WAKE_BYTES * (2 + 2 * baird_wake.COOLDOWN_FRAMES)))
+    with pytest.raises(baird_wake.StreamEnded):
+        baird_wake.listen(frames, Model(), baird_wake.SileroSpeech(vad, 0.5), CONFIG)
+    assert resets == [1, 2]
