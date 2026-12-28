@@ -538,7 +538,7 @@ namespace Baird.NewUi
                     if (_shell.PlaceScreen(Place.Search) is SearchScreen search) search.SetQuery(text);
                 }
                 void Wake() => _life.HandleInput(RemoteInput.Other); // so what was asked for can be seen
-                var speech = new WhisperSpeechToTextService(config);
+                var speech = new WhisperSpeechToTextService(config, WhisperSpeechToTextService.ThreadsFrom(config["Baird:VoiceThreads"]));
                 var voicePlay = new VoicePlay(
                     q => _ctx.Search.SearchAsync(q, _ctx.Channels, DateTimeOffset.Now),
                     title => _ctx.Shows!.DetailsAsync(title),

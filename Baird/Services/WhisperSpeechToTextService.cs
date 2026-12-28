@@ -15,15 +15,23 @@ namespace Baird.Services
         private static readonly string TempWavPath = Path.Combine(Path.GetTempPath(), "baird_voice.wav");
 
         private readonly string? _modelPath;
+        private readonly int _threads;
         private readonly SemaphoreSlim _transcribing = new(1); // the voice key and the wake word share this service
         private WhisperFactory? _whisperFactory;
         private Process? _recorderProcess;
         private bool _isDisposed;
 
-        public WhisperSpeechToTextService(IConfiguration config)
+        public WhisperSpeechToTextService(IConfiguration config, int threads = DefaultThreads)
         {
             _modelPath = config["WHISPER_MODEL_PATH"];
+            _threads = threads;
         }
+
+        private const int DefaultThreads = 2; // the other two cores stay with the video decoder
+
+        /// <summary>The thread count of the Baird:VoiceThreads setting: 1 to 4, 2 when unset or not a number.</summary>
+        public static int ThreadsFrom(string? setting) =>
+            int.TryParse(setting, out var threads) ? Math.Clamp(threads, 1, 4) : DefaultThreads;
 
         public async Task StartRecordingAsync()
         {
@@ -140,11 +148,14 @@ namespace Baird.Services
             try
             {
                 using var processor = _whisperFactory.CreateBuilder()
-                    .WithLanguage("auto")
-                    .WithThreads(2) // the other two cores stay with the video decoder
+                    .WithLanguage("en") // the models used are English-only; "auto" spends time detecting it
+                    .WithThreads(_threads)
                     .Build();
 
                 using var fileStream = File.OpenRead(wavPath);
+                // 16 kHz 16-bit mono (both recorders), after a 44-byte header.
+                var audioSeconds = Math.Max(0, fileStream.Length - 44) / 32000.0;
+                var elapsed = Stopwatch.StartNew();
 
                 var transcript = new System.Text.StringBuilder();
                 await foreach (var segment in processor.ProcessAsync(fileStream))
@@ -152,6 +163,8 @@ namespace Baird.Services
                     transcript.Append(segment.Text);
                 }
 
+                Console.WriteLine(FormattableString.Invariant(
+                    $"[WhisperSTT] Transcribed {audioSeconds:0.0} s of audio in {elapsed.Elapsed.TotalSeconds:0.0} s ({_threads} threads)"));
                 var result = transcript.ToString().Trim();
                 Console.WriteLine($"[WhisperSTT] Transcript: \"{result}\"");
                 return string.IsNullOrWhiteSpace(result) ? null : result;
