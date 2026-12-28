@@ -33,6 +33,21 @@ namespace Baird.Services
         public static int ThreadsFrom(string? setting) =>
             int.TryParse(setting, out var threads) ? Math.Clamp(threads, 1, 4) : DefaultThreads;
 
+        /// <summary>
+        /// Where Whisper.net should look for its native files, or null when it will find them itself (beside the program). The
+        /// Homebrew release runs Baird from ~/.cache/baird and keeps the files in its libexec, which the launcher puts on
+        /// LD_LIBRARY_PATH; Whisper.net never reads that, so the first entry holding runtimes/&lt;rid&gt; is handed to it. The
+        /// trailing slash matters: Whisper.net searches the directory part of the path it is given.
+        /// </summary>
+        public static string? NativeLibraryRoot(string baseDirectory, string? libraryPath, string rid, Func<string, bool> fileExists)
+        {
+            string Ggml(string root) => Path.Combine(root, "runtimes", rid, "libggml-whisper.so");
+            if (fileExists(Ggml(baseDirectory))) return null;
+            foreach (var entry in (libraryPath ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries))
+                if (fileExists(Ggml(entry))) return entry.TrimEnd('/') + "/";
+            return null;
+        }
+
         public async Task StartRecordingAsync()
         {
             // Kill any previous recording that wasn't cleaned up
@@ -134,6 +149,12 @@ namespace Baird.Services
 
                 try
                 {
+                    if (NativeLibraryRoot(AppContext.BaseDirectory, Environment.GetEnvironmentVariable("LD_LIBRARY_PATH"),
+                            RuntimeInformation.RuntimeIdentifier, File.Exists) is { } root)
+                    {
+                        Whisper.net.LibraryLoader.RuntimeOptions.Instance.SetLibraryPath(root);
+                        Console.WriteLine($"[WhisperSTT] Native library from {root}");
+                    }
                     _whisperFactory = WhisperFactory.FromPath(_modelPath);
                     Console.WriteLine($"[WhisperSTT] Model loaded from {_modelPath}");
                 }
