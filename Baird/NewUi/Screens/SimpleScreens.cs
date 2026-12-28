@@ -190,7 +190,8 @@ namespace Baird.NewUi.Screens
     public sealed record SettingsOptions(Func<bool> GetSubtitles, Action<bool> SetSubtitles, Func<bool> GetAutoplay, Action<bool> SetAutoplay,
         Func<Task<IReadOnlyList<SourceStatus>>>? Sources = null, IReadOnlyList<string>? SourceRows = null, string? About = null,
         Action? RestartBaird = null, Func<Task<int?>>? SystemUpdates = null, Action? RestartDevice = null,
-        Func<int>? GetScreensaverMinutes = null, Action<int>? SetScreensaverMinutes = null, PhoneSettings? Phones = null)
+        Func<int>? GetScreensaverMinutes = null, Action<int>? SetScreensaverMinutes = null, PhoneSettings? Phones = null,
+        Action? VoiceMonitor = null)
     {
         /// <summary>The screensaver delays Settings steps through, in minutes. Zero is never.</summary>
         public static readonly int[] ScreensaverChoices = { 5, 10, 15, 30, 60, 0 };

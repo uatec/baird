@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Baird.NewUi.Core;
 using Baird.NewUi.Playback;
@@ -31,6 +32,8 @@ namespace Baird.Tests.NewUi
 
         private readonly List<string> _log = new();
         private readonly FakeDuck _duck;
+        private readonly VoiceLog _voiceLog = new();
+        private IEnumerable<string> Logged => _voiceLog.Entries.Select(e => e.Text);
         private Func<string, Task<string?>> _transcribe = _ => Task.FromResult<string?>("play loki");
         private Func<string, Task> _play;
 
@@ -46,7 +49,8 @@ namespace Baird.Tests.NewUi
             query => _play(query),
             query => _log.Add($"search {query}"),
             message => _log.Add($"toast {message}"),
-            timeout ?? Never);
+            timeout ?? Never,
+            _voiceLog);
 
         private void Hears(string? heard) => _transcribe = _ => Task.FromResult(heard);
 
@@ -238,6 +242,41 @@ namespace Baird.Tests.NewUi
             _log.Clear();
             await session.WokeAsync();
             Assert.Contains("duck", _log);
+        }
+
+        [Fact]
+        public async Task A_wake_and_an_ignored_one_are_logged()
+        {
+            var session = Session();
+            await session.WokeAsync();
+            await session.WokeAsync();
+
+            Assert.Equal(new[] { "Wake word heard", "Wake word heard while busy — ignored" }, Logged);
+        }
+
+        [Theory]
+        [InlineData("play loki", new[] { "Heard \"play loki\" → play \"loki\"" })]
+        [InlineData("find loki", new[] { "Heard \"find loki\" → search \"loki\"" })]
+        [InlineData("Simpsons", new[] { "Heard \"Simpsons\" → not understood", "Sorry, I didn't catch that." })]
+        [InlineData(null, new[] { "Heard nothing", "Sorry, I didn't catch that." })]
+        public async Task What_was_heard_is_logged_with_what_it_meant(string? heard, string[] expected)
+        {
+            Hears(heard);
+
+            await Session().HeardAsync("said.wav");
+
+            Assert.Equal(expected, Logged);
+        }
+
+        [Fact]
+        public async Task Nothing_said_is_logged()
+        {
+            var session = Session();
+            await session.WokeAsync();
+
+            await session.NothingAsync();
+
+            Assert.Equal("Nothing said", Logged.Last());
         }
 
         private static Task Until(Func<bool> done) => Until(() => Task.FromResult(done()));

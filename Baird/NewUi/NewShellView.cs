@@ -43,6 +43,7 @@ namespace Baird.NewUi
         private readonly Key _voiceKey;
         private readonly VoiceSearch? _voice;
         private VoiceSocket? _voiceSocket;
+        private readonly VoiceLog _voiceLog = new();
         private Intro? _intro = new();
 
         public NewShellView(IConfiguration config)
@@ -191,6 +192,7 @@ namespace Baird.NewUi
             var phonesOn = CastServer.Enabled(config);
             var phonePort = CastServer.PortFrom(config);
             var pairings = new PhonePairings(PhonePairings.DefaultPath, () => DateTimeOffset.Now);
+            var wakeOn = string.Equals(config["Baird:Voice"]?.Trim(), "on", StringComparison.OrdinalIgnoreCase);
             var settingsOptions = new SettingsOptions(
                 () => playback.SubtitlesDefault,
                 v => { playback.SubtitlesDefault = v; IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "Subtitles", v ? "true" : "false"); },
@@ -208,7 +210,8 @@ namespace Baird.NewUi
                     if (_life != null) _life.MenuIdleAfter = TimeSpan.FromMinutes(m);
                     IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "ScreensaverMinutes", m.ToString(CultureInfo.InvariantCulture));
                 },
-                Phones: phonesOn ? new PhoneSettings(() => pairings.Connected, () => nav.OpenPage(new PageRef(PhonesPageName, null, "Connect a phone")), pairings.ForgetAll) : null);
+                Phones: phonesOn ? new PhoneSettings(() => pairings.Connected, () => nav.OpenPage(new PageRef(PhonesPageName, null, "Connect a phone")), pairings.ForgetAll) : null,
+                VoiceMonitor: voiceKey != Key.None || wakeOn ? () => nav.OpenPage(new PageRef(VoiceMonitorPageName, null, "Voice monitor")) : null);
             var videoActions = new VideoActions(_ctx, timers);
             var ident = new TuneIdent();
             _ctx.CycleAudio = () => router.ActiveBrowser == null ? mpv.CycleAudio() : null;
@@ -238,6 +241,7 @@ namespace Baird.NewUi
                     : ProviderPage.For(_ctx, p) is { } space ? space
                     : p.Name == NewUiContext.ProviderSearchPage && p.Params is string key && Model.Providers.ByKey(key) is { } within ? new SearchScreen(_ctx, within: within)
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
+                    : p.Name == VoiceMonitorPageName ? new VoiceMonitorPage(_voiceLog, new MicLevel(config["Baird:WakeMic"]), WakeWordName(config), wakeOn)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch
                 {
@@ -526,7 +530,6 @@ namespace Baird.NewUi
             _life.Start();
 
             // Voice: the remote's voice key and, with Baird:Voice = on, the wake word. Both use one speech model and one "play X".
-            var wakeOn = string.Equals(config["Baird:Voice"]?.Trim(), "on", StringComparison.OrdinalIgnoreCase);
             if (voiceKey != Key.None || wakeOn)
             {
                 void OpenSearch(string text)
@@ -543,10 +546,10 @@ namespace Baird.NewUi
                     () => DateTimeOffset.Now,
                     title => { Wake(); _ctx.OpenShow(title); },
                     text => { Wake(); OpenSearch(text); },
-                    _shell.Toast);
+                    Say);
                 Task Play(string query) => VoiceActAsync(() => voicePlay.PlayAsync(query));
                 if (voiceKey != Key.None)
-                    _voice = new VoiceSearch(speech, OpenSearch, Play, _shell.Toast);
+                    _voice = new VoiceSearch(speech, OpenSearch, Play, _shell.Toast, _voiceLog);
                 if (wakeOn)
                     _voiceSocket = StartWakeWord(config, speech, playback, Play, text => { Wake(); OpenSearch(text); });
             }
@@ -615,7 +618,8 @@ namespace Baird.NewUi
                 text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
                 // The service records for up to WakeMaxSeconds; transcribing it needs a while more.
                 TimeSpan.FromSeconds((double.TryParse(config["Baird:WakeMaxSeconds"], NumberStyles.Float, CultureInfo.InvariantCulture,
-                    out var max) && max is > 0 and <= 600 ? max : 8) + 7));
+                    out var max) && max is > 0 and <= 600 ? max : 8) + 7),
+                _voiceLog);
             var baird = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird");
             // The session lives on the UI thread. Only the wake is waited for: a slow transcription must not hold up the socket.
             var socket = new VoiceSocket(Path.Combine(baird, "voice.sock"), Path.Combine(baird, "voice"),
@@ -637,10 +641,26 @@ namespace Baird.NewUi
             try { await work(); }
             catch
             {
-                _shell.Toast("Sorry, something went wrong.");
+                Say("Sorry, something went wrong.");
                 throw;
             }
         });
+
+        /// <summary>Shows how something asked for out loud turned out, and logs it for the Voice monitor.</summary>
+        private void Say(string message)
+        {
+            _voiceLog.Add(message);
+            _shell.Toast(message);
+        }
+
+        /// <summary>The wake word the service listens for (a model file goes by its name).</summary>
+        private static string WakeWordName(IConfiguration config)
+        {
+            var model = config["Baird:WakeModel"]?.Trim();
+            if (string.IsNullOrEmpty(model)) return "hey_jarvis";
+            return model.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase) || model.EndsWith(".tflite", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileNameWithoutExtension(model) : model;
+        }
 
         /// <summary>Runs voice work on the UI thread; a failure is logged, not thrown.</summary>
         private static Task VoiceOnUiAsync(Func<Task> work) => Dispatcher.UIThread.InvokeAsync(async () =>
@@ -651,6 +671,7 @@ namespace Baird.NewUi
 
         public const string PhoneItemPrefix = "phone:";
         private const string PhonesPageName = "phones";
+        private const string VoiceMonitorPageName = "voice";
         private CastServer? _phones; // lives as long as Baird does
         private RemoteHub? _remoteHub; // the phone remote's sockets; lives as long as _phones
         private volatile PhoneRemote? _phoneRemote; // while on screen (keys need the TopLevel); phones' commands before then are dropped

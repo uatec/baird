@@ -14,11 +14,12 @@ namespace Baird.NewUi.Core
         private readonly Action<string> _search;
         private readonly Func<string, Task> _play;
         private readonly Action<string> _status;
+        private readonly VoiceLog? _log;
         private bool _listening;
 
-        public VoiceSearch(ISpeechToTextService speech, Action<string> search, Func<string, Task> play, Action<string> status)
+        public VoiceSearch(ISpeechToTextService speech, Action<string> search, Func<string, Task> play, Action<string> status, VoiceLog? log = null)
         {
-            _speech = speech; _search = search; _play = play; _status = status;
+            _speech = speech; _search = search; _play = play; _status = status; _log = log;
         }
 
         public bool Listening => _listening;
@@ -29,7 +30,7 @@ namespace Baird.NewUi.Core
             _listening = true;
             _status("Listening…");
             try { await _speech.StartRecordingAsync(); }
-            catch (Exception ex) { _listening = false; _status($"The microphone isn't working: {ex.Message}"); }
+            catch (Exception ex) { _listening = false; Report($"The microphone isn't working: {ex.Message}"); }
         }
 
         public async Task ReleaseAsync()
@@ -38,14 +39,24 @@ namespace Baird.NewUi.Core
             _listening = false;
             string? heard;
             try { heard = await _speech.StopAndTranscribeAsync(); }
-            catch (Exception ex) { _status($"Voice search failed: {ex.Message}"); return; }
-            if (string.IsNullOrWhiteSpace(heard)) { _status("Sorry, I didn't catch that. Hold the voice button and try again."); return; }
-            switch (VoiceCommand.Parse(heard, fromWake: false))
+            catch (Exception ex) { Report($"Voice search failed: {ex.Message}"); return; }
+            var intent = string.IsNullOrWhiteSpace(heard) ? null : VoiceCommand.Parse(heard, fromWake: false);
+            var line = VoiceLog.Heard(heard, intent);
+            _log?.Add($"Voice key: {char.ToLowerInvariant(line[0])}{line[1..]}");
+            if (intent == null) { Report("Sorry, I didn't catch that. Hold the voice button and try again."); return; }
+            switch (intent)
             {
                 case PlayIntent play: await _play(play.Query); break;
                 case SearchIntent search: _search(search.Query); break;
-                default: _status("Sorry, I didn't catch that."); break;
+                default: Report("Sorry, I didn't catch that."); break;
             }
+        }
+
+        /// <summary>Says how a press of the key turned out, and logs it.</summary>
+        private void Report(string message)
+        {
+            _log?.Add(message);
+            _status(message);
         }
     }
 }

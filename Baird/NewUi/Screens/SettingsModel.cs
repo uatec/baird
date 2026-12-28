@@ -11,8 +11,9 @@ namespace Baird.NewUi.Screens
     /// <summary>How a Settings row is used: read only, pressed (OK), or stepped through (◂ ▸, OK steps on).</summary>
     public enum SettingKind { Info, Button, Choice }
 
-    /// <summary>One Settings row: <paramref name="Value"/> is what the TV writes on its right (a choice without its ‹ › arrows).</summary>
-    public sealed record SettingRow(string Id, string? Group, string Label, string Value, SettingKind Kind, SourceHealth? Dot = null, bool Steps = true);
+    /// <summary>One Settings row: <paramref name="Value"/> is what the TV writes on its right (a choice without its ‹ › arrows).
+    /// A <paramref name="TvOnly"/> row isn't listed on the phone.</summary>
+    public sealed record SettingRow(string Id, string? Group, string Label, string Value, SettingKind Kind, SourceHealth? Dot = null, bool Steps = true, bool TvOnly = false);
 
     /// <summary>
     /// Settings without a screen: its rows, their values and what using one does. The TV's Settings page draws it and the phone's
@@ -22,7 +23,8 @@ namespace Baird.NewUi.Screens
     public sealed class SettingsModel
     {
         public const string Version = "version", RestartBaird = "restart", SystemUpdates = "system", RestartDevice = "reboot", Size = "size",
-            Layout = "layout", GuideSpan = "guidespan", Subtitles = "subtitles", Autoplay = "autoplay", Saver = "saver", ConnectPhone = "phone", Phones = "phones";
+            Layout = "layout", GuideSpan = "guidespan", Subtitles = "subtitles", Autoplay = "autoplay", Saver = "saver", ConnectPhone = "phone", Phones = "phones",
+            VoiceMonitor = "voicemonitor";
 
         private readonly SettingsOptions? _options;
         private readonly UpdateService? _updates;
@@ -66,6 +68,11 @@ namespace Baird.NewUi.Screens
                 Add(ConnectPhone, "Phones", "Connect a phone", "OK to show the codes", SettingKind.Button);
                 Add(Phones, null, "Connected phones", PhonesText(options.Phones.Connected()), SettingKind.Button);
             }
+            if (options?.VoiceMonitor != null)
+            {
+                Add(VoiceMonitor, "Voice", "Voice monitor", "OK to open", SettingKind.Button);
+                _rows[VoiceMonitor] = _rows[VoiceMonitor] with { TvOnly = true };
+            }
             if (options?.Sources != null)
             {
                 group = "Sources";
@@ -81,6 +88,9 @@ namespace Baird.NewUi.Screens
 
         /// <summary>The rows, in order.</summary>
         public IReadOnlyList<SettingRow> Rows { get { lock (_rows) return _order.Select(id => _rows[id]).ToList(); } }
+
+        /// <summary>The rows the phone's Settings tab lists.</summary>
+        public IReadOnlyList<SettingRow> PhoneRows => Rows.Where(r => !r.TvOnly).ToList();
 
         /// <summary>A value changed (on the UI thread, or the caller's in tests).</summary>
         public event Action? Changed;
@@ -160,6 +170,9 @@ namespace Baird.NewUi.Screens
                 case RestartDevice when op == SettingOp.Ok:
                     if (!_confirmDevice && !confirmed) { _confirmDevice = true; Set(RestartDevice, "Press OK again to restart the device"); }
                     else { _confirmDevice = false; Set(RestartDevice, "Restarting the device…"); _options!.RestartDevice!(); }
+                    return true;
+                case VoiceMonitor when op == SettingOp.Ok:
+                    _options!.VoiceMonitor!();
                     return true;
                 case ConnectPhone when op == SettingOp.Ok:
                     _options!.Phones!.Connect();

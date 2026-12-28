@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Baird.NewUi.Core;
 using Baird.Services;
@@ -17,6 +18,22 @@ namespace Baird.Tests.NewUi
         }
 
         private static Task NeverPlays(string query) => throw new Xunit.Sdk.XunitException($"Played {query}");
+
+        [Theory]
+        [InlineData("loki", new[] { "Voice key: heard \"loki\" → search \"loki\"" })]
+        [InlineData("play Loki.", new[] { "Voice key: heard \"play Loki.\" → play \"Loki\"" })]
+        [InlineData("play", new[] { "Voice key: heard \"play\" → not understood", "Sorry, I didn't catch that." })]
+        [InlineData(" ", new[] { "Voice key: heard nothing", "Sorry, I didn't catch that. Hold the voice button and try again." })]
+        public async Task What_the_voice_key_heard_is_logged(string heard, string[] expected)
+        {
+            var log = new VoiceLog();
+            var voice = new VoiceSearch(new Speech { Heard = heard }, _ => { }, _ => Task.CompletedTask, _ => { }, log);
+
+            await voice.PressAsync();
+            await voice.ReleaseAsync();
+
+            Assert.Equal(expected, log.Entries.Select(e => e.Text));
+        }
 
         [Fact]
         public async Task Holding_the_key_and_saying_play_plays_it()

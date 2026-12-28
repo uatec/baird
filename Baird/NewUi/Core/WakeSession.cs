@@ -19,6 +19,7 @@ namespace Baird.NewUi.Core
         private readonly Action<string> _search;
         private readonly Action<string> _toast;
         private readonly TimeSpan _timeout;
+        private readonly VoiceLog? _log;
 
         /// <summary>Counts wakes, so work left over from an earlier one can't end a later one. The first is 1.</summary>
         private int _wake;
@@ -29,7 +30,7 @@ namespace Baird.NewUi.Core
         private CancellationTokenSource? _expiry;
 
         public WakeSession(IVoiceDuck duck, Func<string, Task<string?>> transcribe, Func<string, Task> play,
-            Action<string> search, Action<string> toast, TimeSpan timeout)
+            Action<string> search, Action<string> toast, TimeSpan timeout, VoiceLog? log = null)
         {
             _duck = duck;
             _transcribe = transcribe;
@@ -37,12 +38,18 @@ namespace Baird.NewUi.Core
             _search = search;
             _toast = toast;
             _timeout = timeout;
+            _log = log;
         }
 
         /// <summary>False when the wake is ignored because an earlier one isn't finished: its recording is to be dropped.</summary>
         public async Task<bool> WokeAsync()
         {
-            if (_busy || _handling) return false;
+            if (_busy || _handling)
+            {
+                _log?.Add("Wake word heard while busy — ignored");
+                return false;
+            }
+            _log?.Add("Wake word heard");
             _busy = true;
             _ducked = true;
             var wake = ++_wake;
@@ -73,12 +80,17 @@ namespace Baird.NewUi.Core
 
                 await RestoreAsync(wake);
                 var intent = heard == null ? null : VoiceCommand.Parse(heard, fromWake: true);
-                Console.WriteLine($"[Voice] heard \"{heard}\" → {Describe(intent)}");
+                var line = VoiceLog.Heard(heard, intent);
+                Console.WriteLine($"[Voice] {line}");
+                _log?.Add(line);
                 switch (intent)
                 {
                     case PlayIntent play: await _play(play.Query); break;
                     case SearchIntent search: _search(search.Query); break;
-                    default: _toast(Sorry); break;
+                    default:
+                        _log?.Add(Sorry);
+                        _toast(Sorry);
+                        break;
                 }
             }
             catch (Exception ex) { Console.WriteLine($"[Voice] Couldn't do what was asked: {ex.Message}"); }
@@ -89,14 +101,11 @@ namespace Baird.NewUi.Core
             }
         }
 
-        private static string Describe(VoiceIntent? intent) => intent switch
+        public Task NothingAsync()
         {
-            PlayIntent play => $"play \"{play.Query}\"",
-            SearchIntent search => $"search \"{search.Query}\"",
-            _ => "unknown",
-        };
-
-        public Task NothingAsync() => EndAsync(_wake);
+            _log?.Add("Nothing said");
+            return EndAsync(_wake);
+        }
 
         /// <summary>The service may never report back, so a wake only lasts so long.</summary>
         private async Task ExpireAsync(int wake, CancellationToken ended)

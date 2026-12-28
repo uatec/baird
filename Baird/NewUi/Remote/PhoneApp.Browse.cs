@@ -292,7 +292,7 @@ namespace Baird.NewUi.Remote
             {
                 var model = get();
                 if (refresh) model.Refresh();
-                return model.Rows;
+                return model.PhoneRows;
             }).ConfigureAwait(false))!;
             var accounts = _accounts == null ? null : await _accounts.SnapshotAsync().ConfigureAwait(false);
             link.Send(PhoneAppJson.Settings(id, rows, accounts, _accounts?.SecureOrigin));
