@@ -10,6 +10,7 @@ namespace Baird.Tests.NewUi
 {
     public class WakeSessionTests
     {
+        private const string WorkingItOut = "toast Working it out…";
         private const string Sorry = "toast Sorry, I didn't catch that.";
         private static readonly TimeSpan Never = TimeSpan.FromMinutes(5);
 
@@ -86,7 +87,20 @@ namespace Baird.Tests.NewUi
             await session.HeardAsync("/tmp/said.wav");
 
             Assert.Equal("/tmp/said.wav", transcribed);
-            Assert.Equal(new[] { "restore", "play loki" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "play loki" }, _log);
+        }
+
+        [Fact]
+        public async Task The_sound_is_back_as_soon_as_the_recording_ends_before_the_words_are_understood()
+        {
+            _transcribe = _ => { _log.Add("transcribe"); return Task.FromResult<string?>("play loki"); };
+            var session = Session();
+            await session.WokeAsync();
+            _log.Clear();
+
+            await session.HeardAsync("said.wav");
+
+            Assert.Equal(new[] { "restore", WorkingItOut, "transcribe", "play loki" }, _log);
         }
 
         [Theory]
@@ -102,7 +116,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", expected }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, expected }, _log);
         }
 
         [Fact]
@@ -124,7 +138,7 @@ namespace Baird.Tests.NewUi
         {
             await Session().HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "play loki" }, _log);
+            Assert.Equal(new[] { WorkingItOut, "play loki" }, _log);
         }
 
         [Fact]
@@ -136,7 +150,7 @@ namespace Baird.Tests.NewUi
             await Until(() => _log.Contains("restore"));
             _log.Clear();
             await session.HeardAsync("said.wav");
-            Assert.Equal(new[] { "play loki" }, _log);
+            Assert.Equal(new[] { WorkingItOut, "play loki" }, _log);
 
             _log.Clear();
             await Until(async () =>
@@ -209,7 +223,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", Sorry }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, Sorry }, _log);
             await session.WokeAsync();
             Assert.Contains("duck", _log);
         }
@@ -224,7 +238,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut }, _log);
             await session.WokeAsync();
             Assert.Contains("duck", _log);
         }

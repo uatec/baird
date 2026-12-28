@@ -7,7 +7,7 @@ namespace Baird.NewUi.Core
 {
     /// <summary>
     /// What Baird does as the wake-word service reports "woke", then "heard" (a recording) or "nothing": the sound is down
-    /// from waking until the words are understood. Its continuations stay on the caller's thread (the UI's).
+    /// from waking until the recording ends. Its continuations stay on the caller's thread (the UI's).
     /// </summary>
     public sealed class WakeSession
     {
@@ -74,11 +74,13 @@ namespace Baird.NewUi.Core
             var wake = _busy ? _wake : 0;
             try
             {
+                // The request is recorded: the sound needn't stay down while the words are worked out, which takes a while.
+                await RestoreAsync(wake);
+                _toast("Working it out…");
                 string? heard = null;
                 try { heard = await _transcribe(wavPath); }
                 catch (Exception ex) { Console.WriteLine($"[Voice] Transcription failed: {ex.Message}"); }
 
-                await RestoreAsync(wake);
                 var intent = heard == null ? null : VoiceCommand.Parse(heard, fromWake: true);
                 var line = VoiceLog.Heard(heard, intent);
                 Console.WriteLine($"[Voice] {line}");
