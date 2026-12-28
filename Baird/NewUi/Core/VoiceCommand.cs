@@ -23,10 +23,12 @@ namespace Baird.NewUi.Core
         private static readonly Regex TrailingFiller = new(@"(?<![\w'])(?:please|for me)$", Options);
         private static readonly Regex Verb = new(@"^(?:(?<play>play|put on|watch)|search for|search|find)(?![\w'])", Options);
 
-        // The whole request, so "turn off the lights" isn't the TV's: only a bare "turn off"/"switch off" may leave it out.
+        // The whole request, so "turn off the lights" isn't the TV's.
         private const string Tv = @"(?:the[\s,]+)?(?:tv|telly|television)";
         private static readonly Regex PowerOff = new(
-            $@"^(?:(?:turn|switch)[\s,]+off(?:[\s,]+{Tv})?|(?:turn|switch)[\s,]+{Tv}[\s,]+off|{Tv}[\s,]+off)$", Options);
+            $@"^(?:(?:turn|switch)[\s,]+off[\s,]+{Tv}|(?:turn|switch)[\s,]+{Tv}[\s,]+off|{Tv}[\s,]+off)$", Options);
+        // Too easily heard after a false wake, so only taken from the voice key.
+        private static readonly Regex BareOff = new(@"^(?:turn|switch)[\s,]+off$", Options);
         private static readonly Regex PowerOn = new(
             $@"^(?:(?:turn|switch|put)[\s,]+on[\s,]+{Tv}|(?:turn|switch|put)[\s,]+{Tv}[\s,]+on|{Tv}[\s,]+on)$", Options);
         // "T.V." would end a sentence in the middle of "turn the T.V. off".
@@ -46,7 +48,7 @@ namespace Baird.NewUi.Core
         public static VoiceIntent Parse(string heard, bool fromWake)
         {
             var said = FirstSentence(DottedTv.Replace(heard, "TV"), fromWake);
-            if (Power(said) is { } power) return power; // before the verbs: "put on the telly" isn't a title
+            if (Power(said, fromWake) is { } power) return power; // before the verbs: "put on the telly" isn't a title
             var verb = Verb.Match(said);
             if (verb.Success)
             {
@@ -58,8 +60,8 @@ namespace Baird.NewUi.Core
             return fromWake || said.Length == 0 ? new UnknownIntent(heard) : new SearchIntent(said);
         }
 
-        private static PowerIntent? Power(string said) =>
-            PowerOff.IsMatch(said) ? new PowerIntent(false) : PowerOn.IsMatch(said) ? new PowerIntent(true) : null;
+        private static PowerIntent? Power(string said, bool fromWake) =>
+            PowerOff.IsMatch(said) || !fromWake && BareOff.IsMatch(said) ? new PowerIntent(false) : PowerOn.IsMatch(said) ? new PowerIntent(true) : null;
 
         /// <summary>The first sentence that says more than the wake word or a filler.</summary>
         private static string FirstSentence(string heard, bool fromWake)
@@ -80,7 +82,7 @@ namespace Baird.NewUi.Core
             if (WakeTail.Match(said) is { Success: true } tail)
             {
                 var rest = WithoutFillers(Trim(said[tail.Length..]));
-                if (fromWake || Verb.IsMatch(rest) || Power(rest) != null) said = rest;
+                if (fromWake || Verb.IsMatch(rest) || Power(rest, fromWake) != null) said = rest;
             }
             return said;
         }

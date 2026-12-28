@@ -146,6 +146,20 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Asking_for_the_tv_off_just_after_the_power_key_does_not_send_a_second_time()
+        {
+            var r = Build();
+            r.Cec.PowerOnResult = false; // the toggle turned it off
+            r.Life.HandleInput(RemoteInput.Power);
+            r.Cec.Calls.Clear();
+            await r.Life.PowerAsync(false);
+            Assert.Empty(r.Cec.Calls);
+            r.Timers.Advance(TvLifecycle.PowerCooldown);
+            await r.Life.PowerAsync(false);
+            Assert.Equal(new[] { "off" }, r.Cec.Calls);
+        }
+
+        [Fact]
         public async Task A_start_up_claim_still_waiting_does_not_undo_tv_off()
         {
             var r = Build(playing: true);

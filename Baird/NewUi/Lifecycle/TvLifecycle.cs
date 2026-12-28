@@ -167,6 +167,10 @@ namespace Baird.NewUi.Lifecycle
                 if (_saver.IsActive) WakeSaver();
                 return;
             }
+            var now = _now();
+            if (_powerInFlight || now - _lastPower < PowerCooldown) return; // as for the power key
+            _powerInFlight = true;
+            _lastPower = now;
             _fallback?.Dispose(); // a claim still waiting for the TV would unblock, and resume, with it off
             try
             {
@@ -174,6 +178,7 @@ namespace Baird.NewUi.Lifecycle
                 OnStandby(); // the TV doesn't announce a standby we asked for
             }
             catch (Exception ex) { Console.WriteLine($"[TvLifecycle] Power off failed: {ex.Message}"); }
+            finally { _powerInFlight = false; }
         }
 
         /// <summary>A volume key: to the Sonos while it plays, to the TV over CEC otherwise, or if the Sonos doesn't answer.</summary>

@@ -99,8 +99,6 @@ namespace Baird.Tests.NewUi
         [InlineData("turn the tv off")]
         [InlineData("Switch off the telly")]
         [InlineData("switch the television off")]
-        [InlineData("turn off")]
-        [InlineData("Switch off.")]
         [InlineData("Hey Jarvis, turn off the TV please.")]
         [InlineData("Hey Jarvis. TV off. Thanks.")]
         [InlineData("Jarvis telly off")]
@@ -110,6 +108,17 @@ namespace Baird.Tests.NewUi
         {
             Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: true));
             Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: false));
+        }
+
+        // A false wake mustn't switch the TV off, so after the wake word it has to be named.
+        [Theory]
+        [InlineData("turn off")]
+        [InlineData("Switch off.")]
+        [InlineData("Hey Jarvis, turn off please")]
+        public void A_bare_off_is_only_taken_from_the_voice_key(string heard)
+        {
+            Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: false));
+            Assert.IsType<UnknownIntent>(VoiceCommand.Parse(heard, fromWake: true));
         }
 
         [Theory]
