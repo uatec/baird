@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Whisper.net;
 using Whisper.net.Ggml;
@@ -14,6 +15,7 @@ namespace Baird.Services
         private static readonly string TempWavPath = Path.Combine(Path.GetTempPath(), "baird_voice.wav");
 
         private readonly string? _modelPath;
+        private readonly SemaphoreSlim _transcribing = new(1); // the voice key and the wake word share this service
         private WhisperFactory? _whisperFactory;
         private Process? _recorderProcess;
         private bool _isDisposed;
@@ -94,7 +96,25 @@ namespace Baird.Services
                 return null;
             }
 
-            // ── 3. Load model (lazy) ─────────────────────────────────────────
+            // Set aside under its own name: the key may be pressed again while this one waits its turn.
+            var recording = Path.ChangeExtension(TempWavPath, $"{Guid.NewGuid():N}.wav");
+            File.Move(TempWavPath, recording);
+            try { return await TranscribeFileAsync(recording); }
+            finally { try { File.Delete(recording); } catch { } }
+        }
+
+        /// <summary>What was said in a WAV recording, or null if nothing could be made of it. The file is left where it is.</summary>
+        public async Task<string?> TranscribeFileAsync(string wavPath)
+        {
+            // One at a time, and off the caller's thread: loading the model blocks.
+            await _transcribing.WaitAsync();
+            try { return await Task.Run(() => LoadAndTranscribeAsync(wavPath)); }
+            finally { _transcribing.Release(); }
+        }
+
+        private async Task<string?> LoadAndTranscribeAsync(string wavPath)
+        {
+            // ── Load model (lazy) ─────────────────────────────────────────
             if (_whisperFactory == null)
             {
                 if (string.IsNullOrWhiteSpace(_modelPath) || !File.Exists(_modelPath))
@@ -116,14 +136,15 @@ namespace Baird.Services
                 }
             }
 
-            // ── 4. Transcribe ────────────────────────────────────────────────
+            // ── Transcribe ────────────────────────────────────────────────
             try
             {
                 using var processor = _whisperFactory.CreateBuilder()
                     .WithLanguage("auto")
+                    .WithThreads(2) // the other two cores stay with the video decoder
                     .Build();
 
-                using var fileStream = File.OpenRead(TempWavPath);
+                using var fileStream = File.OpenRead(wavPath);
 
                 var transcript = new System.Text.StringBuilder();
                 await foreach (var segment in processor.ProcessAsync(fileStream))
@@ -139,10 +160,6 @@ namespace Baird.Services
             {
                 Console.WriteLine($"[WhisperSTT] Transcription error: {ex.Message}");
                 return null;
-            }
-            finally
-            {
-                try { File.Delete(TempWavPath); } catch { }
             }
         }
 

@@ -6,8 +6,8 @@ using Baird.NewUi.Model;
 namespace Baird.NewUi.Core
 {
     /// <summary>
-    /// Where focus is in the guide: a channel row, the lit programme, and the time you're "in" (the anchor), so moving
-    /// up and down keeps your place in time rather than jumping to whatever the neighbouring row starts with.
+    /// Where focus is in the guide: a channel row, the lit programme, and the cursor's time (the anchor): ◂ ▸ move it a quarter hour,
+    /// ▴ ▾ keep it, and the lit programme is whatever is on at it.
     /// </summary>
     public sealed record GuidePos(int Ch, string ProgId, DateTimeOffset Anchor);
 
@@ -35,24 +35,29 @@ namespace Baird.NewUi.Core
             var list = grid.Channels[pos.Ch];
             if (move is GuideMove.Left or GuideMove.Right)
             {
-                var idx = IndexOf(list, pos.ProgId);
-                var j = move == GuideMove.Left ? idx - 1 : idx + 1;
-                if (j < 0 || j >= list.Count || list[j].End <= grid.WindowStart) return pos;
-                var p = list[j];
-                // A programme on now anchors on now; otherwise on its start (never before the window).
-                return new GuidePos(pos.Ch, p.Id, p.IsOnAt(grid.Now) ? grid.Now : Max(p.Start, grid.WindowStart));
+                // The cursor is a time: ◂ ▸ move it to the previous or next quarter hour, whatever is on, so it moves the same
+                // way every time; what's on at the cursor is lit. Never before the window or past the end of the schedule.
+                var t = move == GuideMove.Right ? Floor(pos.Anchor, Step) + Step : Before(pos.Anchor, Step);
+                if (t < grid.WindowStart) t = grid.WindowStart;
+                if (t == pos.Anchor || list.Count == 0 || t >= list[^1].End) return pos;
+                return ToTime(grid, pos, t);
             }
             var delta = move switch { GuideMove.Up => -1, GuideMove.Down => 1, GuideMove.PageUp => -pageSize, _ => pageSize };
             var ch = Math.Clamp(pos.Ch + delta, 0, grid.Channels.Count - 1);
             return ch == pos.Ch ? pos : ToChannel(grid, ch, pos.Anchor);
         }
 
-        private static int IndexOf(IReadOnlyList<Programme> list, string id)
+        /// <summary>How far ◂ ▸ move the cursor.</summary>
+        public static readonly TimeSpan Step = TimeSpan.FromMinutes(15);
+
+        /// <summary>The start of the <paramref name="step"/> <paramref name="t"/> is in, on the clock (18:10 → 18:00 for a quarter hour).</summary>
+        public static DateTimeOffset Floor(DateTimeOffset t, TimeSpan step)
         {
-            for (var i = 0; i < list.Count; i++) if (list[i].Id == id) return i;
-            return 0;
+            var sinceHour = new TimeSpan(0, t.Minute, t.Second) + TimeSpan.FromTicks(t.Ticks % TimeSpan.TicksPerSecond);
+            return t - TimeSpan.FromTicks(sinceHour.Ticks % step.Ticks);
         }
 
-        private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
+        /// <summary>The step boundary before <paramref name="t"/> (18:10 → 18:00, 18:00 → 17:45).</summary>
+        public static DateTimeOffset Before(DateTimeOffset t, TimeSpan step) => Floor(t, step) == t ? t - step : Floor(t, step);
     }
 }

@@ -16,18 +16,38 @@ namespace Baird.Tests.NewUi
 
         private static MediaItemViewModel Station(string id, string name, string country = "UK") => new(new MediaItemData
         {
-            Id = id, Name = name, Details = country, ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = "", Source = "Radio",
-            StreamUrl = "http://radio/" + id, IsRadio = true,
+            Id = id,
+            Name = name,
+            Details = country,
+            ImageUrl = "",
+            Synopsis = "",
+            Subtitle = "",
+            IsLive = true,
+            Type = MediaType.Channel,
+            ChannelNumber = "",
+            Source = "Radio",
+            StreamUrl = "http://radio/" + id,
+            IsRadio = true,
         });
 
         private static MediaItemViewModel Tvh(string id, string name, string number) => new(new MediaItemData
         {
-            Id = id, Name = name, Details = "", ImageUrl = "", Synopsis = "", Subtitle = "", IsLive = true, Type = MediaType.Channel, ChannelNumber = number, Source = "TV",
-            StreamUrl = "http://tvh/" + id, IsRadio = true,
+            Id = id,
+            Name = name,
+            Details = "",
+            ImageUrl = "",
+            Synopsis = "",
+            Subtitle = "",
+            IsLive = true,
+            Type = MediaType.Channel,
+            ChannelNumber = number,
+            Source = "TV",
+            StreamUrl = "http://tvh/" + id,
+            IsRadio = true,
         });
 
         private static List<SearchHit> Channels(SearchResults r) =>
-            new[] { r.Top }.Where(h => h != null).Select(h => h!).Concat(r.Channels).Where(h => h.Kind == HitKind.Channel).ToList();
+            r.Live.Where(h => h.Kind == HitKind.Channel).ToList();
 
         private static SearchResults Assemble(string q, IEnumerable<MediaItemViewModel> library, params Channel[] channels) =>
             CatalogueSearch.Assemble(q, library, Array.Empty<JellyseerrSearchResult>(), Array.Empty<(Channel, Programme)>(), channels, Now);
@@ -70,12 +90,12 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public void Radio_4_finds_the_freesat_channel_and_it_can_be_the_top_hit()
+        public void Radio_4_finds_the_freesat_channel_first_in_Live()
         {
             var r4 = new Channel("r4", "704", "UK - BBC R4", null, "http://tvh/r4", true);
             var r = Assemble("radio 4", new[] { Station("radio:r4", "BBC Radio 4") }, r4);
             Assert.Equal("r4", Assert.Single(Channels(r)).Card.Id);
-            Assert.Equal("r4", r.Top?.Card.Id);
+            Assert.Equal("r4", r.Live[0].Card.Id);
         }
 
         [Fact]

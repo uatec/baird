@@ -72,6 +72,17 @@ namespace Baird.Tests.NewUi
             return new Rig(ctx, sounds, pages, w);
         }
 
+        /// <summary>
+        /// The test over: its pages go (as the shell lets a page go), then the window. A page left alive could still build the rows
+        /// it asked for after the test, as Avalonia tears the test down with its fonts already gone, and that teardown, cut short,
+        /// would leave every later test with no system fonts.
+        /// </summary>
+        private static void Close(Rig rig)
+        {
+            foreach (var page in rig.Pages) page.Destroy();
+            rig.Window.Close();
+        }
+
         private static bool HasOpening(ProviderPage page) => page.View.GetLogicalDescendants().OfType<ProviderOpening>().Any();
 
         [AvaloniaFact]
@@ -90,7 +101,7 @@ namespace Baird.Tests.NewUi
             await Wait((int)ProviderOpening.DurationOf("netflix").TotalMilliseconds + 400);
             Assert.True(page.Loaded.IsCompleted);
             Assert.False(HasOpening(page)); // it removes itself at the end
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -111,7 +122,7 @@ namespace Baird.Tests.NewUi
             Assert.Same(page, rig.Pages.Single());
             Assert.False(HasOpening(page));
             Assert.Single(rig.Sounds.Played);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -134,7 +145,7 @@ namespace Baird.Tests.NewUi
 
             Assert.True(page.OnAction(UiAction.Ok, false)); // now it's the page's: the lit card opens
             Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -155,7 +166,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Nav.Back(); // the page going later stops nothing more
             await Wait(100);
             Assert.Equal(1, rig.Sounds.Stopped);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [Theory]
@@ -348,7 +359,7 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             Assert.NotEmpty(page.RowTitles);
             Assert.Equal(1, source.Asked);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -364,7 +375,7 @@ namespace Baird.Tests.NewUi
             await Wait(100);
             Assert.Equal(1, source.Asked); // asked for at once, built once its 0.15 s fade is over
             await Loads(page);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -380,7 +391,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal(1, source.Asked);
             Dispatcher.UIThread.RunJobs();
             Assert.NotEmpty(page.RowTitles);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -394,7 +405,7 @@ namespace Baird.Tests.NewUi
             await Wait(100);
             Assert.Equal(1, source.Asked);
             Assert.True(rig.Pages.Single().Loaded.IsCompleted);
-            rig.Window.Close();
+            Close(rig);
 
             // Back to a space whose opening has played: its refresh is at once
             var (rig2, source2) = Counted();
@@ -449,7 +460,7 @@ namespace Baird.Tests.NewUi
             await Wait(300);
             Assert.Equal(WarmMode.Run, gate.Mode);
             Assert.Equal(1, ran);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -463,7 +474,7 @@ namespace Baird.Tests.NewUi
             Assert.True(page.OnAction(UiAction.Ok, false));
             await Wait(300); // gone once its 0.15 s fade is over
             Assert.False(rig.Ctx.OpeningPlaying);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -476,7 +487,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Andor"));
             await Wait(50);
             Assert.False(rig.Ctx.OpeningPlaying);
-            rig.Window.Close();
+            Close(rig);
         }
 
         /// <summary>The page's own content (header, hero, rows), under its opening.</summary>
@@ -549,7 +560,7 @@ namespace Baird.Tests.NewUi
             opening.Frame(); // gone
             Assert.False(HasOpening(page));
             Assert.True(Content(page).IsVisible);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -563,7 +574,7 @@ namespace Baird.Tests.NewUi
             Assert.True(page.OnAction(UiAction.Ok, false)); // skipped: it fades, the page beneath it
             Assert.True(Content(page).IsVisible);
             Assert.NotNull(((Panel)page.View).Background);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -577,7 +588,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Nav.OpenPage(new PageRef("show", null, "Reacher")); // OnHide ends it
             Dispatcher.UIThread.RunJobs();
             Assert.True(Content(page).IsVisible); // there when it's back
-            rig.Window.Close();
+            Close(rig);
 
             var (rig2, _) = Counted(page => page.OpeningClock = () => 0);
             rig2.Ctx.OpenProvider("itvx", "ITVX");
@@ -609,7 +620,7 @@ namespace Baird.Tests.NewUi
             Assert.NotEmpty(page.RowTitles);
             Assert.Equal(1, source.Asked);
             Assert.False(page.OnAction(UiAction.Back, false)); // keys are the page's: no opening left to skip
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -623,7 +634,7 @@ namespace Baird.Tests.NewUi
             Assert.True(Content(page).IsVisible);
             await page.Loaded;
             Assert.True(Content(page).IsVisible);
-            rig.Window.Close();
+            Close(rig);
         }
 
         /// <summary>The page's rows are built within a few seconds (it never stays unloaded).</summary>
@@ -664,7 +675,7 @@ namespace Baird.Tests.NewUi
             await Loads(page);
             Dispatcher.UIThread.RunJobs();
             Assert.Single(page.RowTitles);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -681,7 +692,7 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             Assert.NotEmpty(page.RowTitles);
             Assert.Equal(1, source.Asked);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -694,7 +705,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Nav.Back(); // back to Home mid-opening: the page is destroyed
             Dispatcher.UIThread.RunJobs();
             await Loads(page); // nothing left waiting on an opening that's gone
-            rig.Window.Close();
+            Close(rig);
         }
 
         /// <summary>Counts the times the page asks for its rows (any scope).</summary>
@@ -703,6 +714,32 @@ namespace Baird.Tests.NewUi
             public int Asked { get; private set; }
             public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) { Asked++; return Task.FromResult<IReadOnlyList<ProviderRow>>(Rows()); }
             public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, System.Threading.CancellationToken ct) => RowsAsync(p, ct);
+        }
+
+        /// <summary>Rows that come only when let go.</summary>
+        private sealed class HeldRows : IProviderRowSource
+        {
+            public readonly TaskCompletionSource<IReadOnlyList<ProviderRow>> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, System.Threading.CancellationToken ct) => Answer.Task;
+            public Task<IReadOnlyList<ProviderRow>> RowsAsync(Provider p, ProviderScope? scope, System.Threading.CancellationToken ct) => Answer.Task;
+        }
+
+        [AvaloniaFact]
+        public async Task Rows_that_come_after_the_page_has_gone_are_never_built()
+        {
+            var rig = Shell();
+            var source = new HeldRows();
+            rig.Ctx.Providers = new ProviderData(new IProviderRowSource[] { source });
+            var pixar = BrandTilesSource.Brands.Single(b => b.Name == "Pixar").Scope; // a brand page: no opening, it asks at once
+            rig.Ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams("disney", pixar), "Pixar"));
+            Dispatcher.UIThread.RunJobs();
+            var page = rig.Pages.Single();
+            await Wait(50);
+            page.Destroy();
+            source.Answer.SetResult(Rows());
+            await Loads(page); // it still settles
+            Assert.Empty(page.RowTitles); // but builds nothing (nor, in a test, after the test is over)
+            Close(rig);
         }
 
         private static (Rig, CountingRows) Counted(Action<ProviderPage>? made = null)
@@ -817,7 +854,7 @@ namespace Baird.Tests.NewUi
             await Wait(400); // the 150 ms fade
             Assert.False(HasOpening(page));
             Assert.Equal(1, rig.Sounds.Stopped);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -841,7 +878,7 @@ namespace Baird.Tests.NewUi
             page.Destroy(); // going twice stops nothing more
             await Wait((int)ProviderOpening.DurationOf("prime").TotalMilliseconds); // nor does its wall-clock end
             Assert.Equal(1, rig.Sounds.Stopped);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -887,7 +924,7 @@ namespace Baird.Tests.NewUi
             Assert.False(HasOpening(page));
             Assert.Single(rig.Sounds.Played);
             Assert.Equal(1, rig.Sounds.Stopped);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -904,7 +941,7 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(1, rig.Sounds.Stopped);
             Assert.False(HasOpening(page));
-            rig.Window.Close();
+            Close(rig);
         }
 
         [AvaloniaFact]
@@ -927,7 +964,7 @@ namespace Baird.Tests.NewUi
 
             Assert.True(page.OnAction(UiAction.Ok, false)); // a fresh press is the page's
             Assert.Equal("show", rig.Ctx.Nav.State.Pages[^1].Name);
-            rig.Window.Close();
+            Close(rig);
         }
 
         /// <summary>
@@ -1355,7 +1392,7 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
             Assert.False(HasOpening(page));
             Assert.Empty(rig.Sounds.Played);
-            rig.Window.Close();
+            Close(rig);
         }
 
         [Fact]

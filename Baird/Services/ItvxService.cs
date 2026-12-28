@@ -28,6 +28,58 @@ namespace Baird.Services
         private readonly BrowserHub _hub;
         private readonly ConcurrentDictionary<string, (DateTime At, ItvxProgramme Programme)> _programmes = new();
         private string? _signInRefused;
+        private int _observedPid;
+        private bool? _signedIn;
+        internal bool? SignedIn
+        {
+            get => Browser.IsRunning && _observedPid == Browser.ProcessId ? _signedIn : null;
+            set { _observedPid = Browser.ProcessId; _signedIn = value; }
+        }
+
+        // A restart forgets the in-memory observation, but Chromium keeps the profile.
+        // Use the same session indicator as ItvxPlayerControl without opening a page,
+        // attempting a login, or disturbing a service that already owns the tab.
+        internal async Task ObserveSessionAsync()
+        {
+            if (Credentials == null || Refused || SignedIn != null || !Browser.IsRunning || _hub.ActivePlayback != null) return;
+            if (!await _hub.Gate.WaitAsync(TimeSpan.FromMilliseconds(80))) return;
+            try
+            {
+                if (SignedIn != null || !Browser.IsRunning || _hub.ActivePlayback != null) return;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                var pid = Browser.ProcessId;
+                var observed = await Browser.HasItvxSessionAsync(timeout.Token);
+                if (observed.HasValue && Browser.IsRunning && Browser.ProcessId == pid) SignedIn = observed;
+            }
+            catch (Exception) { /* Chromium may still be connecting. Retry on the next Settings poll. */ }
+            finally { _hub.Gate.Release(); }
+        }
+
+        internal bool Refused => _signInRefused != null;
+
+        internal async Task<string> SignInFromPhoneAsync(CancellationToken ct)
+        {
+            await _hub.Gate.WaitAsync(ct);
+            try
+            {
+                if (_hub.ActivePlayback != null) return "busy";
+                if (Credentials == null) return "unconfigured";
+                if (Refused) return "locked";
+                if (!Browser.IsRunning && await _hub.EnsureRunningAsync(IdleUrl, ct) != null) return "failed";
+                _hub.PageOwner = Owner;
+                try
+                {
+                    if (await SignInAsync(ct) == null) return "signedIn";
+                    return Refused ? "locked" : "failed";
+                }
+                finally
+                {
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await Browser.NavigateAsync(IdleUrl, cleanup.Token);
+                }
+            }
+            finally { _hub.Gate.Release(); }
+        }
 
         public ItvxService(BrowserHub hub, ItvxCatalogue catalogue, ItvxCredentials? credentials)
         {
@@ -155,6 +207,7 @@ namespace Baird.Services
             if (Credentials is not { } credentials) return NoCredentialsMessage;
             if (_signInRefused != null) return _signInRefused; // one refused attempt per run: no retries against the account
 
+            SignedIn = false;
             Log?.Invoke("Signing in to ITVX...");
             if (!await Browser.NavigateAsync(SignInUrl, ct)) return "The browser did not open ITVX's sign-in page.";
 
@@ -172,6 +225,7 @@ namespace Baird.Services
 
                 if (!state.SignInPage && state.SignedIn)
                 {
+                    SignedIn = true;
                     Log?.Invoke($"Signed in to ITVX ({sw.Elapsed.TotalSeconds:F0} s).");
                     return null;
                 }

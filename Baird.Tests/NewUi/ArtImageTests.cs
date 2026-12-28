@@ -1,7 +1,10 @@
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
 using System.Linq;
 using System;
 using Avalonia;
 using Avalonia.Headless.XUnit;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -74,25 +77,56 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public void A_channels_card_takes_its_next_programme_in_place()
+        public void A_channels_tile_is_what_is_on_with_the_channel_plainly_over_it_and_its_progress_from_the_guide()
         {
-            Bitmap first = Bmp(16, 9), second = Bmp(16, 9);
-            var was = ImageCache.Memory;
-            ImageCache.Memory = url => url == "http://img/p1" ? first : url == "http://img/p2" ? second : null;
-            try
-            {
-                HomeCard Ch(string prog) => new(CardKind.Channel, "ch1", "101  BBC One", prog, null, 0.5, "live", "TV", PlayVia.Mpv, "http://tvh/1",
-                    Programme: new Programme(prog, "ch1", prog, null, null, DateTimeOffset.Now, DateTimeOffset.Now.AddHours(1), ImageUrl: "http://img/" + prog));
-                var card = new Card(Ch("p1"), CardShape.Wide);
-                var picture = card.Picture;
-                Assert.Same(first, picture.Main.Source);
-                card.Update(Ch("p2"));
-                Assert.Same(picture, card.Picture);                 // the same picture control, not a new one fading in from nothing
-                Assert.Same(second, picture.Main.Source);
-                Assert.Same(first, picture.Previous!.Main.Source);  // the new programme's picture crossfades over the old
-                Assert.Equal("p2", card.Data.Sublabel);
-            }
-            finally { ImageCache.Memory = was; }
+            var now = DateTimeOffset.Now;
+            var bbcOne = new Channel("ch1", "101", "BBC One", null, "http://tvh/1");
+            HomeCard Ch(string prog, string? img = "set") => new(CardKind.Channel, "ch1", bbcOne.Label, prog, null, 0.1, "live", "TV", PlayVia.Mpv, "http://tvh/1", Channel: bbcOne,
+                Programme: new Programme(prog, "ch1", prog, null, null, now.AddMinutes(-20), now.AddMinutes(20), ImageUrl: img == null ? null : "http://img/" + prog));
+            var card = new Card(Ch("Pointless"), CardShape.Wide);
+            string[] Words() => card.GetLogicalDescendants().OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text ?? "").ToArray();
+            Assert.Equal("http://img/Pointless", card.Picture.Url);  // the picture of what's on
+            Assert.True(card.LogoPlate.IsVisible);                    // and over it, on a plate, the channel (no logo here: its name)
+            Assert.Equal("BBC One", Assert.IsType<TextBlock>(card.LogoPlate.Child).Text);
+            Assert.NotNull(card.LogoPlate.Background);
+            Assert.Contains("101", Words());
+            Assert.Contains("● Live", Words());
+            Assert.Contains(Words(), w => w.StartsWith("Now: Pointless · ", StringComparison.Ordinal) && w.EndsWith(" min left", StringComparison.Ordinal));
+            Assert.Equal(0.5, card.ShownProgress!.Value, 2);         // halfway, by the guide's times, not the 0.1 it was given
+            card.Update(Ch("Eggheads"));
+            Assert.Contains(Words(), w => w.StartsWith("Now: Eggheads", StringComparison.Ordinal)); // the next programme, in place
+            Assert.Equal("http://img/Eggheads", card.Picture.Url);
+            card.Update(Ch("Quiz", img: null));                      // no picture: the channel alone, its name in the middle
+            Assert.Null(card.Picture.Url);
+            Assert.False(card.LogoPlate.IsVisible);
+        }
+
+        [AvaloniaFact]
+        public void A_logo_sits_on_a_plate_over_the_picture_and_in_the_middle_without_one()
+        {
+            var now = DateTimeOffset.Now;
+            var c4 = new Channel("c4", "104", "Channel 4", "http://logo/c4", "http://tvh/4");
+            HomeCard Ch(string? img) => new(CardKind.Channel, "c4", c4.Label, "Film", c4.LogoUrl, null, "live", "TV", PlayVia.Mpv, c4.StreamUrl, Channel: c4,
+                Programme: new Programme("p", "c4", "Film", null, null, now.AddMinutes(-5), now.AddMinutes(85), ImageUrl: img));
+            var card = new Card(Ch("http://img/film"), CardShape.Wide);
+            Assert.IsType<Image>(card.LogoPlate.Child);
+            Assert.Equal((HorizontalAlignment.Left, VerticalAlignment.Bottom), (card.LogoPlate.HorizontalAlignment, card.LogoPlate.VerticalAlignment));
+            Assert.NotNull(card.LogoPlate.Background);
+            card.Update(Ch(null));
+            Assert.Equal((HorizontalAlignment.Center, VerticalAlignment.Center), (card.LogoPlate.HorizontalAlignment, card.LogoPlate.VerticalAlignment));
+            Assert.Null(card.LogoPlate.Background);
+        }
+
+        [Fact]
+        public void A_programme_on_a_channel_is_as_far_through_as_the_guide_says_and_nothing_once_over()
+        {
+            var now = DateTimeOffset.Now;
+            var ch = new Channel("c", "1", "C", null, "");
+            var card = new HomeCard(CardKind.Channel, "c", "C", null, null, 0.9, "live", "TV", PlayVia.Mpv, Channel: ch,
+                Programme: new Programme("p", "c", "P", null, null, now.AddMinutes(-15), now.AddMinutes(45)));
+            Assert.Equal(0.25, card.ProgressAt(now)!.Value, 3);
+            Assert.Null(card.ProgressAt(now.AddHours(1)));                                 // over
+            Assert.Equal(0.9, (card with { Channel = null, Programme = null }).ProgressAt(now)); // not a programme: as given
         }
     }
 }

@@ -31,6 +31,9 @@ namespace Baird.Services.Sonos
         Task<(SonosState State, string? Uri)> GetStateAsync(CancellationToken ct = default);
         Task<bool> ChangeVolumeAsync(int delta, CancellationToken ct = default);
         Task<bool> ToggleMuteAsync(CancellationToken ct = default);
+        /// <summary>Whether the speaker is muted; null when it didn't answer.</summary>
+        Task<bool?> GetMuteAsync(CancellationToken ct = default);
+        Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default);
     }
 
     /// <summary>One Sonos speaker, controlled over UPnP/SOAP on port 1400. Never throws.</summary>
@@ -74,12 +77,18 @@ namespace Baird.Services.Sonos
             }
         }
 
-        /// <summary>"http://host:port/path" becomes the radio URI Sonos understands; loopback is swapped for the LAN address.</summary>
+        /// <summary>
+        /// "http://host:port/path" becomes the radio URI Sonos understands; loopback is swapped for the LAN address. An https stream
+        /// keeps its scheme inside the URI ("x-rincon-mp3radio://https://host/path"): written as "host:443" the Sonos fetches plain
+        /// HTTP from the TLS port and Play fails (UPnP 701), measured on the owner's Sonos One SL. Default ports are left out.
+        /// </summary>
         public static string ToSonosUri(string httpUrl, string localHost)
         {
             var u = new Uri(httpUrl);
             var host = u.IsLoopback ? localHost : u.Host;
-            return $"x-rincon-mp3radio://{host}:{u.Port}{u.PathAndQuery}";
+            var authority = u.IsDefaultPort ? host : $"{host}:{u.Port}";
+            var scheme = u.Scheme == Uri.UriSchemeHttps ? "https://" : "";
+            return $"x-rincon-mp3radio://{scheme}{authority}{u.PathAndQuery}";
         }
 
         public async Task<bool> PlayAsync(string url, string title, CancellationToken ct = default)
@@ -154,6 +163,15 @@ namespace Baird.Services.Sonos
             var next = Tag(got, "CurrentMute") == "1" ? 0 : 1;
             return await CallAsync(RenderingControl, "SetMute", $"<Channel>Master</Channel><DesiredMute>{next}</DesiredMute>", ct) != null;
         }
+
+        public async Task<bool?> GetMuteAsync(CancellationToken ct = default)
+        {
+            var got = await CallAsync(RenderingControl, "GetMute", "<Channel>Master</Channel>", ct);
+            return Tag(got ?? "", "CurrentMute") switch { "1" => true, "0" => false, _ => null };
+        }
+
+        public async Task<bool> SetMuteAsync(bool muted, CancellationToken ct = default) =>
+            await CallAsync(RenderingControl, "SetMute", $"<Channel>Master</Channel><DesiredMute>{(muted ? 1 : 0)}</DesiredMute>", ct) != null;
 
         private static string Esc(string s) => SecurityElement.Escape(s) ?? "";
 

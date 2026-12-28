@@ -188,6 +188,35 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public void A_channel_with_a_plus_one_offers_it_on_the_info_bar_and_ok_goes_there()
+        {
+            var rig = HomeScreenTests.Context();
+            var c4 = new Channel("c4", "104", "Channel 4", null, "http://tvh/c4");
+            var c4Plus = new Channel("c4p", "121", "Channel 4 +1", null, "http://tvh/c4p");
+            rig.Ctx.Channels = new[] { c4, Bbc1, c4Plus };
+            rig.Ctx.PlayLive(c4); rig.Timers.Advance(PlaybackController.TuneDebounce);
+            rig.Engine.Loaded();
+            rig.Ctx.Nav.OpenOverlay(new OverlayRef("info"));
+            var bar = new InfoBar(rig.Ctx);
+            Assert.Equal(new[] { "Pause", "Subtitles on", "Audio", "Channel 4 +1" }, bar.Buttons);
+            bar.OnAction(UiAction.Down, false);
+            for (var i = 0; i < 3; i++) bar.OnAction(UiAction.Right, false);
+            bar.OnAction(UiAction.Ok, false);
+            Assert.Equal("c4p", rig.Ctx.Playback.Current?.Channel?.Id);
+        }
+
+        [Fact]
+        public void Only_a_channel_with_a_plus_one_has_one()
+        {
+            var more = new Channel("m", "124", "More 4", null, "");
+            var morePlus = new Channel("mp", "236", "More4 +1", null, "");
+            var all = new[] { more, morePlus, Bbc1 };
+            Assert.Equal("mp", Channel.PlusOneOf(more, all)?.Id);  // spaces and case don't count
+            Assert.Null(Channel.PlusOneOf(morePlus, all));          // a +1 has no +1
+            Assert.Null(Channel.PlusOneOf(Bbc1, all));
+        }
+
+        [AvaloniaFact]
         public void Up_or_down_on_live_info_bar_swaps_it_for_the_channel_list()
         {
             var (bar, rig) = InfoOver(live: true);

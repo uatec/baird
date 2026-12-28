@@ -207,3 +207,24 @@ Owned by provisioning so a reinstall keeps it; idempotent:
 - Name-matching rules, cache durations, how many results per query, mirror fallback.
 - Exact menu placement in the playback overlay, and how the "Playing on Living Room" line looks on `RadioCard`.
 - Whether the anonymous TvHeadend access is the existing `*` entry or a new speaker-only entry (prefer the latter).
+
+## Revision 2026-12-10 — connecting, pause as mute, a screen that moves (owner, after testing v0.0.355)
+
+Owner's feedback: switching shows "Playing on Sonos" at once but the sound stops while the Sonos sorts itself out;
+Pause is instant but Play lags (Sonos's native pause drops a live radio stream, so Play reconnects and buffers); on the
+Sonos the TV looks frozen.
+
+- **Connecting.** After the speaker accepts Play, the output is "connecting" until the speaker reports PLAYING (poll
+  GetTransportInfo about every 500 ms, give up after 20 s → back to the TV with "Sonos isn't answering"). While
+  connecting: the pill reads **"Connecting to Sonos…"** with a gentle pulse, and **the TV keeps playing the station**
+  (mpv is stopped only once the Sonos is PLAYING — no silent gap; a second or two of overlap is accepted). Same state
+  when a station change on the Sonos is tuning.
+- **Pause on the Sonos = mute.** Pause sets the speaker's mute (stream keeps running); Play clears it — instant. This
+  "pause mute" is tracked separately from the viewer's own mute key: neither undoes the other (resume only unmutes if
+  Baird's pause muted it and the viewer hadn't muted). After **10 minutes paused** Baird stops the speaker for real
+  (frees the tuner and broadband); Play then reconnects with the Connecting state. The poll treats a muted, playing
+  speaker as paused (no "stopped elsewhere").
+- **A screen that moves.** `RadioCard` shows an **animated equaliser** (three bars) beside the channel line whenever
+  radio plays, on the TV or the Sonos; the bars stop when paused; while connecting the pill pulses instead. The station
+  logo **drifts slowly** (a few tens of pixels over minutes, eased, looping) so a still screen never looks hung and
+  doesn't burn in. Animations respect `Shell.Motion.Lite` (reduce to the equaliser only).

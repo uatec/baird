@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -37,9 +38,11 @@ namespace Baird.NewUi
         private readonly TvLifecycle _life;
         private int _saverMinutes = 10;
         private readonly ICecService _cec;
+        private readonly ICdpBrowserService _browser;
         private CecRemoteControl? _tvRemote;
         private readonly Key _voiceKey;
         private readonly VoiceSearch? _voice;
+        private VoiceSocket? _voiceSocket;
         private Intro? _intro = new();
 
         public NewShellView(IConfiguration config)
@@ -117,7 +120,10 @@ namespace Baird.NewUi
             _ctx.Work = new WorkQueue(timers, warmGate);
             _ctx.WorkCostly = new WorkQueue(timers, warmGate);   // the browser's and yt-dlp's work: one job at a time, apart from the rest
             _ctx.Sounds = new PwPlaySoundPlayer();   // a space's opening sound (pw-play is on the Pi)
-            _ctx.Providers = new ProviderData(new IProviderRowSource[] { new ContinueWatchingSource(home), new SeerrProviderSource(home, services.Seerr, () => DateTimeOffset.Now),
+            // Tubi's rows are its own (no Seerr): its space and Home's "Popular on Tubi".
+            var tubiRows = new TubiRowSource(services.Tubi.Catalogue);
+            home.OwnPopular = tubiRows.PopularAsync;
+            _ctx.Providers = new ProviderData(new IProviderRowSource[] { new ContinueWatchingSource(home), new SeerrProviderSource(home, services.Seerr, () => DateTimeOffset.Now), tubiRows,
                 new Top10Source(home), new LiveChannelsSource(home), new BrandTilesSource(), new CategoryPillsSource(), new WatchlistSource(home) });
             _ctx.About = new AboutData(services.Seerr);
             _ctx.Shows = new ShowData(services.Data, services.Seerr, _ctx.Search, store: _ctx.ShowStore)
@@ -165,9 +171,14 @@ namespace Baird.NewUi
             _ctx.Warm = new Warmer(_ctx.Work, _ctx.Shows, timers, costly: _ctx.WorkCostly);
             var queueOverlay = bool.TryParse(config["BAIRD_QUEUE_OVERLAY"], out var qo) && qo;
             var guideData = new GuideData(home, services.Epg);
+            _ctx.LoadGuide = guideData.LoadAsync;
+            var radioTimes = new RadioTimesPicks(path: RadioTimesPicks.DefaultPath);
+            _ctx.EditorsPicks = (channels, now) => Task.Run(() => radioTimes.PicksAsync(channels, now)); // off the UI thread (it reads its file first)
             _ctx.Reminders = new Reminders(Reminders.DefaultPath, () => DateTimeOffset.Now);
             _ctx.SetGuideLayout(string.Equals(config["Baird:GuideLayout"], "columns", StringComparison.OrdinalIgnoreCase) ? Model.GuideLayout.Columns : Model.GuideLayout.Rows, save: false);
             _ctx.SaveGuideLayout = l => IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "GuideLayout", l == Model.GuideLayout.Columns ? "columns" : "rows");
+            if (int.TryParse(config["Baird:GuideMinutes"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var gm) && gm > 0) _ctx.SetGuideSpan(TimeSpan.FromMinutes(gm), save: false);
+            _ctx.SaveGuideSpan = t => IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "GuideMinutes", ((int)t.TotalMinutes).ToString(CultureInfo.InvariantCulture));
             // Settings: subtitles and autoplay (Baird:Subtitles / Baird:Autoplay in config.ini, on unless set to false).
             static bool Flag(string? v) => v == null || !(v.Equals("false", StringComparison.OrdinalIgnoreCase) || v.Equals("off", StringComparison.OrdinalIgnoreCase) || v == "0");
             _ctx.Autoplay = Flag(config["Baird:Autoplay"]);
@@ -213,7 +224,7 @@ namespace Baird.NewUi
             {
                 ApplyScale(v);
                 IniSettingWriter.Save(IniSettingWriter.DefaultPath, "Baird", "NewUiSize", v.ToString("0.0", CultureInfo.InvariantCulture));
-            }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions));
+            }, () => _ctx.GuideLayout, l => _ctx.SetGuideLayout(l), updates, settingsOptions, () => _ctx.GuideSpan, t => _ctx.SetGuideSpan(t)));
             _shell = new Shell.Shell(new Shell.ShellDeps(
                 surface, nav,
                 CreatePlace: p => p switch
@@ -237,6 +248,8 @@ namespace Baird.NewUi
                     "reminder" when o.Params is Model.Reminder r => new ReminderCard(_ctx, r),
                     "code" => codeEntry = new CodeEntry(() => router.CodeRequest, router.SubmitCodeAsync, _ctx.StopPlaying),
                     "itemactions-upnext" when o.Params is Model.HomeCard upNext => new ItemActions(_ctx, upNext, id => GuideScreen.OpenSchedule(_shell!, nav, id, DateTimeOffset.Now), fromUpNext: true),
+                    ItemActions.ProviderOverlay when o.Params is ProviderItem item && Model.Providers.ByKey(item.ProviderKey) is { } space =>
+                        new ItemActions(_ctx, item.Card, id => GuideScreen.OpenSchedule(_shell!, nav, id, DateTimeOffset.Now), fromUpNext: item.FromUpNext, inside: space),
                     "itemactions" when o.Params is Model.HomeCard card => new ItemActions(_ctx, card, id => GuideScreen.OpenSchedule(_shell!, nav, id, DateTimeOffset.Now)),
                     "upnext" when o.Params is Model.HomeCard next => new UpNextCard(_ctx, timers, next),
                     _ when o.Params is ChoiceList list => new ChoiceSheet(_ctx, list),
@@ -253,13 +266,19 @@ namespace Baird.NewUi
             radio.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Relative);
             Shell.Motion.Animate(radio, Shell.Motion.Med);
             _shell.Stage.Children.Insert(0, radio);
-            // On the Sonos: "Playing on Living Room", and the hint offers the way back; on the TV it offers the Sonos when it can.
+            // On the Sonos: "Playing on Sonos", and the hint offers the way back; on the TV it offers the Sonos when it can.
             void RefreshRadio() => radio.Update(
                 playback.Current is { Kind: "live", Channel: { } rc } && playback.IsAudioOnly && !playback.IsLoading && playback.Failure == null ? rc : null,
                 _ctx.Programme, DateTimeOffset.Now, playback.StreamTitle,
-                playingOn: playback.Output == AudioOutput.Sonos ? playback.Speaker?.Room : null,
-                hint: playback.Output == AudioOutput.Sonos ? "Listen on the TV" : playback.CanListenOnSonos ? $"Listen on {playback.Speaker!.Room}" : null);
+                playingOn: playback.Output == AudioOutput.Sonos ? SonosWords.Name : null,
+                hint: playback.CanListenOnTv ? SonosWords.PlayOnTv : playback.CanListenOnSonos ? SonosWords.PlayOnSonos : null,
+                playing: !playback.IsPaused, connecting: playback.SonosConnecting,
+                // Under every screen: it only animates while it can be seen (and something plays, not a let-go stream).
+                seen: nav.State.AtVideo && nav.State.Overlay == null && !playback.Released);
+            nav.Changed += RefreshRadio;
             playback.Notice += m => _ctx.Toast(m);
+            // A pause-mute outlives a restart on file, so a speaker Baird left paused is stopped and unmuted once it's found again.
+            playback.PauseMemory = new Baird.Services.Sonos.SonosPauseFile();
             // The Sonos, looked for in the background (never holding up startup) until found, and again when a radio station starts:
             // until then no Sonos options show.
             var sonosFinder = new SonosFinder(
@@ -455,12 +474,6 @@ namespace Baird.NewUi
                 surface.RequestNextFrameRendering();
             };
 
-            if (voiceKey != Key.None)
-                _voice = new VoiceSearch(new WhisperSpeechToTextService(config), text =>
-                {
-                    _shell.ShowPlace(Place.Search); // already on Search: stay put (no re-entry, focus kept)
-                    if (_shell.PlaceScreen(Place.Search) is SearchScreen search) search.SetQuery(text);
-                }, _shell.Toast);
             // Motion budget measurement: BAIRD_AV_LOG=true logs dropped frames every 5 s with what's on screen.
             if (bool.TryParse(config["BAIRD_AV_LOG"], out var avLog) && avLog)
             {
@@ -500,6 +513,7 @@ namespace Baird.NewUi
             // Jellyfin and iPlayer say of them (one job per title); "availability": the browser services' searches and listings.
             if (queueOverlay) _shell!.ShowDebug(() => $"media {_ctx.Work?.Pending ?? 0} · availability {_ctx.WorkCostly?.Pending ?? 0}");
             _cec = services.Cec;
+            _browser = services.Browser;
             _life = new TvLifecycle(services.Cec, new PlaybackPausable(playback), saver, timers, () => DateTime.UtcNow, a => Dispatcher.UIThread.Post(a),
                 inputLock: bool.TryParse(config["BAIRD_ENABLE_INPUT_LOCK"], out var lockOn) && lockOn, stillWatching, new FileIdleState(),
                 sonos: () => playback.Output == AudioOutput.Sonos ? playback : null);
@@ -511,6 +525,32 @@ namespace Baird.NewUi
             _life.MenuIdleAfter = TimeSpan.FromMinutes(_saverMinutes);
             _life.Start();
 
+            // Voice: the remote's voice key and, with Baird:Voice = on, the wake word. Both use one speech model and one "play X".
+            var wakeOn = string.Equals(config["Baird:Voice"]?.Trim(), "on", StringComparison.OrdinalIgnoreCase);
+            if (voiceKey != Key.None || wakeOn)
+            {
+                void OpenSearch(string text)
+                {
+                    _shell.ShowPlace(Place.Search); // already on Search: stay put (no re-entry, focus kept)
+                    if (_shell.PlaceScreen(Place.Search) is SearchScreen search) search.SetQuery(text);
+                }
+                void Wake() => _life.HandleInput(RemoteInput.Other); // so what was asked for can be seen
+                var speech = new WhisperSpeechToTextService(config);
+                var voicePlay = new VoicePlay(
+                    q => _ctx.Search.SearchAsync(q, _ctx.Channels, DateTimeOffset.Now),
+                    title => _ctx.Shows!.DetailsAsync(title),
+                    new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run())),
+                    () => DateTimeOffset.Now,
+                    title => { Wake(); _ctx.OpenShow(title); },
+                    text => { Wake(); OpenSearch(text); },
+                    _shell.Toast);
+                Task Play(string query) => VoiceActAsync(() => voicePlay.PlayAsync(query));
+                if (voiceKey != Key.None)
+                    _voice = new VoiceSearch(speech, OpenSearch, Play, _shell.Toast);
+                if (wakeOn)
+                    _voiceSocket = StartWakeWord(config, speech, playback, Play, text => { Wake(); OpenSearch(text); });
+            }
+
             if (phonesOn)
             {
                 // The phone remote: its sockets live with the server; what they drive is attached once Baird is on screen.
@@ -519,15 +559,21 @@ namespace Baird.NewUi
                 var phonePlayer = new ShellPhonePlayer(_ctx, () => _life.HandleInput(RemoteInput.Other), run => Dispatcher.UIThread.Post(() => _ = run()));
                 // Now playing: what plays and what the TV already holds around it (never fetched); mpv can change audio track, a browser service can't.
                 var nowPlaying = new ShellNowPlaying(_ctx, () => router.ActiveBrowser == null, () => guideData.Held);
-                // Its Home, Guide and Settings tabs: Home's rows as the TV's Home holds them, the guide as the TV's guide loads it, Settings' shared rows.
+                // Its Home, Guide and Settings tabs: Home's rows as the TV's Home holds them, the guide as the TV's guide loads it, Settings' shared rows;
+                // and a service's space, from the TV's own provider rows (the same caches: no calls the TV's space wouldn't make).
                 var browse = new PhoneBrowse(
                     HomeRows: () => Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<(string Title, IReadOnlyList<Model.HomeCard> Cards)>)
                         ((_shell?.PlaceScreen(Place.Home) as HomeScreen)?.CurrentRows().Select(r => (r.Title, r.Cards)).ToList()
                          ?? new List<(string, IReadOnlyList<Model.HomeCard>)>())).GetTask(),
                     Guide: guideData.LoadAsync,
                     Settings: () => settings.Value,
-                    OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask());
-                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse);
+                    OnUi: work => Dispatcher.UIThread.InvokeAsync(work).GetTask(),
+                    SpaceRows: _ctx.Providers is { } providers ? providers.RowsAsync : null);
+                var accounts = new PhoneAccounts(services.Netflix, services.Disney, services.Itvx, services.Channel4, services.Jellyfin)
+                {
+                    SecureOrigin = CastServer.PhoneOrigin(Environment.GetEnvironmentVariable("BAIRD_PHONE_HTTPS_HOST"))
+                };
+                var phoneApp = new PhoneApp(_ctx.Search, _ctx.Shows, _ctx.Deleter, () => _ctx.Channels, _ctx.Now, phonePlayer, refs, nowPlaying, browse, accounts);
                 _phoneNowPlaying = (nowPlaying, phoneApp);
                 // Its artwork comes from (and goes into) the TV's own disk cache: the one store over that folder.
                 var phoneArt = Controls.BoundedImageLoader.Current?.Disk is { } disk ? new PhoneArt(disk, PhoneArt.HttpFetchAsync, refs) : null;
@@ -535,13 +581,73 @@ namespace Baird.NewUi
                 _remoteHub = new RemoteHub(cmd => _phoneRemote?.Handle(cmd), (link, r) => _ = phoneApp.HandleAsync(link, r));
                 pairings.Forgotten += _remoteHub.CloseAll;
                 _phones = new CastServer(new CastApi(pairings, link => PlayFromPhoneAsync(link, router), CastApi.FindShortcut, () => config["Baird:ShortcutLink"], _remoteHub,
-                    phoneArt != null ? phoneArt.GetAsync : null), phonePort);
+                    phoneArt != null ? phoneArt.GetAsync : null, PhoneProviderAssets.Read), phonePort)
+                {
+                    SecureOrigin = accounts.SecureOrigin,
+                    Channel4Session = accounts.RunChannel4Async
+                };
                 _phones.Start();
             }
 
             Content = _shell;
             _holdTick.Tick += (_, _) => { if (_hold.Tick() is { } held) Dispatch(held, false); };
         }
+
+        /// <summary>Listens for the baird-wake service on ~/.baird/voice.sock; its recordings are in ~/.baird/voice/.</summary>
+        private VoiceSocket StartWakeWord(IConfiguration config, WhisperSpeechToTextService speech, PlaybackController playback,
+            Func<string, Task> play, Action<string> openSearch)
+        {
+            var percent = int.TryParse(config["Baird:VoiceDuckPercent"], out var p) && p is >= 0 and <= 100 ? p : 25;
+            var duck = new VoiceDuck(() => playback.Output == AudioOutput.Sonos, playback.ChangeSonosVolumeAsync,
+                command => VoiceDuck.RunCommandAsync(command, TimeSpan.FromSeconds(3)), percent);
+            var session = new WakeSession(duck,
+                async path =>
+                {
+                    try { return await speech.TranscribeFileAsync(path); }
+                    finally
+                    {
+                        try { File.Delete(path); }
+                        catch (Exception ex) { Console.WriteLine($"[Voice] Couldn't delete {path}: {ex.Message}"); }
+                    }
+                },
+                play,
+                text => _ = VoiceActAsync(() => { openSearch(text); return Task.CompletedTask; }),
+                text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
+                // The service records for up to WakeMaxSeconds; transcribing it needs a while more.
+                TimeSpan.FromSeconds((double.TryParse(config["Baird:WakeMaxSeconds"], NumberStyles.Float, CultureInfo.InvariantCulture,
+                    out var max) && max is > 0 and <= 600 ? max : 8) + 7));
+            var baird = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird");
+            // The session lives on the UI thread. Only the wake is waited for: a slow transcription must not hold up the socket.
+            var socket = new VoiceSocket(Path.Combine(baird, "voice.sock"), Path.Combine(baird, "voice"),
+                woke: async () =>
+                {
+                    var taken = true;
+                    await VoiceOnUiAsync(async () => taken = await session.WokeAsync());
+                    return taken;
+                },
+                heard: path => { Dispatcher.UIThread.Post(() => _ = session.HeardAsync(path)); return Task.CompletedTask; },
+                nothing: () => { Dispatcher.UIThread.Post(() => _ = session.NothingAsync()); return Task.CompletedTask; });
+            socket.Start();
+            return socket;
+        }
+
+        /// <summary>Plays or searches for what was asked, saying so on screen if that fails.</summary>
+        private Task VoiceActAsync(Func<Task> work) => VoiceOnUiAsync(async () =>
+        {
+            try { await work(); }
+            catch
+            {
+                _shell.Toast("Sorry, something went wrong.");
+                throw;
+            }
+        });
+
+        /// <summary>Runs voice work on the UI thread; a failure is logged, not thrown.</summary>
+        private static Task VoiceOnUiAsync(Func<Task> work) => Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            try { await work(); }
+            catch (Exception ex) { Console.WriteLine($"[Voice] Failed: {ex}"); }
+        });
 
         public const string PhoneItemPrefix = "phone:";
         private const string PhonesPageName = "phones";
@@ -570,10 +676,26 @@ namespace Baird.NewUi
             _shell.SetStageScale(scale);
         }
 
+        /// <summary>
+        /// Baird lost the focus. If the hidden browser took it (raised by something else, and not a sign-in page Baird revealed), the
+        /// TV would show the browser's idle page with the remote typing into it: put Baird back on top. Checked twice, as the browser's
+        /// window can take a moment to become the active one.
+        /// </summary>
+        private void KeepBrowserBehind() => _ = Task.Run(async () =>
+        {
+            foreach (var wait in new[] { 400, 1500 })
+            {
+                await Task.Delay(wait);
+                try { if (_browser.ReclaimScreen()) return; }
+                catch (Exception ex) { Console.WriteLine($"[Shell] Could not check the browser's window: {ex.Message}"); return; }
+            }
+        });
+
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
             _intro?.Play(() => { _shell.Children.Remove(_intro); _intro = null; }, (_shell.PlaceScreen(Place.Home) as HomeScreen)?.Ready);
+            if (TopLevel.GetTopLevel(this) is Window window) window.Deactivated += (_, _) => KeepBrowserBehind();
             if (TopLevel.GetTopLevel(this) is { } top)
             {
                 top.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
@@ -632,6 +754,8 @@ namespace Baird.NewUi
             _tvRemote = null;
             _phoneRemote?.Dispose();
             _phoneRemote = null;
+            _voiceSocket?.Dispose();
+            _voiceSocket = null;
             _ctx.Work?.Dispose();
             base.OnDetachedFromVisualTree(e);
         }

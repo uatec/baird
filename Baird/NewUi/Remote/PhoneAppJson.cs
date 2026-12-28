@@ -9,9 +9,10 @@ namespace Baird.NewUi.Remote
     /// <summary>
     /// A result as the phone lists it: display text and a ref, nothing else. <paramref name="Kind"/>: channel, film, series, episode
     /// or listing. <paramref name="Art"/>: there is artwork to ask for by its ref. <paramref name="Now"/>: on air now (a channel, or a
-    /// listing that's on), so a tap watches it.
+    /// listing that's on), so a tap watches it. <paramref name="Listed"/>: on the watchlist (a space's hero only, whose button says
+    /// so); null leaves it out.
     /// </summary>
-    public sealed record PhoneItem(string Ref, string Kind, string Title, string? Sub, string? Badge, double? Progress, bool Art, bool Now);
+    public sealed record PhoneItem(string Ref, string Kind, string Title, string? Sub, string? Badge, double? Progress, bool Art, bool Now, bool? Listed = null);
 
     /// <summary>A button: <paramref name="Id"/> is what to send back (play, resume, playstart, watchlist, request, delete, discard, watch).</summary>
     public sealed record PhoneAction(string Id, string Label, bool Primary, bool Enabled, bool Confirm);
@@ -20,9 +21,12 @@ namespace Baird.NewUi.Remote
 
     public sealed record PhoneSeason(int Number, string Label, string State, bool Missing, IReadOnlyList<PhoneEpisode> Episodes, bool Pending = false);
 
-    /// <summary>A show page. <paramref name="Ref"/> is the page's own title, for its actions (an episode result opens its series' page).</summary>
+    /// <summary>
+    /// A show page. <paramref name="Ref"/> is the page's own title, for its actions (an episode result opens its series' page).
+    /// <paramref name="Provider"/>: the key of the service's space it was opened inside (its skin and rules), else null.
+    /// </summary>
     public sealed record PhoneShow(string Ref, string Title, int? Year, string? Service, string? Synopsis, bool Art, IReadOnlyList<PhoneAction> Actions,
-        IReadOnlyList<PhoneSeason> Seasons, string? Focus, IReadOnlyList<int> MissingSeasons);
+        IReadOnlyList<PhoneSeason> Seasons, string? Focus, IReadOnlyList<int> MissingSeasons, string? Provider = null);
 
     /// <summary>Now playing's "More from": the season being watched, or a YouTube channel's newest videos, under its name.</summary>
     public sealed record PhoneMoreFrom(string Title, IReadOnlyList<PhoneItem> Items);
@@ -37,8 +41,9 @@ namespace Baird.NewUi.Remote
     /// <summary>The phone app's messages from Baird (numbers always finite, so always valid JSON).</summary>
     public static class PhoneAppJson
     {
-        public static string Results(int id, bool done, IReadOnlyList<string> pending, PhoneItem? top, IReadOnlyList<PhoneItem> titles,
-            IReadOnlyList<PhoneItem> channels, IReadOnlyList<PhoneItem> onTv) => Write(w =>
+        /// <summary>Search results, in the TV's order: live, onDemand, onTv, youTube (no top result).</summary>
+        public static string Results(int id, bool done, IReadOnlyList<string> pending, IReadOnlyList<PhoneItem> live, IReadOnlyList<PhoneItem> onDemand,
+            IReadOnlyList<PhoneItem> onTv, IReadOnlyList<PhoneItem> youTube) => Write(w =>
         {
             w.WriteString("t", "results");
             w.WriteNumber("id", id);
@@ -46,11 +51,10 @@ namespace Baird.NewUi.Remote
             w.WriteStartArray("pending");
             foreach (var p in pending) w.WriteStringValue(p);
             w.WriteEndArray();
-            w.WritePropertyName("top");
-            if (top != null) Item(w, top); else w.WriteNullValue();
-            Items(w, "titles", titles);
-            Items(w, "channels", channels);
+            Items(w, "live", live);
+            Items(w, "onDemand", onDemand);
             Items(w, "onTv", onTv);
+            Items(w, "youTube", youTube);
         });
 
         public static string Show(int id, bool done, PhoneShow s) => Write(w =>
@@ -96,6 +100,7 @@ namespace Baird.NewUi.Remote
             w.WriteStartArray("missingSeasons");
             foreach (var n in s.MissingSeasons) w.WriteNumberValue(n);
             w.WriteEndArray();
+            w.WriteString("provider", s.Provider);
         });
 
         /// <summary>
@@ -103,7 +108,8 @@ namespace Baird.NewUi.Remote
         /// with confirmed. <paramref name="started"/>: the ref of what began playing (Now playing's ref once the TV is on it), or null.
         /// </summary>
         /// <param name="open">A page for the phone to open (a programme found from a channel), with its title.</param>
-        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null, string? open = null, string? openTitle = null) => Write(w =>
+        public static string Done(int id, bool ok, string message, string? confirm = null, string? started = null, string? open = null, string? openTitle = null,
+            bool? listed = null) => Write(w =>
         {
             w.WriteString("t", "done");
             w.WriteNumber("id", id);
@@ -111,6 +117,7 @@ namespace Baird.NewUi.Remote
             w.WriteString("message", message);
             w.WriteString("confirm", confirm);
             w.WriteString("started", started);
+            if (listed is { } l) w.WriteBoolean("listed", l); // a watchlist action: where the title is now
             if (open != null)
             {
                 w.WriteStartObject("open");
@@ -120,15 +127,92 @@ namespace Baird.NewUi.Remote
             }
         });
 
-        public static string Home(int id, IReadOnlyList<PhoneRow> rows) => Write(w =>
+        /// <summary>Home's rows, and <paramref name="apps"/>: the services whose spaces the phone opens (its Apps row, first).</summary>
+        public static string Home(int id, IReadOnlyList<PhoneRow> rows, IReadOnlyList<PhoneService> apps) => Write(w =>
         {
             w.WriteString("t", "home");
             w.WriteNumber("id", id);
+            w.WriteStartArray("apps");
+            foreach (var a in apps)
+            {
+                w.WriteStartObject();
+                w.WriteString("key", a.Key);
+                w.WriteString("name", a.Name);
+                w.WriteString("logo", a.Logo);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
             w.WriteStartArray("rows");
             foreach (var r in rows)
             {
                 w.WriteStartObject();
                 w.WriteString("title", r.Title);
+                Items(w, "items", r.Items);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        });
+
+        /// <summary>
+        /// A service's space, streamed under one id: the first message carries the <paramref name="skin"/> (later ones leave it out);
+        /// every message carries the whole of the rows so far (not just what's new: the phone simply redraws) and the hero once
+        /// there's a title to feature (left out until then); the last says done. <c>skin.menu[].scope</c> is null for the space's
+        /// home, "search" for search inside it, else the scope word a space request sends back.
+        /// </summary>
+        public static string Space(int id, bool done, string key, PhoneSkin? skin, IReadOnlyList<PhoneItem>? hero, IReadOnlyList<PhoneSpaceRow> rows) => Write(w =>
+        {
+            w.WriteString("t", "space");
+            w.WriteNumber("id", id);
+            w.WriteBoolean("done", done);
+            w.WriteString("key", key);
+            if (skin != null)
+            {
+                w.WriteStartObject("skin");
+                w.WriteString("key", skin.Key);
+                w.WriteString("name", skin.Name);
+                w.WriteString("ground", skin.Ground);
+                w.WriteString("groundEnd", skin.GroundEnd);
+                w.WriteBoolean("radial", skin.Radial);
+                w.WriteString("accent", skin.Accent);
+                w.WriteString("hero", skin.Hero);
+                w.WriteStartObject("tiles");
+                w.WriteNumber("radius", double.IsFinite(skin.TileRadius) ? skin.TileRadius : 0);
+                w.WriteString("ring", skin.TileRing);
+                w.WriteString("progress", skin.TileProgress);
+                w.WriteBoolean("lift", skin.TileLift);
+                w.WriteBoolean("glow", skin.TileGlow);
+                w.WriteEndObject();
+                w.WriteStartArray("menu");
+                foreach (var m in skin.Menu)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("label", m.Label);
+                    w.WriteString("scope", m.Scope);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteString("eyebrow", skin.Eyebrow);
+                if (skin.Wordmark != null) w.WriteString("wordmark", skin.Wordmark);
+                w.WriteString("logo", skin.Logo);
+                w.WriteStartArray("fonts");
+                foreach (var f in skin.Fonts)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("url", f.Url);
+                    w.WriteString("family", f.Family);
+                    w.WriteNumber("weight", f.Weight);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            if (hero != null) Items(w, "hero", hero);
+            w.WriteStartArray("rows");
+            foreach (var r in rows)
+            {
+                w.WriteStartObject();
+                w.WriteString("title", r.Title);
+                w.WriteString("kind", r.Kind);
                 Items(w, "items", r.Items);
                 w.WriteEndObject();
             }
@@ -193,10 +277,25 @@ namespace Baird.NewUi.Remote
             Actions(w, h.Actions);
         });
 
-        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows) => Write(w =>
+        public static string SignIn(int id, string provider, string status) => Write(w =>
+        {
+            w.WriteString("t", "signIn");
+            w.WriteString("provider", provider);
+            w.WriteNumber("id", id);
+            w.WriteString("status", status);
+        });
+
+        public static string Settings(int id, IReadOnlyList<Screens.SettingRow> rows, IReadOnlyDictionary<string, string>? accounts = null, string? secureOrigin = null) => Write(w =>
         {
             w.WriteString("t", "settings");
             w.WriteNumber("id", id);
+            if (secureOrigin != null) w.WriteString("secureOrigin", secureOrigin);
+            if (accounts != null)
+            {
+                w.WriteStartObject("accounts");
+                foreach (var (provider, status) in accounts) w.WriteString(provider, status);
+                w.WriteEndObject();
+            }
             w.WriteStartArray("rows");
             foreach (var r in rows)
             {
@@ -258,6 +357,7 @@ namespace Baird.NewUi.Remote
             Progress(w, i.Progress);
             w.WriteBoolean("art", i.Art);
             w.WriteBoolean("now", i.Now);
+            if (i.Listed is { } listed) w.WriteBoolean("listed", listed);
             w.WriteEndObject();
         }
 

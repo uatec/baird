@@ -50,3 +50,16 @@ Rejected: putting the menu in the Shell's tab bar (it's the space's own chrome, 
 ## Left to the builder
 Exact focus styling (each skin's accent/ring), Disney+ Originals' TMDB network id (Disney+ 2739, verify), how SearchScreen
 takes the filter, test layout.
+
+## Revision 2026-12-10: requests inside a provider (owner)
+Replaces "no request features" in Constraints, for requests only (downloads, library status and deleting stay out):
+- **Heroes:** no Request pill on any hero (Prime's included). Prime has no playback yet, so its "▶ Play" on a title it can't
+  play already opens the title's page (OK on the card does), never a dead button.
+- **Title page inside a provider:** nothing can play it (no service or library copy, once checking settles) → "Request…" is
+  the only button, when Seerr can take it (it knows the title and nothing of it is in the library or asked for); a title
+  already asked for shows its "Requested"/progress button instead. Something plays it → Play stays first (the provider's copy
+  first, others say where) and "Request…" is the alternative right after it, and in Hold OK on Play's "Play … from…" sheet.
+  The line under the title, season tabs and episode tiles still show no library/download status.
+- **Hold OK on any tile in a space** (not brand tiles or category pills) opens its options (`itemactions-provider`, the
+  ItemActions overlay's inside-a-provider variant): Play on the service, the other places it plays, More info, Add to /
+  Remove from watchlist, Request… (same rule); Continue watching's also keep Forget this. Tiles still carry no badges.

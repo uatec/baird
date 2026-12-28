@@ -273,7 +273,24 @@ namespace Baird.Services
             });
         }
 
-        /// <summary>Ready (open, signed in) and the API token taken, with the tab left on the idle page.</summary>
+        /// <summary>Signed in on the browser that's running now. TV Settings and the phone's accounts both read this.</summary>
+        public bool IsSignedIn => Browser.IsRunning && _signedInPid == Browser.ProcessId;
+
+        internal async Task<string> SignInFromPhoneAsync(CancellationToken ct)
+        {
+            await _hub.Gate.WaitAsync(ct);
+            try
+            {
+                if (_hub.ActivePlayback != null) return "busy";
+                if (Credentials == null) return "unconfigured";
+                // A stale API token and a still-running browser can both outlive the login.
+                _signedInPid = 0;
+                _session.InvalidateApiToken();
+                return await EnsureReadyCoreAsync(ct) == null ? "signedIn" : "failed";
+            }
+            finally { _hub.Gate.Release(); }
+        }
+
         private async Task<string?> PrepareAsync(CancellationToken ct)
         {
             await _hub.Gate.WaitAsync(ct);

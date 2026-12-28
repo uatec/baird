@@ -11,6 +11,10 @@ namespace Baird.Tests.Mocks
     public class MockEpgService : IEpgService
     {
         public Dictionary<string, List<EpgProgram>> MockSchedules { get; } = new();
+        /// <summary>What each channel showed that has ended (TvHeadend no longer lists it; the service keeps it).</summary>
+        public Dictionary<string, List<EpgProgram>> MockPast { get; } = new();
+        public IReadOnlyList<EpgProgram> PastSchedule(string channelId) =>
+            MockPast.TryGetValue(channelId, out var list) ? list.ToList() : Array.Empty<EpgProgram>();
 
         /// <summary>The mock's schedules count as already fetched.</summary>
         public IReadOnlyList<EpgProgram> HeldSchedule(string channelId) =>
@@ -21,8 +25,8 @@ namespace Baird.Tests.Mocks
             if (MockSchedules.TryGetValue(channelId, out var list) && list.Count > 0)
             {
                 var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var current = list.FirstOrDefault(p => p.StartUnix <= nowUnix && nowUnix < p.StopUnix) ?? list[0];
-                return Task.FromResult<string?>(current.Title);
+                var current = Baird.Services.TvHeadendService.OnAt(list, nowUnix);
+                return Task.FromResult<string?>(current?.Title);
             }
             return Task.FromResult<string?>(null);
         }
@@ -36,7 +40,7 @@ namespace Baird.Tests.Mocks
             if (MockSchedules.TryGetValue(channelId, out var list) && list.Count > 0)
             {
                 var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var current = list.FirstOrDefault(p => p.StartUnix <= nowUnix && nowUnix < p.StopUnix) ?? list[0];
+                var current = Baird.Services.TvHeadendService.OnAt(list, nowUnix);
                 return Task.FromResult<EpgProgram?>(current);
             }
             return Task.FromResult<EpgProgram?>(null);

@@ -23,7 +23,9 @@ namespace Baird.NewUi.Screens
     /// A provider page's route parameters when it's narrowed to a <paramref name="Scope"/> (a Disney+ brand); a page opened
     /// from Home has the bare provider key as its parameter instead.
     /// </summary>
-    public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope);
+    /// <param name="Open">A title chosen from the provider's row on Home: the space is entered (its opening plays) and the title's page
+    /// opens inside it once the opening has gone. Back from that page returns to the space.</param>
+    public sealed record ProviderPageParams(string ProviderKey, ProviderScope? Scope, HomeCard? Open = null);
 
     /// <summary>Where a provider page's focus is: on the rows (a card lit), on the hero's buttons, or on the header's menu.</summary>
     public enum ProviderFocus { Rows, Buttons, Menu }
@@ -71,6 +73,8 @@ namespace Baird.NewUi.Screens
         /// <summary>The hero's backdrop, one for the page: each hero places it, and it changes picture (crossfading) after <see cref="PictureDelay"/>.</summary>
         private readonly ArtImage _picture = new() { Name = "heroPicture" };
         private IDisposable? _pictureSwap;
+        /// <summary>The hero's Play while it looks the title up (<see cref="PlayAsync"/>): cancelled when the page is covered or gone.</summary>
+        private CancellationTokenSource? _playing;
         /// <summary>The backdrop follows the lit card after this pause, so a held key doesn't load and crossfade a picture per step.</summary>
         internal static readonly TimeSpan PictureDelay = TimeSpan.FromMilliseconds(300);
         /// <summary>Whether the viewer has moved the lit card yet: until then every rebuild lights the first card.</summary>
@@ -89,6 +93,8 @@ namespace Baird.NewUi.Screens
         private bool _skipKeyHeld;
         /// <summary>Shown before: a later show is a return (Back, the end of a video), which never replays the opening.</summary>
         private bool _shown;
+        /// <summary>Gone for good (<see cref="Destroy"/>): rows that come after that are never built.</summary>
+        private bool _destroyed;
         private ProviderFocus _focus = ProviderFocus.Rows;
         /// <summary>The lit button (in <see cref="ProviderFocus.Buttons"/>) and menu item (in <see cref="ProviderFocus.Menu"/>).</summary>
         private int _button, _menuAt;
@@ -96,8 +102,6 @@ namespace Baird.NewUi.Screens
         private readonly List<(MenuItem Item, Border View, TextBlock Words)> _menu = new();
         /// <summary>The hero as last drawn: its buttons are what <see cref="ProviderFocus.Buttons"/> lights.</summary>
         private Control? _heroView;
-        /// <summary>Seerr's cards resolved to a title with a copy to add to the watchlist, by card id.</summary>
-        private readonly Dictionary<string, CatalogueTitle> _resolved = new();
         /// <summary>A watchlist change is under way (a second press is ignored until it's done).</summary>
         private bool _toggling;
 
@@ -115,6 +119,10 @@ namespace Baird.NewUi.Screens
         public IReadOnlyList<string> RowTitles => _browser.CurrentRows().Select(r => r.Title).ToList();
         /// <summary>Narrowed to a brand (a page pushed from a brand tile) or a menu word's page: no opening, as it's the same space.</summary>
         public bool Scoped => _scope != null;
+        /// <summary>A title to open inside the space as it's entered (<see cref="ProviderPageParams.Open"/>), once its opening has gone.</summary>
+        public HomeCard? Then { get; init; }
+        /// <summary>Covered by something else (<see cref="OnHide"/>): a title waiting on the opening isn't opened over whatever that is.</summary>
+        private bool _covered;
         /// <summary>A menu word's page (TV Shows, My List, Categories...): its rows are shown as its sources give them, none left out.</summary>
         private bool MenuPage => _scope?.Kind is { } kind && kind != MenuTarget.Home;
 
@@ -125,6 +133,7 @@ namespace Baird.NewUi.Screens
         public static ProviderPage? For(NewUiContext ctx, PageRef page) => page switch
         {
             { Name: Navigator.ProviderPage, Params: string key } when Providers.ByKey(key) is { } p => new ProviderPage(ctx, p),
+            { Name: Navigator.ProviderPage, Params: ProviderPageParams { Scope: null } pp } when Providers.ByKey(pp.ProviderKey) is { } p => new ProviderPage(ctx, p) { Then = pp.Open },
             { Name: Navigator.ProviderPage, Params: ProviderPageParams pp } when Providers.ByKey(pp.ProviderKey) is { } p => new ProviderPage(ctx, p, pp.Scope, page.Title),
             _ => null,
         };
@@ -164,7 +173,13 @@ namespace Baird.NewUi.Screens
                 TilesFor = title => new RowTiles(_skin.Tiles, _skin.Key == "channel4" && _kindOf.GetValueOrDefault(title, ProviderRowKind.Genre) == ProviderRowKind.Trending ? BoxSetScale : 1, _look),
             };
             _browser.Activated += (card, _) => Open(card);
-            _browser.Held += (card, row) => { if (_kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching) _ctx.Nav.OpenOverlay(new OverlayRef("itemactions-upnext", card)); };
+            // Hold OK on a tile: its options inside this space (a brand tile or category pill has none); Continue watching's can also forget it.
+            _browser.Held += (card, row) =>
+            {
+                if (card.Kind is CardKind.Brand or CardKind.Category) return;
+                var upNext = _kindOf.GetValueOrDefault(row, ProviderRowKind.Genre) == ProviderRowKind.ContinueWatching;
+                _ctx.Nav.OpenOverlay(new OverlayRef(ItemActions.ProviderOverlay, new ProviderItem(card, _p.Key, upNext)));
+            };
             _browser.Moved += () => _moved = true;
             _empty = new TextBlock
             {
@@ -218,13 +233,26 @@ namespace Baird.NewUi.Screens
         /// <summary>The title a brand tile or category pill's hero features, with its row's eyebrow; null if no row has titles.</summary>
         private (HomeCard Card, string Eyebrow)? Featured()
         {
+            var rows = _browser.CurrentRows();
+            return Featured(rows.Select(r => (_kindOf.GetValueOrDefault(r.Title, ProviderRowKind.Genre), r.Cards)).ToList(), 1) is { } f
+                ? (f.Titles[0], rows[f.Row].Eyebrow) : null;
+        }
+
+        /// <summary>
+        /// What a space features (the TV's hero over a brand tile or category pill, the phone's hero): the first
+        /// <paramref name="count"/> titles of its trending row, else of the first row with titles, and which row that is; null if
+        /// no row has titles. Brand tiles, category pills and channels aren't titles.
+        /// </summary>
+        public static (int Row, IReadOnlyList<HomeCard> Titles)? Featured(IReadOnlyList<(ProviderRowKind Kind, IReadOnlyList<HomeCard> Cards)> rows, int count)
+        {
             static bool IsTitle(HomeCard c) => c.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel);
-            (HomeCard, string)? first = null;
-            foreach (var row in _browser.CurrentRows())
+            (int, IReadOnlyList<HomeCard>)? first = null;
+            for (var i = 0; i < rows.Count; i++)
             {
-                if (row.Cards.FirstOrDefault(IsTitle) is not { } title) continue;
-                if (_kindOf.GetValueOrDefault(row.Title, ProviderRowKind.Genre) == ProviderRowKind.Trending) return (title, row.Eyebrow);
-                first ??= (title, row.Eyebrow);
+                var titles = rows[i].Cards.Where(IsTitle).Take(count).ToList();
+                if (titles.Count == 0) continue;
+                if (rows[i].Kind == ProviderRowKind.Trending) return (i, titles);
+                first ??= (i, titles);
             }
             return first;
         }
@@ -323,17 +351,33 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private IEnumerable<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> AsRows(IReadOnlyList<ProviderRow> rows)
         {
-            int Rank(ProviderRowKind k) { for (var i = 0; i < _skin.RowOrder.Count; i++) if (_skin.RowOrder[i] == k) return i; return int.MaxValue; }
             _kindOf.Clear();
             var shown = new List<(string, string, CardShape, IReadOnlyList<HomeCard>)>();
-            IEnumerable<ProviderRow> ordered = MenuPage ? rows : rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind)); // a stable sort: same-kind rows (genres) keep their order
-            foreach (var r in ordered)
+            foreach (var r in Arrange(_skin, rows, MenuPage))
             {
-                var title = r.Kind != ProviderRowKind.Genre && _skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
-                if (!_kindOf.TryAdd(title, r.Kind)) continue; // two rows under one name: the first
+                _kindOf[r.Title] = r.Kind;
                 var shape = r.Kind switch { ProviderRowKind.Top10 => CardShape.Ranked, ProviderRowKind.CategoryPills => CardShape.Pill, _ => CardShape.Wide };
                 var cards = r.Kind == ProviderRowKind.CategoryPills ? r.Cards.Select(c => c with { Badge = c.Id == _category ? "selected" : null }).ToList() : r.Cards;
-                shown.Add((title, title, shape, cards));
+                shown.Add((r.Title, r.Title, shape, cards));
+            }
+            return shown;
+        }
+
+        /// <summary>
+        /// A space's rows in its order and under its names (the TV's and the phone's): kinds it doesn't list are left out, same-kind
+        /// rows (genres) keep their order; on a menu word's page (<paramref name="menuPage"/>) every row stays, in its sources' order.
+        /// Genre rows keep their own titles; of two rows under one name, the first.
+        /// </summary>
+        public static IReadOnlyList<ProviderRow> Arrange(ProviderSkin skin, IReadOnlyList<ProviderRow> rows, bool menuPage)
+        {
+            int Rank(ProviderRowKind k) { for (var i = 0; i < skin.RowOrder.Count; i++) if (skin.RowOrder[i] == k) return i; return int.MaxValue; }
+            IEnumerable<ProviderRow> ordered = menuPage ? rows : rows.Where(r => Rank(r.Kind) != int.MaxValue).OrderBy(r => Rank(r.Kind)); // a stable sort
+            var seen = new HashSet<string>();
+            var shown = new List<ProviderRow>();
+            foreach (var r in ordered)
+            {
+                var title = r.Kind != ProviderRowKind.Genre && skin.RowNames.TryGetValue(r.Kind, out var name) ? name : r.Title;
+                if (seen.Add(title)) shown.Add(r with { Title = title });
             }
             return shown;
         }
@@ -344,6 +388,7 @@ namespace Baird.NewUi.Screens
         /// </summary>
         private void Show(IReadOnlyList<ProviderRow> rows)
         {
+            if (_destroyed) return; // its rows came after it went: building them would be a long pass on the UI thread for nothing
             _rows = rows;
             var shown = _categoryRows is { } chosen ? rows.Where(r => r.Kind == ProviderRowKind.CategoryPills).Concat(chosen).ToList() : rows;
             _browser.RebuildIfChanged(AsRows(shown), keepLit: _moved);
@@ -438,6 +483,7 @@ namespace Baird.NewUi.Screens
         /// <summary>No rows: the message instead of the hero and rows.</summary>
         private void ShowEmpty()
         {
+            if (_destroyed) return;
             var none = _browser.RowCount == 0;
             _empty.IsVisible = none;
             _browser.View.IsVisible = !none;
@@ -478,6 +524,15 @@ namespace Baird.NewUi.Screens
             }
             if (card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series) { _ctx.Activate(card); return; }
             _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service });
+        }
+
+        /// <summary>The title chosen from Home's row for this provider: its page, inside the space, once the opening is gone (skipped or not).</summary>
+        private void OpenOnceEntered(HomeCard card)
+        {
+            // Its page, even for a card that could play as it is (Tubi's own films): the row promised the title's page.
+            void Go() { if (!_destroyed && !_covered) { if (card.Kind is CardKind.Film or CardKind.Series) _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service }); else Open(card); } }
+            if (_played is not { } opening) { Go(); return; }
+            _ = opening.Gone.ContinueWith(_ => Dispatcher.UIThread.Post(Go), TaskScheduler.Default);
         }
 
         /// <summary>The space's opening over the page, gone by itself after a moment or at a key.</summary>
@@ -597,21 +652,45 @@ namespace Baird.NewUi.Screens
             if (_browser.LitCard is not { } card) return;
             switch (button.Kind)
             {
-                case HeroButton.Play: Open(card); return;
+                case HeroButton.Play: _ = PlayAsync(card); return;
                 case HeroButton.MoreInfo: _ctx.OpenShow(ShowData.FromCard(card) with { PreferService = _p.Service }); return;
                 case HeroButton.Watchlist: _ = ToggleWatchlistAsync(card); return;
             }
         }
 
-        /// <summary>A card's title for the watchlist: what Seerr's card resolved to (see <see cref="ToggleWatchlistAsync"/>), else the card's own.</summary>
-        private CatalogueTitle TitleOf(HomeCard card) => _resolved.TryGetValue(card.Id, out var t) ? t : ShowData.FromCard(card);
+        /// <summary>
+        /// The hero's Play: what the card's Hold OK menu would play first (<see cref="ProviderActions.TileOptions"/>: its copy here first, a
+        /// series' next episode), its page looked up first when it isn't known yet. A card that plays as it is plays at once; a title that
+        /// plays nowhere opens its page, which says so. Nothing starts once the page is covered or gone, or Play was pressed again.
+        /// </summary>
+        private async Task PlayAsync(HomeCard card)
+        {
+            if (_ctx.Shows is not { } shows || card.Kind is not (CardKind.Film or CardKind.Series)
+                || (card.Via != PlayVia.None && card.StreamUrl != null && card.Kind != CardKind.Series)) { Open(card); return; }
+            _playing?.Cancel();
+            var press = _playing = new CancellationTokenSource();
+            var title = TitleOf(card);
+            ShowDetails? d = null;
+            try { d = await shows.DetailsAsync(title, ct: press.Token); }
+            catch (OperationCanceledException) when (press.IsCancellationRequested) { return; }
+            catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} to play failed: {ex.Message}"); }
+            if (press.IsCancellationRequested) return;
+            if (_playing == press) _playing = null;
+            var play = d == null ? null : ProviderActions.TileOptions(card, _p, d, null, false, false)
+                .FirstOrDefault(o => o.Kind is TileOptionKind.PlayNext or TileOptionKind.PlaySource);
+            if (play != null) ItemActions.Run(_ctx, card, _p, d, d!.Title, play)();
+            else _ctx.OpenShow(title);
+        }
+
+        /// <summary>A card's title, its copy here first: the rows draw each card with what's been learnt of it (a Seerr card looked up gains its copies).</summary>
+        private CatalogueTitle TitleOf(HomeCard card) => (ShowData.FromCard(card) with { PreferService = _p.Service }).Preferring();
 
         private bool OnWatchlist(HomeCard card) => _ctx.Shows is { } shows && card.Kind is not (CardKind.Brand or CardKind.Category or CardKind.Channel) && shows.InWatchlist(TitleOf(card));
 
         /// <summary>
         /// Adds the card's title to the watchlist, or takes it off, and relabels the button. A title Seerr found (no copy of its own
         /// to add) is looked up first, as its page would be inside this provider (the provider's copy first), the button reading
-        /// "…" meanwhile; that's kept for the card, so its hero says "✓ Added" when drawn again. The press means "make it what the
+        /// "…" meanwhile; what it finds is learnt for the card (its row draws it again), so its hero says "✓ Added" when drawn again. The press means "make it what the
         /// button didn't say": if the title already is (a Seerr card's "+ Add" over a copy that's on the watchlist), it's only
         /// relabelled, never toggled back. A press while one is still going is ignored.
         /// </summary>
@@ -630,7 +709,6 @@ namespace Baird.NewUi.Screens
                     {
                         var details = await shows.DetailsAsync(title with { PreferService = _p.Service });
                         title = (details.Title with { PreferService = _p.Service }).Preferring();
-                        if (title.Best != null) _resolved[card.Id] = title;
                     }
                     catch (Exception ex) { Console.WriteLine($"[Provider] looking up {card.Label} failed: {ex.Message}"); }
                 }
@@ -705,6 +783,8 @@ namespace Baird.NewUi.Screens
         /// <summary>Gone for good (popped, or left behind): its sound stops and nothing is left waiting to run.</summary>
         public void Destroy()
         {
+            _destroyed = true;
+            _playing?.Cancel();
             _played?.Stop();
             _opening = _played = null;
             _pictureSwap?.Dispose();
@@ -715,13 +795,18 @@ namespace Baird.NewUi.Screens
         public void OnHide()
         {
             _opening = null;
+            _covered = true;
+            _playing?.Cancel();
             _played?.Stop();
         }
 
         public void OnShow()
         {
+            _covered = false;
+            var entering = !_shown;
             if (!_shown && !Scoped) PlayOpening(); // entered from Home: a brand page is the same space, a return isn't an entry
             _shown = true;
+            if (entering && Then is { } chosen) OpenOnceEntered(chosen);
             _browser.ForgetHero();
             _browser.Layout();
             if (Loaded.IsCompleted) _ = RefreshAsync();

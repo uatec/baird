@@ -34,7 +34,7 @@ namespace Baird.NewUi.Playback
                 case UiAction.PlayPause: p.TogglePause(); ShowInfo(); return true;
                 case UiAction.HoldOk:
                     if (p.Current == null) return false;
-                    _ctx.Nav.OpenOverlay(new OverlayRef("actions"));
+                    _ctx.HoldOkOnVideo();
                     return true;
                 case UiAction.Left or UiAction.Right:
                     // Scrub, with the info bar showing where you are.

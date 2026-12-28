@@ -178,6 +178,20 @@ namespace Baird.NewUi
             GuideLayoutChanged?.Invoke();
         }
 
+        /// <summary>How much time the guide shows across (or down) the screen at once (Settings: "Guide shows"); two hours unless set.</summary>
+        public TimeSpan GuideSpan { get; private set; } = GuideSpans.Default;
+        /// <summary>Persists it (the composition root writes Baird:GuideMinutes; tests leave it a no-op).</summary>
+        public Action<TimeSpan> SaveGuideSpan { get; set; } = _ => { };
+
+        public void SetGuideSpan(TimeSpan span, bool save = true)
+        {
+            span = GuideSpans.Nearest(span);
+            if (GuideSpan == span) return;
+            GuideSpan = span;
+            if (save) SaveGuideSpan(span);
+            GuideLayoutChanged?.Invoke();
+        }
+
         public NewUiContext(Navigator nav, PlaybackController playback, HomeData home, Func<DateTimeOffset> now)
         {
             Nav = nav; Playback = playback; Home = home; Now = now;
@@ -188,7 +202,7 @@ namespace Baird.NewUi
 
         private string PlaceLabel() => Nav.State.Pages.Count > 0 ? Nav.State.Pages[^1].Label : Nav.State.Place switch
         {
-            Place.LiveTv => "Live TV",
+            Place.LiveTv => "Guide",
             Place.Search => "Search",
             Place.Settings => "Settings",
             _ => "Home",
@@ -198,7 +212,7 @@ namespace Baird.NewUi
 
         /// <summary>
         /// What's playing, as a card (badge "playing"), for the front of Home's first row; null when nothing plays. While the sound is
-        /// on the Sonos it names the speaker's room (<see cref="HomeCard.PlayingOn"/>).
+        /// on the Sonos it says "Sonos" (<see cref="HomeCard.PlayingOn"/>).
         /// </summary>
         public HomeCard? NowPlaying
         {
@@ -207,10 +221,21 @@ namespace Baird.NewUi
                 var cur = Playback.Current;
                 if (cur == null || _nowPlaying == null) return null;
                 if (cur.Kind == "live" ? _nowPlaying.Channel?.Id != cur.Channel?.Id : _nowPlaying.Id != cur.ItemId) return null;
-                var on = Playback.Output == AudioOutput.Sonos ? Playback.Speaker?.Room : null;
+                var on = Playback.Output == AudioOutput.Sonos ? SonosWords.Name : null;
                 if (_nowPlaying.Kind != CardKind.Channel) return on == null ? _nowPlaying : _nowPlaying with { PlayingOn = on };
                 return _nowPlaying with { Programme = Programme ?? _nowPlaying.Programme, Sublabel = Programme?.Title ?? _nowPlaying.Sublabel, PlayingOn = on };
             }
+        }
+
+        /// <summary>
+        /// Hold OK at the video: on a radio station that can go to the Sonos it plays there, on the Sonos it comes back to the TV;
+        /// anywhere else it opens the actions panel.
+        /// </summary>
+        public void HoldOkOnVideo()
+        {
+            if (Playback.CanListenOnSonos) _ = Playback.ListenOnSonosAsync();
+            else if (Playback.CanListenOnTv) Playback.ListenOnTv();
+            else Nav.OpenOverlay(new OverlayRef("actions"));
         }
 
         /// <summary>Starts typing a channel number with this digit (the number panel; it tunes once the number is complete). False when no channels are known yet.</summary>
@@ -278,6 +303,10 @@ namespace Baird.NewUi
 
         /// <summary>The guide, lit on a channel at a time (a programme, so a reminder can be set). Wired by the shell.</summary>
         public Action<string, DateTimeOffset> OpenGuide { get; set; } = (_, _) => { };
+        /// <summary>The guide's data (shared with the guide, so a load serves both); null until the shell sets it.</summary>
+        public Func<DateTimeOffset, Task<Adapters.GuideModel>>? LoadGuide { get; set; }
+        /// <summary>Radio Times' picks for the TV day on these channels (Home's On TV today); null leaves it to the guide alone. Never throws.</summary>
+        public Func<IReadOnlyList<Channel>, DateTimeOffset, Task<IReadOnlyList<Adapters.RtPick>>>? EditorsPicks { get; set; }
 
         /// <summary>The channel <paramref name="step"/> away from what plays; null (with a toast) when what plays isn't in the
         /// channel list (an internet station), so channel up/down doesn't jump to the first TV channel.</summary>

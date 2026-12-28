@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Model;
+using Baird.Services;
 using Xunit;
 
 namespace Baird.Tests.NewUi
@@ -21,7 +22,115 @@ namespace Baird.Tests.NewUi
             var refreshes = new List<(string, Func<CancellationToken, Task>)>();
             shows.RefreshSink = (k, work) => { lock (refreshes) refreshes.Add((k, work)); };
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            return (w, shows, r.Top!.Title!, clock, refreshes);
+            return (w, shows, r.OnDemand[0].Title!, clock, refreshes);
+        }
+
+        internal static CatalogueTests.World RayGunnWorld()
+        {
+            var netflix = new CatalogueTests.Library("Netflix");
+            netflix.Items.Add(CatalogueTests.Item("nf-ray", "Ray Gunn", "Netflix", details: "2026", stream: "https://www.netflix.com/watch/9"));
+            return CatalogueTests.Build(netflix);
+        }
+
+        internal static JellyseerrSearchResult RayGunn => new() { Id = 77, MediaType = "movie", Title = "Ray Gunn", ReleaseDate = "2026-03-01", MediaInfoStatus = 1 };
+
+        [Fact]
+        public async Task A_discover_tile_learns_what_its_page_found_on_a_streaming_service()
+        {
+            var w = RayGunnWorld();
+            var tile = HomeData.RequestableCard(RayGunn);
+            Assert.Equal("get", w.Shows.Known(tile).Badge); // nothing learnt yet
+            var learnt = new List<string>();
+            w.Shows.Changed += (key, change) => { if (change == ShowData.ShowChange.Found) learnt.Add(key); };
+            var page = await w.Shows.DetailsAsync(ShowData.FromCard(tile));
+            Assert.Equal("Netflix", page.Title.Best?.Service);
+            var known = w.Shows.Known(tile);
+            Assert.Null(known.Badge);
+            Assert.Equal("Netflix", ShowData.FromCard(known).Best?.Service);
+            Assert.Contains(tile.Id, learnt);
+            Assert.Equal(known, w.Shows.Known(known)); // learning twice changes nothing
+        }
+
+        [Fact]
+        public async Task A_film_resumes_where_you_stopped_on_another_service()
+        {
+            var netflix = new CatalogueTests.Library("Netflix");
+            netflix.Items.Add(CatalogueTests.Item("nf-alien", "Alien", "Netflix", details: "1979", stream: "https://www.netflix.com/watch/3"));
+            var w = CatalogueTests.Build(netflix);
+            w.History.Add(new Baird.Models.HistoryItem { Id = "nf-alien", LastPosition = TimeSpan.FromMinutes(30), Duration = TimeSpan.FromMinutes(117), LastWatched = DateTime.Now });
+            var alien = (await w.Search.SearchAsync("alien", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
+            var page = await w.Shows.DetailsAsync(alien with { Sources = alien.Sources.Where(x => x.Service == "Jellyfin").ToList() });
+            Assert.Equal("Jellyfin", page.Title.Best!.Service);                       // your own copy still plays first
+            Assert.Equal(TimeSpan.FromMinutes(30), page.Title.Best.Resume);           // from where you stopped on Netflix
+            Assert.Equal("Resume", ShowActions.For(page, false, false, null, null, null, DateTimeOffset.UtcNow)[0].Label);
+        }
+
+        [Fact]
+        public async Task A_series_resumes_the_episode_you_were_watching_on_another_service()
+        {
+            var w = CatalogueTests.Build();
+            w.IPlayer.Children["ip-simp"] = new() { CatalogueTests.Item("ip-s1", "Season 1", "BBC iPlayer", type: MediaType.Brand) };
+            w.IPlayer.Children["ip-s1"] = new() { CatalogueTests.Item("ip-s1e1", "Simpsons Roasting on an Open Fire", "BBC iPlayer"), CatalogueTests.Item("ip-s1e2", "Bart the Genius", "BBC iPlayer") };
+            w.History.Add(new Baird.Models.HistoryItem { Id = "ip-s1e1", LastPosition = TimeSpan.FromMinutes(22), Duration = TimeSpan.FromMinutes(22), LastWatched = DateTime.Now.AddDays(-2), IsFinished = true });
+            w.History.Add(new Baird.Models.HistoryItem { Id = "ip-s1e2", LastPosition = TimeSpan.FromMinutes(10), Duration = TimeSpan.FromMinutes(22), LastWatched = DateTime.Now });
+            var simpsons = (await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
+            Assert.Equal(new[] { "Jellyfin", "BBC iPlayer" }, simpsons.Sources.Select(x => x.Service));
+            var page = await w.Shows.DetailsAsync(simpsons);
+            var (episode, label) = page.Next!.Value;
+            Assert.Equal("Resume S1 E2", label);
+            Assert.Equal("Jellyfin", episode.Source!.Service);                       // season 1 still plays from your own copy
+            Assert.Equal(TimeSpan.FromMinutes(10), episode.Source.Resume);
+            Assert.True(page.Seasons[0].Episodes[0].Watched);                        // watched on iPlayer is watched
+        }
+
+        [Fact]
+        public async Task A_prefetched_film_still_checks_other_services_when_opened()
+        {
+            var w = CatalogueTests.Build();
+            var film = new CatalogueTitle("alien-card", TitleKind.Film, "Alien", 1979, null, null,
+                new[] { new TitleSource("BBC iPlayer", "bbc-alien", PlayVia.Mpv, "bbc") });
+            await w.Shows.PrefetchAsync(film, CancellationToken.None);
+            Assert.Equal(0, w.Jellyfin.SearchCalls);
+            var details = await w.Shows.DetailsAsync(film);
+            Assert.Equal("On Jellyfin · also on BBC iPlayer", details.Summary);
+            Assert.Equal(0, w.IPlayer.SearchCalls);
+            var inside = await w.Shows.DetailsAsync(film with { PreferService = "BBC iPlayer" });
+            Assert.Equal("On BBC iPlayer · also on Jellyfin", inside.Summary);
+            Assert.Equal(1, w.Jellyfin.SearchCalls);
+        }
+
+        [Fact]
+        public async Task A_single_service_series_can_gain_seasons_from_other_providers()
+        {
+            var (_, shows, title, _, _) = await Setup();
+            var partial = title with { Sources = title.Sources.Where(s => s.Service == "BBC iPlayer").ToList() };
+            var details = await shows.DetailsAsync(partial);
+            Assert.Contains(details.Title.Sources, s => s.Service == "BBC iPlayer");
+            Assert.Contains(details.Seasons, s => s.Service == "Jellyfin" && s.Number == 1);
+        }
+
+        [Fact]
+        public async Task A_failed_alternative_does_not_lose_the_original_or_prevent_a_retry()
+        {
+            var w = CatalogueTests.Build();
+            var film = new CatalogueTitle("alien-card", TitleKind.Film, "Alien", 1979, null, null,
+                new[] { new TitleSource("BBC iPlayer", "bbc-alien", PlayVia.Mpv, "bbc") });
+            w.Jellyfin.ThrowSearch = true;
+            Assert.Equal("On BBC iPlayer", (await w.Shows.DetailsAsync(film)).Summary);
+            w.Jellyfin.ThrowSearch = false;
+            Assert.Equal("On Jellyfin · also on BBC iPlayer", (await w.Shows.DetailsAsync(film)).Summary);
+        }
+
+        [Fact]
+        public async Task Alternatives_exclude_other_releases_and_YouTube_uploads()
+        {
+            var youtube = new CatalogueTests.Library("YouTube");
+            youtube.Items.Add(CatalogueTests.Item("upload", "Alien", "YouTube", details: "2024"));
+            var w = CatalogueTests.Build(youtube);
+            var film = new CatalogueTitle("another-alien", TitleKind.Film, "Alien", 2024, null, null,
+                new[] { new TitleSource("BBC iPlayer", "bbc-alien", PlayVia.Mpv, "bbc") });
+            Assert.Equal("On BBC iPlayer", (await w.Shows.DetailsAsync(film)).Summary);
+            Assert.Equal(0, youtube.SearchCalls);
         }
 
         [Fact]

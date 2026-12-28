@@ -198,6 +198,7 @@ namespace Baird.Services
 
         /// <summary>The browser is on Netflix's verification step after a sign-in, waiting for the code Netflix sent the viewer.</summary>
         public bool NeedsVerificationCode { get; private set; }
+        internal bool CanVerifyFromPhone => NeedsVerificationCode && _hub.PageOwner == Owner && Browser.IsRunning;
 
         public event Action<string>? Log;
 
@@ -437,23 +438,58 @@ namespace Baird.Services
             await _hub.Gate.WaitAsync(ct);
             try
             {
-                if (!NeedsVerificationCode) return _signInFailure ?? await EnsureReadyCoreAsync(ct);
-                AddLog($"Sending the verification code ({code.Length} digits)."); // never the code itself
-                if (!await Browser.SubmitMfaPinAsync(code, ct))
-                {
-                    NeedsVerificationCode = false;
-                    return SignInFailed("Baird could not find where to type the code on Netflix's page.");
-                }
-                await Task.Delay(SettleDelay, ct);
-                if (await Browser.CheckAuthStatusAsync(ct) is { Kind: NetflixPageKind.MfaRequired })
-                {
-                    AddLog("Netflix still shows its verification step: the code was not accepted.");
-                    return CodeRefusedMessage;
-                }
-                AddLog("Netflix accepted the verification code.");
+                return await SubmitCodeCoreAsync(code, ct);
+            }
+            finally { _hub.Gate.Release(); }
+        }
+
+        private async Task<string?> SubmitCodeCoreAsync(string code, CancellationToken ct)
+        {
+            if (!NeedsVerificationCode) return _signInFailure ?? await EnsureReadyCoreAsync(ct);
+            AddLog($"Sending the verification code ({code.Length} digits)."); // never the code itself
+            if (!await Browser.SubmitMfaPinAsync(code, ct))
+            {
                 NeedsVerificationCode = false;
-                _signInFailure = null;
-                return await EnsureReadyCoreAsync(ct);
+                return SignInFailed("Baird could not find where to type the code on Netflix's page.");
+            }
+            await Task.Delay(SettleDelay, ct);
+            if (await Browser.CheckAuthStatusAsync(ct) is { Kind: NetflixPageKind.MfaRequired })
+            {
+                AddLog("Netflix still shows its verification step: the code was not accepted.");
+                return CodeRefusedMessage;
+            }
+            AddLog("Netflix accepted the verification code.");
+            NeedsVerificationCode = false;
+            _signInFailure = null;
+            return await EnsureReadyCoreAsync(ct);
+        }
+
+        // Check ownership under the same gate as navigation. A pending code belongs to the
+        // Netflix tab and must never be typed into another service's page.
+        internal async Task<string> SignInFromPhoneAsync(string? code, bool restart, CancellationToken ct)
+        {
+            await _hub.Gate.WaitAsync(ct);
+            try
+            {
+                if (_hub.ActivePlayback != null) return "busy";
+                if (Credentials == null) return "unconfigured";
+                if (code != null)
+                {
+                    if (!CanVerifyFromPhone)
+                        return "expired";
+                    var failure = await SubmitCodeCoreAsync(code, ct);
+                    if (failure == CodeRefusedMessage) return "refused";
+                    if (failure == null) return "signedIn";
+                }
+                else
+                {
+                    if (!restart && CanVerifyFromPhone)
+                        return "code";
+                    // A running Chromium process can outlive its Netflix login.
+                    _memberConfirmedPid = 0;
+                    if (await EnsureReadyCoreAsync(ct, signInAgain: true) == null) return "signedIn";
+                }
+                return NeedsVerificationCode ? "code" : "failed";
             }
             finally { _hub.Gate.Release(); }
         }

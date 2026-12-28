@@ -32,7 +32,7 @@ namespace Baird.NewUi.Theme
         HeroStyle Hero, TileStyle Tiles, IReadOnlyList<ProviderRowKind> RowOrder, IReadOnlyDictionary<ProviderRowKind, string> RowNames,
         string? Eyebrow, OpeningStyle Opening);
 
-    /// <summary>The six spaces' skins, from the provider-spaces design (spec table and mockup).</summary>
+    /// <summary>The spaces' skins, from the provider-spaces design (spec table and mockup).</summary>
     public static class ProviderSkins
     {
         private static Color C(string hex) => Color.Parse(hex);
@@ -73,6 +73,11 @@ namespace Baird.NewUi.Theme
             ["prime"] = new("prime", C("#0F171E"), C("#0F171E"), false, C("#1A98FF"), Menu(("Home", MHome), ("Films", MFilms), ("TV shows", MSeries)),
                 HeroStyle.FullBleed, new TileStyle(8, C("#FFFFFF"), true, false, C("#1A98FF")), new[] { CW, Top10, Trending, New, Genre },
                 Names("Continue watching", "Trending now", "New on Prime", top10: "Top 10 in the UK"), null, OpeningStyle.PrimeArcs),
+            // Tubi's own rows (Featured, then its genres and collections under its own names) and its own Movies and TV Shows pages.
+            // No opening of its own was designed: LogoFade, the plain wordmark fade every space without one gets.
+            ["tubi"] = new("tubi", C("#1C0A3D"), C("#0A0414"), false, C("#FFFF13"), Menu(("Home", MHome), ("Movies", MFilms), ("TV Shows", MSeries), ("My List", MWatchlist), ("Search", MSearch)),
+                HeroStyle.FullBleed, new TileStyle(8, C("#FFFF13"), true, false, C("#FFFF13")), new[] { CW, Trending, Genre },
+                Names("Continue Watching", "Featured", "New on Tubi"), null, OpeningStyle.LogoFade),
         };
 
         /// <summary>The provider's skin (a plain dark one, in its own colours, for a provider with none of its own).</summary>

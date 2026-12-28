@@ -8,6 +8,7 @@ using Baird.Models;
 using Baird.NewUi.Adapters;
 using Baird.NewUi.Model;
 using Baird.NewUi.Remote;
+using Baird.NewUi.Theme;
 using Baird.Services;
 using Baird.Services.Remote;
 using Xunit;
@@ -21,6 +22,8 @@ namespace Baird.Tests.NewUi
         {
             public readonly ConcurrentQueue<string> Sent = new();
             public void Send(string json) => Sent.Enqueue(json);
+            public readonly CancellationTokenSource Went = new();
+            public CancellationToken Gone => Went.Token;
 
             public List<JsonElement> Of(string t, int id) =>
                 Sent.Select(s => JsonDocument.Parse(s).RootElement).Where(e => e.GetProperty("t").GetString() == t && e.GetProperty("id").GetInt32() == id).ToList();
@@ -71,10 +74,10 @@ namespace Baird.Tests.NewUi
 
         private static string RefOf(JsonElement results, string title)
         {
-            var all = new[] { results.GetProperty("top") }.Where(e => e.ValueKind == JsonValueKind.Object)
-                .Concat(results.GetProperty("titles").EnumerateArray())
-                .Concat(results.GetProperty("channels").EnumerateArray())
-                .Concat(results.GetProperty("onTv").EnumerateArray());
+            var all = results.GetProperty("live").EnumerateArray()
+                .Concat(results.GetProperty("onDemand").EnumerateArray())
+                .Concat(results.GetProperty("onTv").EnumerateArray())
+                .Concat(results.GetProperty("youTube").EnumerateArray());
             return all.First(e => e.GetProperty("title").GetString() == title).GetProperty("ref").GetString()!;
         }
 
@@ -103,7 +106,7 @@ namespace Baird.Tests.NewUi
             Assert.True(all.Count > 1, "results arrive source by source");
             Assert.All(all.SkipLast(1), r => Assert.False(r.GetProperty("done").GetBoolean()));
             Assert.Single(all, r => r.GetProperty("done").GetBoolean());
-            var top = final.GetProperty("top");
+            var top = final.GetProperty("onDemand")[0];
             Assert.Equal("The Simpsons", top.GetProperty("title").GetString());
             Assert.Equal("series", top.GetProperty("kind").GetString());
             Assert.True(top.GetProperty("art").GetBoolean());
@@ -132,6 +135,29 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task An_open_page_follows_its_title_as_the_tvs_does()
+        {
+            var rig = Build();
+            var results = await SearchAsync(rig, 1, "simpsons");
+            await ShowAsync(rig, 2, RefOf(results, "The Simpsons"));
+            var sent = rig.Link.Of("show", 2).Count;
+            var key = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!.Key;
+            rig.World.Shows.RaiseChanged(key, ShowData.ShowChange.Availability); // a background refresh learnt something new of it
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (rig.Link.Of("show", 2).Count == sent && DateTime.UtcNow < until) await Task.Delay(20);
+            Assert.True(rig.Link.Of("show", 2).Count > sent);
+            Assert.True(rig.Link.Last("show", 2).GetProperty("done").GetBoolean());
+
+            // The phone goes: its page is followed no longer.
+            rig.Link.Went.Cancel();
+            await Task.Delay(100);
+            sent = rig.Link.Of("show", 2).Count;
+            rig.World.Shows.RaiseChanged(key, ShowData.ShowChange.Availability);
+            await Task.Delay(300);
+            Assert.Equal(sent, rig.Link.Of("show", 2).Count);
+        }
+
+        [Fact]
         public async Task Superseded_search_is_cancelled()
         {
             var stuck = new Stuck();
@@ -148,6 +174,27 @@ namespace Baird.Tests.NewUi
             Assert.DoesNotContain(link.Of("results", 1), r => r.GetProperty("done").GetBoolean());
             Assert.True(link.Last("results", 2).GetProperty("done").GetBoolean());
             Assert.Empty(link.Of("done", 1)); // no error for a search the phone has moved on from
+        }
+
+        [Fact]
+        public async Task A_search_inside_a_space_leaves_the_search_tabs_search_running()
+        {
+            var stuck = new Stuck();
+            var w = CatalogueTests.Build(stuck);
+            var patient = new CatalogueSearch(w.Data, w.Epg, w.Seerr, timeout: TimeSpan.FromSeconds(10));
+            var link = new Link();
+            var app = new PhoneApp(patient, new ShowData(w.Data, w.Seerr, patient), null, () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, new Player(), new PhoneRefs());
+
+            var tab = app.HandleAsync(link, new SearchRequest(1, "gav"));
+            await app.HandleAsync(link, new SearchRequest(2, "alien", "netflix")).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(link.Last("results", 2).GetProperty("done").GetBoolean());
+            await Task.Delay(200);
+            Assert.False(stuck.Stopped.Task.IsCompleted); // the Search tab's search wasn't stopped by the space's
+            // A newer search of its own kind still stops it.
+            var newer = app.HandleAsync(link, new SearchRequest(3, "alien"));
+            await stuck.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await tab.WaitAsync(TimeSpan.FromSeconds(1));
+            await newer.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         [Fact]
@@ -236,10 +283,10 @@ namespace Baird.Tests.NewUi
             var episodes = new CatalogueTests.Library("Episodes");
             episodes.Items.Add(CatalogueTests.Item("s1e2", "The Simpsons", source: "Episodes", subtitle: "Bart the Genius"));
             var rig = Build(null, episodes);
-            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
             rig.Player.Series = card => card.Id == "s1e2" ? series : null;
             var results = await SearchAsync(rig, 1, "simpsons");
-            var hit = results.GetProperty("titles").EnumerateArray().First(e => e.GetProperty("kind").GetString() == "episode");
+            var hit = results.GetProperty("onDemand").EnumerateArray().First(e => e.GetProperty("kind").GetString() == "episode");
             var show = await ShowAsync(rig, 2, hit.GetProperty("ref").GetString()!);
             Assert.Equal("The Simpsons", show.GetProperty("title").GetString());
             var focus = show.GetProperty("focus").GetString();
@@ -282,7 +329,7 @@ namespace Baird.Tests.NewUi
         {
             var rig = Build();
             var results = await SearchAsync(rig, 1, "104");
-            var top = results.GetProperty("top");
+            var top = results.GetProperty("live")[0];
             Assert.Equal("channel", top.GetProperty("kind").GetString());
             var done = await DoneAsync(rig, new PlayRequest(2, top.GetProperty("ref").GetString()!), 2);
             Assert.True(done.GetProperty("ok").GetBoolean());
@@ -510,7 +557,7 @@ namespace Baird.Tests.NewUi
         /// <summary>The Simpsons' page as the TV's show page has it, and its playable episodes as Up next follows them.</summary>
         private static async Task<(ShowDetails Show, List<HomeCard> Following)> SimpsonsAsync(Rig rig)
         {
-            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var series = (await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
             var d = await rig.World.Shows.DetailsAsync(series);
             var following = d.Seasons.SelectMany(s => s.Episodes).Where(e => e.State == EpisodeState.Available && e.Source != null)
                 .Select(e => ShowActions.EpisodeCard(d, e)).ToList();
@@ -582,8 +629,8 @@ namespace Baird.Tests.NewUi
             Assert.False(rig.App.NowPlayingOf()!.Autoplay);
 
             Assert.Null(rig.App.NowPlayingOf()!.ListenOn); // no speaker offered
-            src.ListenOn = "Listen on Living Room";
-            Assert.Equal("Listen on Living Room", rig.App.NowPlayingOf()!.ListenOn);
+            src.ListenOn = "Play on Sonos";
+            Assert.Equal("Play on Sonos", rig.App.NowPlayingOf()!.ListenOn);
             src.ListenOn = null;
 
             var ch4 = CatalogueTests.Channels[1];
@@ -807,7 +854,7 @@ namespace Baird.Tests.NewUi
 
             // A channel: its ref, as search gave it.
             var ch = await SearchAsync(rig, 6, "104");
-            var chRef = ch.GetProperty("top").GetProperty("ref").GetString();
+            var chRef = ch.GetProperty("live")[0].GetProperty("ref").GetString();
             var watch = await DoneAsync(rig, new PlayRequest(7, chRef!), 7);
             Assert.Equal(chRef, watch.GetProperty("started").GetString());
             src.Current = Live(CatalogueTests.Channels[1]);
@@ -818,6 +865,168 @@ namespace Baird.Tests.NewUi
             var refused = await DoneAsync(rig, new PlayRequest(9, RefOf(severance, "Severance")), 9);
             Assert.False(refused.GetProperty("ok").GetBoolean());
             Assert.Equal(JsonValueKind.Null, refused.GetProperty("started").ValueKind);
+        }
+
+        // ------------------------------------------------------------------ inside a space
+        private static readonly Provider Netflix = Providers.ByKey("netflix")!;
+
+        private static HomeCard SeerrCard(CardKind kind, string id, string label, string? badge = "get") =>
+            new(kind, id, label, null, null, null, badge, "Seerr", PlayVia.None);
+
+        /// <summary>A rig whose spaces show one row of these cards, and where Heat is on Netflix (Seerr knows it, nobody has asked for it).</summary>
+        private static Rig BuildInside(IReadOnlyList<HomeCard> row, params IMediaProvider[] extra)
+        {
+            var nf = new CatalogueTests.Library("Netflix");
+            nf.Items.Add(CatalogueTests.Item("nf-heat", "Heat", source: "Netflix", details: "1995", stream: "https://www.netflix.com/watch/949"));
+            var w = CatalogueTests.Build(extra.Prepend<IMediaProvider>(nf).ToArray());
+            w.Seerr.Results.Add(new JellyseerrSearchResult { Id = 949, MediaType = "movie", Title = "Heat", ReleaseDate = "1995-12-15", MediaInfoStatus = 1 });
+            var player = new Player();
+            var browse = new PhoneBrowse(SpaceRows: (p, scope, ct, report) =>
+                Task.FromResult<IReadOnlyList<ProviderRow>>(new[] { new ProviderRow("Trending", row, ProviderRowKind.Trending) }));
+            var app = new PhoneApp(w.Search, w.Shows, new Deletion(w.Data, w.Seerr, w.Search), () => CatalogueTests.Channels, () => DateTimeOffset.UtcNow, player,
+                new PhoneRefs(), null, browse);
+            return new Rig(app, new Link(), player, w);
+        }
+
+        private static readonly HomeCard HeatTile = SeerrCard(CardKind.Film, "tmdb:movie:949", "Heat");
+
+        /// <summary>The ref of a tile in a space, as the phone has it from the space's rows.</summary>
+        private static async Task<string> SpaceRefAsync(Rig rig, string key, string title)
+        {
+            await rig.App.HandleAsync(rig.Link, new SpaceRequest(900, key, null));
+            return rig.Link.Last("space", 900).GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("items").EnumerateArray())
+                .First(i => i.GetProperty("title").GetString() == title).GetProperty("ref").GetString()!;
+        }
+
+        [Fact]
+        public async Task Phone_show_inside_a_space_with_nothing_to_play_offers_only_request()
+        {
+            var rig = BuildInside(new[] { SeerrCard(CardKind.Series, "tmdb:tv:95396", "Severance") });
+            var show = await ShowAsync(rig, 1, await SpaceRefAsync(rig, "netflix", "Severance"));
+            Assert.Equal(new[] { "request" }, Ids(show.GetProperty("actions")));
+            Assert.Equal("netflix", show.GetProperty("provider").GetString());
+        }
+
+        [Fact]
+        public async Task Phone_show_inside_a_space_plays_first_and_offers_request()
+        {
+            var rig = BuildInside(new[] { HeatTile, SeerrCard(CardKind.Film, "tmdb:movie:348", "Alien", badge: null) });
+            var heat = (await ShowAsync(rig, 1, await SpaceRefAsync(rig, "netflix", "Heat"))).GetProperty("actions");
+            Assert.Equal(new[] { "play", "request" }, Ids(heat).Take(2));
+            Assert.Equal("Play", heat[0].GetProperty("label").GetString()); // Netflix's own copy: no "on Netflix"
+            var alien = (await ShowAsync(rig, 2, await SpaceRefAsync(rig, "netflix", "Alien"))).GetProperty("actions");
+            Assert.Equal("play", alien[0].GetProperty("id").GetString());
+            Assert.Equal("Play from your library", alien[0].GetProperty("label").GetString());
+            Assert.DoesNotContain("delete", Ids(alien)); // nothing is deleted inside a space
+            // Outside a space the same film is as it always was.
+            var outside = await ShowAsync(rig, 3, RefOf(await SearchAsync(rig, 4, "alien"), "Alien"));
+            Assert.Equal(JsonValueKind.Null, outside.GetProperty("provider").ValueKind);
+            Assert.Equal("Play", outside.GetProperty("actions")[0].GetProperty("label").GetString());
+            Assert.Contains("delete", Ids(outside.GetProperty("actions")));
+        }
+
+        [Fact]
+        public async Task Phone_show_inside_a_space_hides_download_badges()
+        {
+            var rig = BuildInside(new[] { SeerrCard(CardKind.Series, "tmdb:tv:456", "The Simpsons", badge: null) });
+            // Outside: season 3 is downloading, as Seerr says.
+            var outside = await ShowAsync(rig, 1, RefOf(await SearchAsync(rig, 2, "simpsons"), "The Simpsons"));
+            Assert.Contains(outside.GetProperty("seasons").EnumerateArray(), s => s.GetProperty("state").GetString()!.StartsWith("Downloading"));
+            var inside = await ShowAsync(rig, 3, await SpaceRefAsync(rig, "iplayer", "The Simpsons"));
+            Assert.Equal("iplayer", inside.GetProperty("provider").GetString());
+            Assert.All(inside.GetProperty("seasons").EnumerateArray(), s =>
+            {
+                Assert.DoesNotContain("Downloading", s.GetProperty("state").GetString());
+                Assert.DoesNotContain("Requested", s.GetProperty("state").GetString());
+                Assert.All(s.GetProperty("episodes").EnumerateArray(), e => Assert.NotEqual("requested", e.GetProperty("state").GetString()));
+            });
+            Assert.DoesNotContain("download", inside.GetProperty("service").GetString() ?? "", StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Requested", inside.GetProperty("service").GetString() ?? "");
+        }
+
+        [Fact]
+        public async Task Phone_hold_inside_a_space_lists_tile_options()
+        {
+            var rig = BuildInside(new[] { HeatTile });
+            await rig.App.HandleAsync(rig.Link, new HoldRequest(1, await SpaceRefAsync(rig, "netflix", "Heat")));
+            var hold = rig.Link.Last("hold", 1);
+            Assert.Equal(new[] { "from:0", "info", "watchlist", "request" }, Ids(hold.GetProperty("actions")));
+            Assert.Equal(new[] { "Play on Netflix", "More info", "Add to watchlist", "Request…" },
+                hold.GetProperty("actions").EnumerateArray().Select(a => a.GetProperty("label").GetString()));
+        }
+
+        [Fact]
+        public async Task Phone_hold_inside_a_space_says_looking_until_details_arrive()
+        {
+            var slow = new CatalogueTests.Library("Disney+");
+            slow.Items.Add(CatalogueTests.Item("dp-funny", "Funny", source: "Disney+"));
+            var gated = new CatalogueTests.Gated("Disney+", slow);
+            var rig = BuildInside(new[] { SeerrCard(CardKind.Film, "tmdb:movie:5", "Funny") }, gated);
+            var holding = rig.App.HandleAsync(rig.Link, new HoldRequest(1, await SpaceRefAsync(rig, "netflix", "Funny")));
+            for (var i = 0; i < 100 && rig.Link.Of("hold", 1).Count == 0; i++) await Task.Delay(20);
+            var looking = Assert.Single(rig.Link.Of("hold", 1));
+            Assert.Equal(new[] { "looking", "info" }, Ids(looking.GetProperty("actions")));
+            Assert.False(looking.GetProperty("actions")[0].GetProperty("enabled").GetBoolean());
+            gated.Gate.SetResult();
+            await holding;
+            var all = rig.Link.Of("hold", 1);
+            Assert.Equal(2, all.Count); // the same id again: the phone replaces the sheet
+            Assert.Equal("Play on Disney+", all[1].GetProperty("actions")[0].GetProperty("label").GetString());
+            Assert.DoesNotContain("looking", Ids(all[1].GetProperty("actions")));
+        }
+
+        [Fact]
+        public async Task Phone_play_inside_a_space_prefers_the_providers_copy()
+        {
+            var rig = BuildInside(new[] { HeatTile });
+            rig.World.Jellyfin.Items.Add(CatalogueTests.Item("jf-heat", "Heat", details: "1995"));
+            var done = await DoneAsync(rig, new PlayRequest(1, await SpaceRefAsync(rig, "netflix", "Heat")), 1);
+            Assert.True(done.GetProperty("ok").GetBoolean(), done.GetProperty("message").GetString());
+            var card = Assert.Single(rig.Player.Played);
+            Assert.Equal("Netflix", card.Source);
+            Assert.Equal("nf-heat", card.Id);
+            // From its hold menu, the first place it plays is Netflix's too.
+            var @ref = await SpaceRefAsync(rig, "netflix", "Heat");
+            await rig.App.HandleAsync(rig.Link, new HoldRequest(2, @ref));
+            Assert.Equal("Play on Netflix", rig.Link.Last("hold", 2).GetProperty("actions")[0].GetProperty("label").GetString());
+            var from = await DoneAsync(rig, new ActionRequest(3, @ref, "from:0", false, null), 3);
+            Assert.True(from.GetProperty("ok").GetBoolean(), from.GetProperty("message").GetString());
+            Assert.Equal("nf-heat", rig.Player.Played[^1].Id);
+        }
+
+        [Fact]
+        public async Task Phone_search_inside_a_space_keeps_only_its_titles()
+        {
+            var rig = BuildInside(Array.Empty<HomeCard>());
+            var everywhere = await SearchAsync(rig, 1, "simpsons");
+            Assert.NotEmpty(everywhere.GetProperty("onTv").EnumerateArray());
+            await rig.App.HandleAsync(rig.Link, new SearchRequest(2, "simpsons", "iplayer"));
+            var inside = rig.Link.Last("results", 2);
+            Assert.True(inside.GetProperty("done").GetBoolean());
+            Assert.Empty(inside.GetProperty("live").EnumerateArray());
+            Assert.Empty(inside.GetProperty("onTv").EnumerateArray());
+            Assert.Equal(new[] { "The Simpsons" }, Titles(inside.GetProperty("onDemand")));
+            Assert.All(inside.GetProperty("onDemand").EnumerateArray(), i => Assert.Equal(JsonValueKind.Null, i.GetProperty("badge").ValueKind));
+            var show = await ShowAsync(rig, 3, RefOf(inside, "The Simpsons"));
+            Assert.Equal("iplayer", show.GetProperty("provider").GetString());
+        }
+
+        [Fact]
+        public void A_search_request_may_name_a_space()
+        {
+            Assert.Equal(new SearchRequest(1, "heat", "netflix"), RemoteProtocol.Parse("{\"t\":\"search\",\"id\":1,\"q\":\"heat\",\"provider\":\"netflix\"}"));
+            Assert.Equal(new SearchRequest(1, "heat"), RemoteProtocol.Parse("{\"t\":\"search\",\"id\":1,\"q\":\"heat\"}"));
+        }
+
+        [Fact]
+        public void A_keyed_ref_is_the_same_after_a_restart_so_the_phone_keeps_its_cached_pictures()
+        {
+            var before = new PhoneRefs().Add("heat", "title:tmdb:movie:949");
+            var after = new PhoneRefs(); // Baird restarted (an update): a new set of refs
+            Assert.Equal(before, after.Add("heat again", "title:tmdb:movie:949"));
+            Assert.Matches("^[0-9a-f]{16}$", before);
+            Assert.NotEqual(before, after.Add("ronin", "title:tmdb:movie:8195"));
+            Assert.NotEqual(new PhoneRefs().Add("x"), new PhoneRefs().Add("x")); // unkeyed: fresh each time
         }
 
         [Fact]

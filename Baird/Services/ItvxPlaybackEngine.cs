@@ -203,6 +203,7 @@ namespace Baird.Services
                 if (state == null) continue;
                 last = state;
 
+                if (state.SignInPage || state.SignedIn) _service.SignedIn = !state.SignInPage;
                 if (state.SignInPage)
                 {
                     if (signedIn) return $"ITVX still asks for a sign-in after signing in ({state.Url}).";

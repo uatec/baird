@@ -13,6 +13,9 @@ namespace Baird.Services.Remote
     {
         /// <summary>Queues a message for the phone (from any thread); a phone that has gone just doesn't get it.</summary>
         void Send(string json);
+
+        /// <summary>Cancelled once the phone has gone: whatever was kept up to date for it stops.</summary>
+        CancellationToken Gone => CancellationToken.None;
     }
 
     /// <summary>
@@ -36,6 +39,10 @@ namespace Baird.Services.Remote
             public volatile bool Closing;
 
             public void Send(string json) => _ = SendAsync(this, Encoding.UTF8.GetBytes(json));
+
+            private readonly CancellationTokenSource _gone = new();
+            public CancellationToken Gone => _gone.Token;
+            public void Went() => _gone.Cancel();
         }
 
         private readonly Action<RemoteCommand> _onCommand;
@@ -120,6 +127,7 @@ namespace Baird.Services.Remote
             {
                 lock (_gate) { _phones.Remove(phone); count = _phones.Count; }
                 Console.WriteLine($"[Remote] Phone disconnected ({count} open)");
+                phone.Went();
                 foreach (var key in held) Deliver(new KeyCommand(key, false));
                 Changed();
                 socket.Dispose();

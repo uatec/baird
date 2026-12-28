@@ -73,13 +73,25 @@ namespace Baird.Tests.Services
             => Assert.Equal(expected, SonosSpeaker.ToSonosUri(url, "192.168.50.203"));
 
         [Theory]
+        // https stations: the Sonos fetches https only when the scheme is kept inside the radio URI; ":443" makes it
+        // fetch plain HTTP from the TLS port and Play fails (UPnP 701) — measured on the owner's Sonos One SL.
+        [InlineData("https://media-ssl.musicradio.com/Heart90sMP3", "x-rincon-mp3radio://https://media-ssl.musicradio.com/Heart90sMP3")]
+        [InlineData("https://host:8443/live?x=1", "x-rincon-mp3radio://https://host:8443/live?x=1")]
+        [InlineData("http://ice.example:8000/kiss.aac", "x-rincon-mp3radio://ice.example:8000/kiss.aac")]
+        public void ToSonosUri_keeps_https_and_drops_default_ports(string url, string expected)
+            => Assert.Equal(expected, SonosSpeaker.ToSonosUri(url, "192.168.50.203"));
+
+        [Theory]
         [InlineData(98, 5, 100)]
         [InlineData(3, -5, 0)]
         [InlineData(14, 5, 19)]
         public async Task Volume_change_is_clamped(int current, int delta, int expected)
         {
-            var http = new FakeSonosHttp { Reply = a => a.Contains("GetVolume")
-                ? $"<CurrentVolume>{current}</CurrentVolume>" : "<s:Envelope/>" };
+            var http = new FakeSonosHttp
+            {
+                Reply = a => a.Contains("GetVolume")
+                ? $"<CurrentVolume>{current}</CurrentVolume>" : "<s:Envelope/>"
+            };
             var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
 
             Assert.True(await speaker.ChangeVolumeAsync(delta));
@@ -100,11 +112,44 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Mute_is_read_and_set()
+        {
+            var http = new FakeSonosHttp { Reply = a => a.Contains("GetMute") ? "<CurrentMute>1</CurrentMute>" : "<x/>" };
+            var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
+
+            Assert.True(await speaker.GetMuteAsync());
+            Assert.True(await speaker.SetMuteAsync(false));
+            Assert.Contains("#SetMute", http.Calls[^1].Action);
+            Assert.Contains("<DesiredMute>0</DesiredMute>", http.Calls[^1].Body);
+            Assert.Contains("RenderingControl", http.Calls[^1].Url);
+
+            var off = new SonosSpeaker("h", "r", new HttpClient(new FakeSonosHttp { Unreachable = true }));
+            Assert.Null(await off.GetMuteAsync());
+            Assert.False(await off.SetMuteAsync(true));
+        }
+
+        [Fact]
+        public void Pause_memory_survives_on_file_and_is_forgotten()
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"baird-sonos-{Guid.NewGuid():N}", "sonos-state.json");
+            var file = new SonosPauseFile(path);
+            Assert.Null(file.Load());
+            file.Save(new SonosPause("x-rincon-mp3radio://h:1/s", Unmute: false));
+            Assert.Equal(new SonosPause("x-rincon-mp3radio://h:1/s", false), new SonosPauseFile(path).Load());
+            file.Forget();
+            Assert.Null(file.Load());
+            System.IO.Directory.Delete(System.IO.Path.GetDirectoryName(path)!);
+        }
+
+        [Fact]
         public async Task State_reads_transport_and_uri()
         {
-            var http = new FakeSonosHttp { Reply = a => a.Contains("GetTransportInfo")
+            var http = new FakeSonosHttp
+            {
+                Reply = a => a.Contains("GetTransportInfo")
                 ? "<CurrentTransportState>PLAYING</CurrentTransportState>"
-                : "<CurrentURI>x-rincon-mp3radio://a:1/b?c=d&amp;e=f</CurrentURI>" };
+                : "<CurrentURI>x-rincon-mp3radio://a:1/b?c=d&amp;e=f</CurrentURI>"
+            };
             var speaker = new SonosSpeaker("h", "r", new HttpClient(http));
 
             var (state, uri) = await speaker.GetStateAsync();

@@ -27,8 +27,22 @@ namespace Baird.Services
         // EPG schedule cache: channelId -> (programs, cache expiry)
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (IReadOnlyList<EpgProgram> Programs, DateTime Expiry, int Limit)> _scheduleCache = new();
 
-        public TvHeadendService(Microsoft.Extensions.Configuration.IConfiguration config)
+        /// <summary>How long a programme is kept after it ends, for the guide's look back (TvHeadend lists only what hasn't ended).</summary>
+        public static readonly TimeSpan HistoryKept = TimeSpan.FromHours(24);
+        /// <summary>Where the history is kept between runs: ~/.baird/epg-history.json.</summary>
+        public static string DefaultHistoryPath => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird", "epg-history.json");
+        /// <summary>Every programme seen per channel, ended or not, until it has been over for <see cref="HistoryKept"/>.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<EpgProgram>> _seen = new();
+        private readonly string? _historyPath;
+        private readonly Func<DateTimeOffset> _now;
+        private int _saving;
+        private DateTime _savedAt = DateTime.MinValue;
+
+        public TvHeadendService(Microsoft.Extensions.Configuration.IConfiguration config, string? historyPath = null, Func<DateTimeOffset>? now = null)
         {
+            _historyPath = historyPath;
+            _now = now ?? (() => DateTimeOffset.UtcNow);
+            LoadHistory();
             // Load configuration
             string serverUrl = config["TVH_URL"] ?? "http://localhost:9981";
             string username = config["TVH_USER"] ?? "unknown";
@@ -105,6 +119,7 @@ namespace Baird.Services
 
                     var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     var radioTagIds = await GetRadioTagIdsAsync().ConfigureAwait(false);
+                    var radioServiceIds = await GetRadioServiceIdsAsync().ConfigureAwait(false);
 
                     // Using Source Generator context
                     var grid = JsonSerializer.Deserialize(json, TvHeadendJsonContext.Default.TvHeadendGrid);
@@ -112,8 +127,8 @@ namespace Baird.Services
                     if (grid?.Entries != null)
                     {
                         Console.WriteLine($"[TvHeadendService] Fetched {grid.Entries.Count()} channels");
-                        _cachedListing = grid.Entries
-                            .Select(c => ToItem(c, radioTagIds, _serverUrl, GetStreamUrlInternal(c.Uuid), GetChannelImageUrl(c)))
+                        _cachedListing = Distinct(grid.Entries)
+                            .Select(c => ToItem(c, radioTagIds, radioServiceIds, _serverUrl, GetStreamUrlInternal(c.Uuid), GetChannelImageUrl(c)))
                             .OrderBy(c => c.Name)
                             .ToList(); // Materialize to avoid re-execution
 
@@ -138,6 +153,42 @@ namespace Baird.Services
             }
         }
 
+        /// <summary>
+        /// A channel's name as the viewer reads it: without the "UK - " TvHeadend's bouquet puts in front of most of them.
+        /// </summary>
+        public static string CleanName(string? name)
+        {
+            var n = (name ?? "").Trim();
+            var m = System.Text.RegularExpressions.Regex.Match(n, @"^UK\s*-\s*(.+)$");
+            return m.Success ? m.Groups[1].Value.Trim() : n;
+        }
+
+        /// <summary>What says two names are one channel: letters, digits and "+" only, any case ("More 4" is "More4").</summary>
+        public static string NameKey(string? name) =>
+            new string(CleanName(name).ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c == '+').ToArray());
+
+        /// <summary>
+        /// Each channel once. The bouquet lists many twice: an unnumbered copy of a numbered channel ("ITV1 London" four times
+        /// with no number), one name at two numbers ("Channel 4 +1" at 121 and 204, "TLC" at 133 and 828), and two names at one
+        /// number (101: "BBC One" and "BBC One London"). One name keeps its lowest number (a numbered copy before an unnumbered
+        /// one); one number keeps its shortest name. Names come back clean (<see cref="CleanName"/>).
+        /// </summary>
+        public static IReadOnlyList<TvHeadendEntry> Distinct(IEnumerable<TvHeadendEntry> entries)
+        {
+            static int Rank(TvHeadendEntry e) => e.Number > 0 ? e.Number : int.MaxValue;
+            var byName = entries
+                .Where(e => NameKey(e.Name).Length > 0)
+                .GroupBy(e => NameKey(e.Name))
+                .Select(g => g.OrderBy(Rank).ThenBy(e => e.Uuid, StringComparer.Ordinal).First());
+            var numbered = byName.Where(e => e.Number > 0)
+                .GroupBy(e => e.Number)
+                .Select(g => g.OrderBy(e => CleanName(e.Name).Length).ThenBy(e => e.Uuid, StringComparer.Ordinal).First())
+                .OrderBy(e => e.Number);
+            return numbered.Concat(byName.Where(e => e.Number <= 0))
+                .Select(e => new TvHeadendEntry { Uuid = e.Uuid, Name = CleanName(e.Name), Number = e.Number, Icon = e.Icon, IconPublicUrl = e.IconPublicUrl, Tags = e.Tags, Services = e.Services })
+                .ToList();
+        }
+
         /// <summary>The channel tag TvHeadend files radio services under.</summary>
         private const string RadioTagName = "Radio channels";
 
@@ -160,9 +211,33 @@ namespace Baird.Services
             }
         }
 
-        internal static MediaItemData ToItem(TvHeadendEntry e, ISet<string> radioTagIds, string baseUrl, string streamUrl, string imageUrl)
+        /// <summary>
+        /// Ids of the radio services (DVB service type 2 or 10). This is what says a channel is radio: on the Pi, numbered radio
+        /// channels (Classic FM, BBC R4…) carry only a bouquet tag, and "Radio channels" tags just one unnumbered duplicate.
+        /// If the lookup fails, the tag is all there is to go on (logged), and the listing still returns.
+        /// </summary>
+        private async Task<ISet<string>> GetRadioServiceIdsAsync()
         {
-            var isRadio = (e.Tags ?? []).Any(radioTagIds.Contains); // a channel with no tags list is still a channel
+            try
+            {
+                var json = await _httpClient.GetStringAsync("api/mpegts/service/grid?start=0&limit=99999").ConfigureAwait(false);
+                var grid = JsonSerializer.Deserialize(json, TvHeadendJsonContext.Default.TvHeadendServiceGrid);
+                return RadioServiceIds(grid?.Entries ?? Array.Empty<TvHeadendServiceEntry>());
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[TvHeadendService] Service lookup failed, radio is known by its tag only: {ex.Message}");
+                return new HashSet<string>();
+            }
+        }
+
+        internal static ISet<string> RadioServiceIds(IEnumerable<TvHeadendServiceEntry> services) =>
+            services.Where(s => s.ServiceType is 2 or 10).Select(s => s.Uuid).ToHashSet();
+
+        internal static MediaItemData ToItem(TvHeadendEntry e, ISet<string> radioTagIds, ISet<string> radioServiceIds, string baseUrl, string streamUrl, string imageUrl)
+        {
+            // A channel with no tags or services list is still a channel.
+            var isRadio = (e.Services ?? []).Any(radioServiceIds.Contains) || (e.Tags ?? []).Any(radioTagIds.Contains);
             return new MediaItemData
             {
                 Id = e.Uuid,
@@ -251,11 +326,108 @@ namespace Baird.Services
         public async Task<EpgProgram?> GetCurrentProgrammeAsync(string channelId)
         {
             var schedule = await GetChannelScheduleAsync(channelId, limit: 5).ConfigureAwait(false);
-            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            return schedule.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix)
-                ?? schedule.FirstOrDefault();
+            return OnAt(schedule, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }
 
+        /// <summary>
+        /// The programme on at <paramref name="nowUnix"/>, or null in a gap (off air, or no guide yet): never the next one, so Home,
+        /// the info bar and the phone say what the guide says.
+        /// </summary>
+        public static EpgProgram? OnAt(IEnumerable<EpgProgram> schedule, long nowUnix) =>
+            schedule.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix);
+
+        /// <summary>
+        /// What was on the channel in the last <see cref="HistoryKept"/> and has ended, oldest first: TvHeadend forgets a programme
+        /// once it's over, so without these the guide's look back is a gap. No network.
+        /// </summary>
+        public IReadOnlyList<EpgProgram> PastSchedule(string channelId)
+        {
+            if (!_seen.TryGetValue(channelId, out var seen)) return Array.Empty<EpgProgram>();
+            var now = _now().ToUnixTimeSeconds();
+            var from = now - (long)HistoryKept.TotalSeconds;
+            return seen.Where(p => p.StopUnix <= now && p.StopUnix > from).ToList();
+        }
+
+        /// <summary>
+        /// Keep what an answer lists: before its first programme, what was seen earlier (it has ended, so TvHeadend no longer lists
+        /// it); from there on, the answer. Anything over for longer than <see cref="HistoryKept"/> goes.
+        /// </summary>
+        private void Remember(string channelId, IReadOnlyList<EpgProgram> list)
+        {
+            if (list.Count == 0) return;
+            var from = _now().ToUnixTimeSeconds() - (long)HistoryKept.TotalSeconds;
+            var first = list[0].StartUnix;
+            _seen.AddOrUpdate(channelId, _ => list.ToList(), (_, before) =>
+                before.Where(p => p.StopUnix <= first && p.StopUnix > from).Concat(list).ToList());
+            SaveHistorySoon();
+        }
+
+        /// <summary>Read the history kept by the last run (missing or unreadable: none, logged).</summary>
+        private void LoadHistory()
+        {
+            if (_historyPath == null || !System.IO.File.Exists(_historyPath)) return;
+            try
+            {
+                var grid = JsonSerializer.Deserialize(System.IO.File.ReadAllText(_historyPath), TvHeadendJsonContext.Default.TvHeadendEpgGrid);
+                var from = _now().ToUnixTimeSeconds() - (long)HistoryKept.TotalSeconds;
+                foreach (var g in (grid?.Entries ?? Array.Empty<TvHeadendEpgEvent>()).Where(e => e.Stop > from && !string.IsNullOrEmpty(e.ChannelUuid)).GroupBy(e => e.ChannelUuid!))
+                    _seen[g.Key] = g.Select(e => MapToEpgProgram(e, g.Key)).OrderBy(p => p.StartUnix).ToList();
+                Console.WriteLine($"[TvHeadendService] Guide history: {_seen.Values.Sum(v => v.Count)} programmes on {_seen.Count} channels");
+            }
+            catch (Exception ex) { Console.WriteLine($"[TvHeadendService] Guide history unreadable, starting afresh: {ex.Message}"); }
+        }
+
+        /// <summary>
+        /// Write the history (at most every five minutes, one write at a time, off the caller's thread): what has started, and the
+        /// next two hours, so a restart loses nothing that will have ended by the time the guide asks again.
+        /// </summary>
+        private void SaveHistorySoon()
+        {
+            if (_historyPath == null || DateTime.UtcNow - _savedAt < TimeSpan.FromMinutes(5)) return;
+            if (System.Threading.Interlocked.Exchange(ref _saving, 1) == 1) return;
+            _savedAt = DateTime.UtcNow;
+            _ = Task.Run(() =>
+            {
+                try { SaveHistory(); }
+                catch (Exception ex) { Console.WriteLine($"[TvHeadendService] Couldn't keep the guide history: {ex.Message}"); }
+                finally { System.Threading.Interlocked.Exchange(ref _saving, 0); }
+            });
+        }
+
+        private readonly object _saveLock = new();
+
+        internal void SaveHistory()
+        {
+            if (_historyPath == null) return;
+            lock (_saveLock) WriteHistory(_historyPath);
+        }
+
+        private void WriteHistory(string path)
+        {
+            var until = _now().ToUnixTimeSeconds() + 2 * 3600;
+            var entries = _seen.SelectMany(kv => kv.Value.Where(p => p.StartUnix <= until).Select(p => new TvHeadendEpgEvent
+            {
+                EventId = long.TryParse(p.Id, out var id) ? id : 0,
+                ChannelUuid = kv.Key,
+                ChannelNumber = p.ChannelNumber,
+                ChannelName = p.ChannelName,
+                Title = p.Title,
+                Subtitle = p.Subtitle,
+                Summary = p.Summary,
+                Description = p.Description,
+                Start = p.StartUnix,
+                Stop = p.StopUnix,
+                Image = p.ImageUrl,
+                CopyrightYear = p.Year,
+            })).ToArray();
+            var dir = System.IO.Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+            var tmp = path + ".tmp";
+            System.IO.File.WriteAllText(tmp, JsonSerializer.Serialize(new TvHeadendEpgGrid { Entries = entries, TotalCount = entries.Length }, TvHeadendJsonContext.Default.TvHeadendEpgGrid));
+            System.IO.File.Move(tmp, path, overwrite: true);
+        }
+
+        /// <summary>The schedule held for a channel, as far as any ask has reached (never shortened by a shorter ask): no network.</summary>
         public IReadOnlyList<EpgProgram> HeldSchedule(string channelId) =>
             _scheduleCache.TryGetValue(channelId, out var held) ? held.Programs : Array.Empty<EpgProgram>();
 
@@ -280,13 +452,22 @@ namespace Baird.Services
                     : new List<EpgProgram>();
 
                 var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var currentEvent = list.FirstOrDefault(e => e.StartUnix <= nowUnix && nowUnix < e.StopUnix);
+                var currentEvent = OnAt(list, nowUnix);
+                // What's held never shrinks on a shorter ask (what's on now asks for 5): this answer is the truth as far as it reaches, and
+                // when the limit cut it short, what an earlier, longer ask held beyond it is kept. The entry still records this ask (its limit,
+                // its expiry), so the next longer ask really asks. So the guide, the phone's Next on and the info bar read one schedule.
+                if (cached.Programs is { Count: > 0 } before && list.Count >= limit && list.Count > 0)
+                {
+                    var reach = list[^1].StopUnix;
+                    list = list.Concat(before.Where(e => e.StartUnix >= reach && e.StopUnix > nowUnix)).ToList();
+                }
                 var cacheExpiry = currentEvent != null && currentEvent.StopUnix > nowUnix
                     ? new[] { DateTimeOffset.FromUnixTimeSeconds(currentEvent.StopUnix).UtcDateTime, DateTime.UtcNow.AddSeconds(120) }.Min()
                     : DateTime.UtcNow.AddSeconds(60);
 
                 _scheduleCache[channelId] = (list, cacheExpiry, limit);
-                return list;
+                Remember(channelId, list);
+                return list.Count <= limit ? list : list.Take(limit).ToList();
             }
             catch (Exception ex)
             {
@@ -322,7 +503,7 @@ namespace Baird.Services
             {
                 Id = e.EventId > 0 ? e.EventId.ToString() : $"{fallbackChannelId}_{e.Start}",
                 ChannelId = !string.IsNullOrEmpty(e.ChannelUuid) ? e.ChannelUuid : fallbackChannelId,
-                ChannelName = e.ChannelName ?? string.Empty,
+                ChannelName = CleanName(e.ChannelName),
                 ChannelNumber = e.ChannelNumber,
                 Title = e.Title ?? string.Empty,
                 Subtitle = e.Subtitle,
@@ -331,6 +512,7 @@ namespace Baird.Services
                 StartUnix = e.Start,
                 StopUnix = e.Stop,
                 ImageUrl = string.IsNullOrWhiteSpace(e.Image) ? null : e.Image,
+                Year = e.CopyrightYear is > 1880 and < 3000 ? e.CopyrightYear : null,
             };
         }
 
@@ -549,6 +731,25 @@ namespace Baird.Services
         /// <summary>Uuids of the channel tags this channel carries ("Radio channels", "HDTV", ...).</summary>
         [JsonPropertyName("tags")]
         public string[] Tags { get; set; } = Array.Empty<string>();
+
+        [JsonPropertyName("services")]
+        public string[] Services { get; set; } = Array.Empty<string>();
+    }
+
+    public class TvHeadendServiceGrid
+    {
+        [JsonPropertyName("entries")]
+        public TvHeadendServiceEntry[] Entries { get; set; } = Array.Empty<TvHeadendServiceEntry>();
+    }
+
+    /// <summary>A DVB service, for its type: 2 is a radio service, 10 an advanced-codec radio service (EN 300 468).</summary>
+    public class TvHeadendServiceEntry
+    {
+        [JsonPropertyName("uuid")]
+        public string Uuid { get; set; } = "";
+
+        [JsonPropertyName("dvb_servicetype")]
+        public int ServiceType { get; set; }
     }
 
     public class TvHeadendTagList
@@ -608,6 +809,9 @@ namespace Baird.Services
         [JsonPropertyName("image")]
         public string? Image { get; set; }
 
+        [JsonPropertyName("copyright_year")]
+        public int? CopyrightYear { get; set; }
+
         [JsonPropertyName("stop")]
         public long Stop { get; set; }
     }
@@ -615,6 +819,7 @@ namespace Baird.Services
     [JsonSerializable(typeof(TvHeadendGrid))]
     [JsonSerializable(typeof(TvHeadendEpgGrid))]
     [JsonSerializable(typeof(TvHeadendTagList))]
+    [JsonSerializable(typeof(TvHeadendServiceGrid))]
     internal partial class TvHeadendJsonContext : JsonSerializerContext
     {
     }

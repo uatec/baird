@@ -23,8 +23,9 @@ namespace Baird.NewUi.Adapters
         private readonly IJellyseerrService? _seerr;
         private readonly ISearchHistoryService? _history;
         private readonly TimeSpan _timeout;
-        private (DateTimeOffset At, IReadOnlyDictionary<string, IReadOnlyList<EpgProgram>> Schedules)? _guide;
-        private static readonly TimeSpan GuideMaxAge = TimeSpan.FromMinutes(10);
+        private DateTimeOffset? _guideAsked;
+        /// <summary>How often a search asks the guide service for the whole guide: as often as the Guide's own load (<see cref="GuideData.Fresh"/>).</summary>
+        private static readonly TimeSpan GuideAskEvery = GuideData.Fresh;
         public const int MaxSeerrOnly = 12;
 
         public CatalogueSearch(IDataService data, IEpgService epg, IJellyseerrService? seerr, ISearchHistoryService? history = null, TimeSpan? timeout = null)
@@ -42,6 +43,7 @@ namespace Baird.NewUi.Adapters
             "Jellyfin" => 0,
             "BBC iPlayer" => 1,
             "YouTube" => 3,
+            "Tubi" => 5, // free with adverts, and its DRM titles play in the browser: after every other copy
             _ => HomeData.ViaOf(service) == PlayVia.Browser ? 4 : 2,
         };
 
@@ -62,12 +64,16 @@ namespace Baird.NewUi.Adapters
         private static TitleKind KindOf(MediaItemViewModel m) =>
             m.Type is MediaType.Brand or MediaType.Folder ? TitleKind.Series : !string.IsNullOrWhiteSpace(m.Subtitle) ? TitleKind.Episode : TitleKind.Film;
 
+        /// <summary>Where an item was left off, and how far through: nothing for one never started or finished (no bar; it plays from the start).</summary>
+        public static (TimeSpan Resume, double? Progress) LeftOff(MediaItemViewModel m) =>
+            m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero ? (m.LastPosition, m.Progress) : (TimeSpan.Zero, null);
+
         public static TitleSource SourceOf(MediaItemViewModel m)
         {
             var service = ServiceOf(m.Source);
-            var unfinished = m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero;
+            var (resume, progress) = LeftOff(m);
             return new TitleSource(service, m.Id, m.Type == MediaType.Brand ? HomeData.ViaOf(m.Source) : m.StreamUrl is { Length: > 0 } ? HomeData.ViaOf(m.Source) : PlayVia.None,
-                m.StreamUrl is { Length: > 0 } s ? s : null, unfinished ? m.LastPosition : TimeSpan.Zero, unfinished ? m.Progress : null, m.Duration);
+                m.StreamUrl is { Length: > 0 } s ? s : null, resume, progress, m.Duration, m.History?.LastWatched);
         }
 
         // ------------------------------------------------------------------ grouping
@@ -134,6 +140,24 @@ namespace Baird.NewUi.Adapters
             return (titles, channels);
         }
 
+        /// <summary>
+        /// Results inside a provider: only titles it has (a title it shares with Jellyfin stays; channels, listings and what only
+        /// Seerr has go), each preferring its copy, so it opens (and plays) inside the provider. Each stays in its section. The TV's
+        /// search inside a space and the phone's use it.
+        /// </summary>
+        public static SearchResults Inside(SearchResults r, string service)
+        {
+            List<SearchHit> Its(IEnumerable<SearchHit> hits) => hits
+                .Where(h => h is { Title: { } t } && t.Sources.Any(s => s.Service == service))
+                .Select(h =>
+                {
+                    var t = (h.Title! with { PreferService = service }).Preferring();
+                    return h with { Card = CardOf(t), Title = t };
+                })
+                .ToList();
+            return r with { Live = Array.Empty<SearchHit>(), OnDemand = Its(r.OnDemand), OnTv = Array.Empty<SearchHit>(), YouTube = Its(r.YouTube) };
+        }
+
         // ------------------------------------------------------------------ cards
         /// <summary>A title's card. While the library is still answering (<paramref name="checking"/>), a title with nothing
         /// to play yet says so rather than "not in your library".</summary>
@@ -141,19 +165,22 @@ namespace Baird.NewUi.Adapters
         {
             var best = t.Best;
             var unsure = checking && t.Sources.Count == 0;
-            var badge = unsure ? null : t.Availability switch
-            {
-                Availability.Get => "get",
-                Availability.Requested => "requested",
-                Availability.Partial => "partial",
-                _ => null,
-            };
+            var badge = unsure ? null : BadgeOf(t.Availability);
             var where = unsure ? ShowDetails.Checking : t.Where;
             var sub = t.Kind == TitleKind.Episode ? t.Subtitle : $"{(t.Year is { } y ? $"{y} · " : "")}{where}";
             return new HomeCard(t.Kind switch { TitleKind.Series => CardKind.Series, TitleKind.Episode => CardKind.Episode, _ => CardKind.Film },
                 best?.ItemId ?? t.Key, t.Name, sub, t.ImageUrl, best?.Progress, badge, best?.Service ?? "Seerr",
                 best?.Via ?? PlayVia.None, best?.StreamUrl, best?.Resume ?? TimeSpan.Zero, Synopsis: t.Synopsis, Title: t);
         }
+
+        /// <summary>The pill a title's card wears for where it stands: none when it plays or is in the library.</summary>
+        public static string? BadgeOf(Availability a) => a switch
+        {
+            Availability.Get => "get",
+            Availability.Requested => "requested",
+            Availability.Partial => "partial",
+            _ => null,
+        };
 
         /// <summary>A channel as search lists it: what's on now under its name.</summary>
         internal static HomeCard ChannelCard(Channel c, Programme? p, DateTimeOffset now, string? country = null) =>
@@ -241,15 +268,15 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>
         /// The film or series a programme on air is, found by its name in the library, on the streaming services and in Seerr
-        /// (the guide doesn't say which it is). An entry with an episode title is an episode of a series, so a series wins; else
+        /// (the guide doesn't say which it is; never on YouTube). An entry with an episode title is an episode of a series, so a series wins; else
         /// the best match. Null when nothing has that name.
         /// </summary>
         public async Task<CatalogueTitle?> FindProgrammeAsync(Programme programme, IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct = default)
         {
             var results = await SearchAsync(programme.Title, channels, now, null, ct).ConfigureAwait(false);
             var wanted = SearchRelevance.Normalize(programme.Title);
-            var same = (results.Top is { Title: { } top } ? new[] { top } : Array.Empty<CatalogueTitle>())
-                .Concat(results.Titles.Where(h => h.Title != null).Select(h => h.Title!))
+            // Best match first. Never a title only YouTube has: anyone can upload under a programme's name (OnYouTube).
+            var same = results.OnDemand.Where(h => h.Title != null).Select(h => h.Title!)
                 .Where(t => t.Kind != TitleKind.Episode && SearchRelevance.Normalize(t.Name) == wanted)
                 .ToList();
             return (string.IsNullOrWhiteSpace(programme.Subtitle) ? null : same.FirstOrDefault(t => t.Kind == TitleKind.Series)) ?? same.FirstOrDefault();
@@ -301,16 +328,14 @@ namespace Baird.NewUi.Adapters
             return results;
         }
 
-        /// <summary>What's on a channel now, from the guide read for the search (null until it's been read).</summary>
-        private Func<string, Programme?> NowOn(DateTimeOffset now)
-        {
-            var g = _guide;
-            return id => g is { } guide && guide.Schedules.TryGetValue(id, out var list)
-                ? list.Select(HomeData.Map).FirstOrDefault(p => p != null && p.Start <= now && now < p.End)
-                : null;
-        }
+        /// <summary>What's on a channel now, from the schedule the guide service holds (as Home's On now and the Guide read it).</summary>
+        private Func<string, Programme?> NowOn(DateTimeOffset now) =>
+            id => Held(id).FirstOrDefault(p => p.Start <= now && now < p.End);
 
-        /// <summary>Builds the grouped results (separate from the I/O so it can be tested on its own).</summary>
+        /// <summary>A channel's schedule as the guide service holds it: no network.</summary>
+        private IEnumerable<Programme> Held(string channelId) => _epg.HeldSchedule(channelId).Select(HomeData.Map).OfType<Programme>();
+
+        /// <summary>Builds the four sections (separate from the I/O so it can be tested on its own).</summary>
         public static SearchResults Assemble(string q, IEnumerable<MediaItemViewModel> library, IEnumerable<JellyseerrSearchResult> seerr,
             IReadOnlyList<(Channel Channel, Programme Programme)> listings, IReadOnlyList<Channel> channels, DateTimeOffset now,
             Func<string, Programme?>? nowOn = null, IReadOnlyList<string>? pending = null)
@@ -367,11 +392,8 @@ namespace Baird.NewUi.Adapters
                     Channel: l.Channel, Programme: l.Programme, Synopsis: l.Programme.Synopsis), Score: SearchRelevance.Score(l.Programme.Title, q));
             }).ToList();
 
-            SearchHit? top = digits
-                ? chanHits.FirstOrDefault() ?? titleHits.FirstOrDefault()
-                : new[] { titleHits.FirstOrDefault(), chanHits.FirstOrDefault(h => h.Score >= 55) }.Where(h => h != null).OrderByDescending(h => h!.Score).FirstOrDefault()
-                  ?? onTv.FirstOrDefault(h => h.Card.Badge == "live") ?? onTv.FirstOrDefault();
-            return new SearchResults(q, top, titleHits.Where(h => h != top).ToList(), chanHits.Where(h => h != top).ToList(), onTv.Where(h => h != top).ToList(), pending);
+            // Four sections in a fixed order; what only YouTube has goes last (anyone can upload under any name).
+            return new SearchResults(q, chanHits, titleHits.Where(h => !OnYouTube(h.Title!)).ToList(), onTv, titleHits.Where(h => OnYouTube(h.Title!)).ToList(), pending);
         }
 
         // ------------------------------------------------------------------ downloads
@@ -475,25 +497,27 @@ namespace Baird.NewUi.Adapters
         public async Task<IReadOnlyList<(Channel, Programme)>> ListingsAsync(string query, IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct = default)
         {
             if (channels.Count == 0) return Array.Empty<(Channel, Programme)>();
-            var g = await GuideAsync(channels, now, ct).ConfigureAwait(false);
+            await AskGuideAsync(channels, now, ct).ConfigureAwait(false);
             if (query.All(char.IsDigit)) return Array.Empty<(Channel, Programme)>();
             var found = new List<(Channel, Programme)>();
             foreach (var c in channels)
             {
-                if (!g.Schedules.TryGetValue(c.Id, out var list)) continue;
-                var best = list.Select(HomeData.Map).Where(p => p != null && p.End > now && WordsMatch(query, p.Title))
+                var best = Held(c.Id).Where(p => p.End > now && WordsMatch(query, p.Title))
                     .OrderBy(p => p!.Start).FirstOrDefault();
                 if (best != null) found.Add((c, best));
             }
             return found.OrderBy(f => f.Item2.Start <= now ? 0 : 1).ThenBy(f => f.Item2.Start).Take(9).ToList();
         }
 
-        private async Task<(DateTimeOffset At, IReadOnlyDictionary<string, IReadOnlyList<EpgProgram>> Schedules)> GuideAsync(IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct)
+        /// <summary>
+        /// Has the guide service been asked for the whole guide lately (as far ahead as the Guide reaches, so "On TV…" finds a showing the
+        /// Guide lists)? If not, asks: what it answers is held there (<see cref="Held"/>), the one schedule Search, the Guide and Home read.
+        /// </summary>
+        private async Task AskGuideAsync(IReadOnlyList<Channel> channels, DateTimeOffset now, CancellationToken ct)
         {
-            if (_guide is { } g && now - g.At <= GuideMaxAge) return g;
-            var schedules = await _epg.GetBulkScheduleAsync(channels.Select(c => c.Id), 40, ct).ConfigureAwait(false);
-            _guide = (now, schedules);
-            return _guide.Value;
+            if (_guideAsked is { } at && now - at <= GuideAskEvery) return;
+            await _epg.GetBulkScheduleAsync(channels.Select(c => c.Id), GuideData.Limit, ct).ConfigureAwait(false);
+            _guideAsked = now;
         }
 
         private static string TitleKey(string title) => new(ProgrammeArt.Clean(title).Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
@@ -507,13 +531,12 @@ namespace Baird.NewUi.Adapters
             if (channels.Count == 0 || string.IsNullOrWhiteSpace(name)) return null;
             try
             {
-                var g = await GuideAsync(channels, now, ct).ConfigureAwait(false);
+                await AskGuideAsync(channels, now, ct).ConfigureAwait(false);
                 var key = TitleKey(name);
                 (Channel, Programme)? best = null;
                 foreach (var c in channels)
                 {
-                    if (!g.Schedules.TryGetValue(c.Id, out var list)) continue;
-                    var p = list.Select(HomeData.Map).Where(p => p != null && p.End > now && TitleKey(p.Title) == key).OrderBy(p => p!.Start).FirstOrDefault();
+                    var p = Held(c.Id).Where(p => p.End > now && TitleKey(p.Title) == key).OrderBy(p => p.Start).FirstOrDefault();
                     if (p != null && (best == null || p.Start < best.Value.Item2.Start)) best = (c, p);
                 }
                 return best;

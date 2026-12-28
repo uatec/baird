@@ -223,18 +223,22 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Inside_a_provider_a_film_it_lacks_says_so_before_its_trailer()
+        public async Task Inside_a_provider_a_requested_film_it_lacks_says_requested_before_its_trailer()
         {
             var rig = HomeScreenTests.Context();
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
             rig.Ctx.About = new AboutData(w.Seerr);
             w.Seerr.About[999] = AlienAbout(trailer: "LjLamj-b0I8");
-            var page = new ShowPage(rig.Ctx, ShowData.FromCard(SeerrFilm(999, "The Simpsons Movie", year: "2007")) with { PreferService = "Netflix" });
-            await page.Loaded;
-            await page.AboutLoaded;
+            w.Seerr.Status[999] = new JellyseerrMediaStatus(3, Array.Empty<JellyseerrSeason>(), Array.Empty<JellyseerrDownload>());
+            // The Simpsons Movie: nothing plays it, and it's already asked for, so its page says so (and the trailer follows).
+            var asked = new ShowPage(rig.Ctx, ShowData.FromCard(SeerrFilm(999, "The Simpsons Movie", year: "2007")) with { PreferService = "Netflix" });
+            await asked.Loaded;
+            await asked.AboutLoaded;
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.Equal(new[] { "Not on Netflix right now", "Trailer" }, page.ButtonLabels);
+            Assert.StartsWith("Requested", asked.ButtonLabels[0]);
+            Assert.Equal("Trailer", asked.ButtonLabels[^1]);
+            Assert.DoesNotContain("Request…", asked.ButtonLabels);
         }
 
         [AvaloniaFact]

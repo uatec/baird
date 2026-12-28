@@ -175,7 +175,7 @@ namespace Baird.Tests.NewUi
             var w = CatalogueTests.Build();
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows; rig.Ctx.Channels = CatalogueTests.Channels; rig.Ctx.Timers = rig.Timers;
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            var page = new ShowPage(rig.Ctx, r.Top!.Title!);
+            var page = new ShowPage(rig.Ctx, r.OnDemand[0].Title!);
             await page.Loaded;
             Dispatcher.UIThread.RunJobs();
             return (page, rig);
@@ -210,27 +210,6 @@ namespace Baird.Tests.NewUi
 
         // ------------------------------------------------------------------ search and show-page extras
         [AvaloniaFact]
-        public async Task The_top_result_says_what_ok_does()
-        {
-            var rig = HomeScreenTests.Context();
-            var w = CatalogueTests.Build();
-            rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows; rig.Ctx.Channels = CatalogueTests.Channels; rig.Ctx.Timers = rig.Timers;
-            async Task<string?> Pill(string q)
-            {
-                var s = new SearchScreen(rig.Ctx);
-                foreach (var ch in q) s.OnAction(char.IsDigit(ch) ? UiAction.Digit0 + (ch - '0') : UiAction.Del, false);
-                if (!q.All(char.IsDigit)) s.SetQuery(q);
-                rig.Timers.Advance(SearchScreen.Debounce);
-                await s.RunAsync();
-                Dispatcher.UIThread.RunJobs();
-                return s.TopPillText;
-            }
-            Assert.Equal("⤓ Request", await Pill("severance"));
-            Assert.Equal("▶ Play", await Pill("alien"));
-            Assert.Equal("Live", await Pill("104"));
-        }
-
-        [AvaloniaFact]
         public async Task Watched_episodes_carry_a_tick()
         {
             var rig = HomeScreenTests.Context();
@@ -238,7 +217,7 @@ namespace Baird.Tests.NewUi
             w.History.Add(new Baird.Models.HistoryItem { Id = "s1e1", LastPosition = TimeSpan.FromMinutes(22), Duration = TimeSpan.FromMinutes(22), IsFinished = true, LastWatched = DateTime.Now });
             rig.Ctx.Search = w.Search; rig.Ctx.Shows = w.Shows;
             var r = await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            var page = new ShowPage(rig.Ctx, r.Top!.Title!);
+            var page = new ShowPage(rig.Ctx, r.OnDemand[0].Title!);
             await page.Loaded;
             Dispatcher.UIThread.RunJobs();
             page.OnAction(UiAction.Down, false); page.OnAction(UiAction.Down, false);
@@ -260,6 +239,31 @@ namespace Baird.Tests.NewUi
             page.OnAction(UiAction.HoldOk, false);
             var s4 = (ChoiceList)rig.Ctx.Nav.State.Overlay!.Params!;
             Assert.Equal(new[] { "Request season 4", "Add The Simpsons to watchlist" }, s4.Choices.Select(c => c.Label));
+        }
+
+        [Fact]
+        public void Guide_shows_steps_through_the_spans_and_saves_each()
+        {
+            var span = TimeSpan.FromHours(2);
+            var set = new List<TimeSpan>();
+            var m = new SettingsModel(1.0, _ => { }, getGuideSpan: () => span, setGuideSpan: v => { span = v; set.Add(v); });
+            Assert.Equal("2 hours", m.Value(SettingsModel.GuideSpan));
+            Assert.True(m.Act(SettingsModel.GuideSpan, SettingOp.Next));
+            Assert.Equal("3 hours", m.Value(SettingsModel.GuideSpan));
+            Assert.True(m.Act(SettingsModel.GuideSpan, SettingOp.Prev));
+            Assert.True(m.Act(SettingsModel.GuideSpan, SettingOp.Prev));
+            Assert.Equal("1.5 hours", m.Value(SettingsModel.GuideSpan));
+            Assert.Equal(new[] { TimeSpan.FromHours(3), TimeSpan.FromHours(2), TimeSpan.FromHours(1.5) }, set);
+        }
+
+        [Fact]
+        public void Guide_spans_wrap_round_and_snap_odd_values_to_a_choice()
+        {
+            Assert.Equal(TimeSpan.FromHours(1), GuideSpans.Step(TimeSpan.FromHours(4), 1));
+            Assert.Equal(TimeSpan.FromHours(4), GuideSpans.Step(TimeSpan.FromHours(1), -1));
+            Assert.Equal(TimeSpan.FromHours(3), GuideSpans.Nearest(TimeSpan.FromMinutes(170)));
+            Assert.Equal("1 hour", GuideSpans.Text(TimeSpan.FromHours(1)));
+            Assert.Equal("4 hours", GuideSpans.Text(TimeSpan.FromHours(4)));
         }
     }
 }

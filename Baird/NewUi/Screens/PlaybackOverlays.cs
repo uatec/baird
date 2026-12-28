@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
@@ -120,8 +121,8 @@ namespace Baird.NewUi.Screens
     }
 
     /// <summary>
-    /// OK while watching: what's on (and next, for live), progress and time behind live, and buttons ⏯ · Subtitles · Audio
-    /// (◂ ▸ choose, OK presses). ⏮ ⏭ still scan; ▴ ▾ on live swap it for the channel list. Auto-hides after 5 s.
+    /// OK while watching: what's on (and next, for live), progress and time behind live, and buttons ⏯ · Subtitles · Audio,
+    /// and on a channel with a +1, that channel (◂ ▸ choose, OK presses). ⏮ ⏭ still scan; ▴ ▾ on live swap it for the channel list. Auto-hides after 5 s.
     /// </summary>
     public sealed class InfoBar : IScreen
     {
@@ -135,12 +136,23 @@ namespace Baird.NewUi.Screens
         private string? _audio;
 
         public Control View => _root;
-        public IReadOnlyList<string> Buttons => new[]
+        public IReadOnlyList<string> Buttons
         {
-            _ctx.Playback.IsPaused ? "Play" : "Pause",
-            _ctx.Playback.SubtitlesOn ? "Subtitles on" : "Subtitles off",
-            _audio ?? "Audio",
-        };
+            get
+            {
+                var labels = new List<string>
+                {
+                    _ctx.Playback.IsPaused ? "Play" : "Pause",
+                    _ctx.Playback.SubtitlesOn ? "Subtitles on" : "Subtitles off",
+                    _audio ?? "Audio",
+                };
+                if (PlusOne is { } plus) labels.Add(plus.Name);
+                return labels;
+            }
+        }
+
+        /// <summary>The live channel's +1, when it has one (<see cref="Channel.PlusOneOf"/>).</summary>
+        private Channel? PlusOne => _ctx.Playback.Current is { Kind: "live", Channel: { } ch } ? Channel.PlusOneOf(ch, _ctx.Channels) : null;
         public int LitButton => _button;
         public bool OnScrubRow => _scrub;
         private bool _scrub = true;
@@ -259,12 +271,13 @@ namespace Baird.NewUi.Screens
                     _button = Math.Clamp(_button + (a == UiAction.Left ? -1 : 1), 0, Buttons.Count - 1); Draw(); return true;
                 case UiAction.Down when _scrub: _scrub = false; Draw(); return true;
                 case UiAction.Up when !_scrub: _scrub = true; Draw(); return true;
-                case UiAction.HoldOk: _ctx.Nav.OpenOverlay(new OverlayRef("actions")); return true;
+                case UiAction.HoldOk: _ctx.HoldOkOnVideo(); return true;
                 case UiAction.Ok when _scrub: _ctx.Playback.TogglePause(); Draw(); return true;
                 case UiAction.Ok:
                     if (_button == 0) _ctx.Playback.TogglePause();
                     else if (_button == 1) _ctx.Playback.ToggleSubtitles();
-                    else _audio = _ctx.CycleAudio() ?? "Only one audio track";
+                    else if (_button == 2) _audio = _ctx.CycleAudio() ?? "Only one audio track";
+                    else if (PlusOne is { } plus) { _ctx.Nav.CloseOverlay(); _ctx.PlayLive(plus); return true; }
                     Draw(); return true;
                 case UiAction.PlayPause: _ctx.Playback.TogglePause(); Draw(); return true;
                 case UiAction.Prev or UiAction.Next: _ctx.Playback.SeekRelative(TimeSpan.FromSeconds(a == UiAction.Prev ? -10 : 30)); Draw(); return true;
@@ -279,7 +292,7 @@ namespace Baird.NewUi.Screens
     }
 
     /// <summary>
-    /// Hold OK while watching: actions for what's playing, in a glass panel from the right. Listen on the Sonos (or back on the TV)
+    /// Hold OK while watching: actions for what's playing, in a glass panel from the right. Play on the Sonos (or back on the TV)
     /// first when on offer; then Subtitles (used most); Audio; Start over (on demand); This channel's schedule (live).
     /// </summary>
     public sealed class ActionsPanel : IScreen
@@ -321,9 +334,9 @@ namespace Baird.NewUi.Screens
             var p = _ctx.Playback;
             _items.Clear();
             // The Sonos first, when it's on offer: it is why you'd hold OK on the radio. On the Sonos mpv is stopped, so it has no subtitles or tracks.
-            if (p.CanListenOnSonos) _items.Add(($"Listen on {p.Speaker!.Room}", () => _ = p.ListenOnSonosAsync()));
-            if (p.Output == AudioOutput.Sonos) _items.Add(("Listen on the TV", p.ListenOnTv));
-            else
+            if (p.CanListenOnSonos) _items.Add((SonosWords.PlayOnSonos, () => _ = p.ListenOnSonosAsync()));
+            if (p.CanListenOnTv) _items.Add((SonosWords.PlayOnTv, p.ListenOnTv));
+            if (p.Output != AudioOutput.Sonos)
             {
                 _items.Add((p.SubtitlesOn ? "Subtitles off" : "Subtitles on", p.ToggleSubtitles));
                 _items.Add(("Next audio track", () => _ctx.Toast(_ctx.CycleAudio() ?? "There's only one audio track")));
@@ -584,12 +597,22 @@ namespace Baird.NewUi.Screens
         public void Destroy() { _done = true; _tick?.Dispose(); }
     }
 
+    /// <summary>What Hold OK on a tile inside a provider space opens (<see cref="ItemActions.ProviderOverlay"/>): the tile, the space, and
+    /// whether it's from the space's Continue watching row.</summary>
+    public sealed record ProviderItem(HomeCard Card, string ProviderKey, bool FromUpNext = false);
+
     /// <summary>
     /// Hold OK on a card (Home, a show's episode, a search result): Resume/Play, Play from the start, Open the page,
-    /// watchlist; for a channel, Watch now and This channel's schedule. A glass panel from the right.
+    /// watchlist; for a channel, Watch now and This channel's schedule. A glass panel from the right. Inside a provider space a
+    /// film or series tile gets the space's options instead (see <see cref="ProviderItem"/>).
     /// </summary>
     public sealed class ItemActions : IScreen
     {
+        /// <summary>The overlay for a tile's options inside a provider space (its params a <see cref="ProviderItem"/>).</summary>
+        public const string ProviderOverlay = "itemactions-provider";
+        /// <summary>What the options say while where the title plays is looked up.</summary>
+        public const string Looking = Adapters.ProviderActions.Looking;
+
         private readonly NewUiContext _ctx;
         private readonly HomeCard _card;
         private readonly Action<string>? _openSchedule;
@@ -599,24 +622,38 @@ namespace Baird.NewUi.Screens
         private readonly StackPanel _list = new() { Spacing = 8 };
         private readonly List<(string Label, Action Run)> _items = new();
         private int _index;
+        private bool _closed;
 
         public Control View => _root;
         public IReadOnlyList<string> Items => _items.Select(i => i.Label).ToList();
         public (double X, double Y) EnterFrom => (80, 0);
         public Control? LitElement => _list.Children.Count > _index ? _list.Children[_index] as Control : null;
+        /// <summary>Inside a provider: completes once where the title plays is known and the options say so (at once otherwise).</summary>
+        public Task Loaded { get; } = Task.CompletedTask;
 
-        public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false)
+        /// <param name="inside">The provider space the card's tile is in (Hold OK on it there): a film or series gets the space's options
+        /// (see <see cref="InsideOptions"/>); anything else the usual ones, kept inside the space.</param>
+        public ItemActions(NewUiContext ctx, HomeCard card, Action<string>? openSchedule = null, bool fromUpNext = false, Provider? inside = null)
         {
+            card = LearntTiles.Shown(ctx, card); // what its tile says, wherever it was held (Home, Search, a page's More like this, the phone)
             _ctx = ctx; _card = card; _openSchedule = openSchedule;
-            _preferService = InsideProvider(ctx.Nav.State.Pages.LastOrDefault());
-            var title = Adapters.ShowData.FromCard(card);
-            var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == title.Key;
-            var inWatchlist = ctx.Shows != null && card.Source != "Seerr" ? ctx.Shows.InWatchlist(title) : (bool?)null;
-            // Inside a provider nothing is deleted or discarded (as on its show pages).
-            var actions = Adapters.CardActions.For(card, inWatchlist, _preferService == null ? ctx.Deleter : null, fromUpNext,
-                canFindProgramme: ctx.Search != null && ctx.Shows != null, hasSchedule: openSchedule != null, onItsPage: onItsPage,
-                canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && (ctx.Nav.State.Pages.Count == 0 || ctx.Nav.State.Pages[^1].Name == NewUiContext.ProviderPage));
-            foreach (var a in actions) _items.Add((a.Label, Run(a)));
+            _preferService = inside?.Service ?? InsideProvider(ctx.Nav.State.Pages.LastOrDefault());
+            if (inside != null && ctx.Shows != null && card.Kind is CardKind.Film or CardKind.Series)
+            {
+                Set(InsideOptions(ctx, card, inside, null, fromUpNext));
+                Loaded = LoadInsideAsync(inside, fromUpNext);
+            }
+            else
+            {
+                var title = Adapters.ShowData.FromCard(card);
+                var onItsPage = ctx.Nav.State.Pages.LastOrDefault()?.Params is CatalogueTitle shown && shown.Key == title.Key;
+                var inWatchlist = ctx.Shows != null && card.Source != "Seerr" ? ctx.Shows.InWatchlist(title) : (bool?)null;
+                // Inside a provider nothing is deleted or discarded (as on its show pages).
+                var actions = Adapters.CardActions.For(card, inWatchlist, _preferService == null ? ctx.Deleter : null, fromUpNext,
+                    canFindProgramme: ctx.Search != null && ctx.Shows != null, hasSchedule: openSchedule != null, onItsPage: onItsPage,
+                    canOpenPages: ctx.Shows != null, canFindSeries: ctx.SeriesOf != null && (inside != null || ctx.Nav.State.Pages.Count == 0 || ctx.Nav.State.Pages[^1].Name == NewUiContext.ProviderPage));
+                foreach (var a in actions) _items.Add((a.Label, Run(a)));
+            }
             // Dim what's behind, so the panel reads as on top of it.
             _root.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#66000000")), IsHitTestVisible = false });
             _root.Children.Add(new Border
@@ -651,6 +688,92 @@ namespace Baird.NewUi.Screens
             { Params: CatalogueTitle { PreferService: { } service } } => service,
             _ => null,
         };
+
+        /// <summary>
+        /// A film or series tile's options inside a provider space (owner, 2026-12-10; <see cref="Adapters.ProviderActions.TileOptions"/>
+        /// decides them) with what each does on the TV, once <paramref name="d"/> is known; till then (null) a line saying it's being looked up.
+        /// </summary>
+        public static List<(string Label, Action Run)> InsideOptions(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, bool fromUpNext)
+        {
+            var t = d?.Title ?? Adapters.ShowData.FromCard(card);
+            var shows = ctx.Shows;
+            var inWatchlist = shows != null && t.Best != null ? shows.InWatchlist(t) : (bool?)null;
+            var canRequest = shows is { CanRequest: true } && t.Seerr != null;
+            return Adapters.ProviderActions.TileOptions(card, p, d, inWatchlist, canRequest, fromUpNext).Select(o => (o.Label, Run: Run(ctx, card, p, d, t, o))).ToList();
+        }
+
+        internal static Action Run(NewUiContext ctx, HomeCard card, Provider p, ShowDetails? d, CatalogueTitle t, Adapters.TileOption o)
+        {
+            switch (o.Kind)
+            {
+                case Adapters.TileOptionKind.Looking:
+                    return () => ctx.Toast($"Still looking for where {card.Label} plays…");
+                case Adapters.TileOptionKind.PlayNext:
+                    return () => { ctx.Follow(d!, t.Name); ctx.Activate(Adapters.ShowActions.EpisodeCard(d!, o.Episode!)); };
+                case Adapters.TileOptionKind.PlaySource:
+                    return () => ctx.Activate(Adapters.ShowActions.FilmCard(t, o.Source!));
+                case Adapters.TileOptionKind.MoreInfo:
+                    var page = (d?.Title ?? t) with { PreferService = p.Service };
+                    return () => ctx.OpenShow(page);
+                case Adapters.TileOptionKind.Watchlist:
+                    return async () =>
+                    {
+                        var now = await ctx.Shows!.ToggleWatchlistAsync(t);
+                        ctx.Toast(now ? $"{t.Name} is in your watchlist." : $"{t.Name} is off your watchlist.");
+                    };
+                case Adapters.TileOptionKind.Request:
+                    return () => ShowPage.OpenRequestSheet(ctx, d!, null, null, async seasons =>
+                    {
+                        try
+                        {
+                            var (ok, message) = await ctx.Shows!.RequestAsync(d!, seasons);
+                            ctx.Toast(message);
+                            if (ok) ctx.RaiseLibraryChanged();
+                        }
+                        catch (Exception ex) { Console.WriteLine($"[ItemActions] Request failed: {ex.Message}"); }
+                    });
+                default:
+                    return async () =>
+                    {
+                        await ctx.Home.HideFromUpNextAsync(card.Id);
+                        ctx.RaiseUpNextChanged();
+                        ctx.Toast($"{card.Label} is off Continue watching. It comes back if you watch it again.");
+                    };
+            }
+        }
+
+        /// <summary>Looks the title up as its page would be inside the space, then shows its options (on a failure, those it has without).</summary>
+        private async Task LoadInsideAsync(Provider p, bool fromUpNext)
+        {
+            ShowDetails? d = null;
+            try
+            {
+                var found = await _ctx.Shows!.DetailsAsync(Adapters.ShowData.FromCard(_card) with { PreferService = p.Service });
+                d = found with { Title = (found.Title with { PreferService = p.Service }).Preferring() };
+            }
+            catch (Exception ex) { Console.WriteLine($"[ItemActions] looking up {_card.Label} failed: {ex.Message}"); }
+            void Show()
+            {
+                if (_closed) return;
+                var items = InsideOptions(_ctx, _card, p, d, fromUpNext);
+                if (d == null) items.RemoveAll(i => i.Label == Looking);
+                Set(items);
+            }
+            if (Dispatcher.UIThread.CheckAccess()) Show(); else await Dispatcher.UIThread.InvokeAsync(Show);
+        }
+
+        /// <summary>Puts up <paramref name="items"/>, the one lit before lit again where it is (else the same place).</summary>
+        private void Set(List<(string Label, Action Run)> items)
+        {
+            var lit = _index < _items.Count ? _items[_index].Label : null;
+            _items.Clear();
+            _items.AddRange(items);
+            var at = _items.FindIndex(i => i.Label == lit);
+            _index = Math.Clamp(at >= 0 ? at : _index, 0, Math.Max(0, _items.Count - 1));
+            if (_list.Parent != null) Draw();
+        }
+
+        public void Destroy() => _closed = true;
 
         /// <summary>What the watchlist toast calls a card: a channel by its name ("BBC Radio 2", not "702  BBC Radio 2").</summary>
         public static string WatchlistName(HomeCard card) => card.Kind == CardKind.Channel && card.Channel is { } ch ? ch.Name : card.Label;
@@ -773,7 +896,7 @@ namespace Baird.NewUi.Screens
                 case UiAction.Ok:
                     if (_items.Count == 0) return true;
                     var run = _items[_index].Run;
-                    if (_ctx.Nav.State.Overlay?.Name is "itemactions" or "itemactions-upnext") _ctx.Nav.CloseOverlay();
+                    if (_ctx.Nav.State.Overlay?.Name is "itemactions" or "itemactions-upnext" or ProviderOverlay) _ctx.Nav.CloseOverlay();
                     run();
                     return true;
                 case UiAction.Left or UiAction.Right: return true;

@@ -21,8 +21,10 @@ namespace Baird.NewUi.Screens
     /// <summary>
     /// One search for everything (prototype: screens/search.js): the on-screen keyboard on the left, results on the
     /// right in their own clipped column that scrolls vertically (never under the keyboard). Digits and DEL on the
-    /// remote type too. Results: top result, shows and films (one per title, wherever it streams, or to request),
-    /// channels, and what's on TV. With nothing typed: recent searches and popular titles to request.
+    /// remote type too. Results in three sections, always in this order: Live (TV and radio channels), On demand (one per
+    /// title, wherever it streams, or to request) and On TV (the guide); no top result. What YouTube has is never among
+    /// them: it has a tab of its own (TV and films · YouTube, above the results), lit to switch.
+    /// With nothing typed: recent searches and popular titles to request.
     /// Inside a provider's space (<c>within</c>, Disney+'s SEARCH): in its ground with its logo top left, only titles that
     /// provider has (no channels, listings or titles only Seerr has), each opened inside it (its copy first).
     /// </summary>
@@ -34,11 +36,13 @@ namespace Baird.NewUi.Screens
         /// </summary>
         public static readonly TimeSpan Debounce = TimeSpan.FromSeconds(2);
         private enum Zone { Keyboard, Results, None }
-        private enum Shape { Top, Poster, Wide, Chip }
+        private enum Shape { Poster, Wide, Chip, Tab }
+        /// <summary>The results tabs: everything else, or YouTube on its own.</summary>
+        public enum ResultsTab { Main, YouTube }
 
-        private static readonly Dictionary<Shape, int> PerRow = new() { [Shape.Top] = 1, [Shape.Poster] = 4, [Shape.Wide] = 3, [Shape.Chip] = 3 };
-        private static readonly Dictionary<Shape, double> TrackH = new() { [Shape.Top] = 356, [Shape.Poster] = 410, [Shape.Wide] = 262, [Shape.Chip] = 76 };
-        private static readonly Size WideSize = new(312, 176), TopSize = new(480, 270);
+        private static readonly Dictionary<Shape, int> PerRow = new() { [Shape.Poster] = 4, [Shape.Wide] = 3, [Shape.Chip] = 3, [Shape.Tab] = 2 };
+        private static readonly Dictionary<Shape, double> TrackH = new() { [Shape.Poster] = 410, [Shape.Wide] = 262, [Shape.Chip] = 76, [Shape.Tab] = 76 };
+        private static readonly Size WideSize = new(312, 176);
         private const double TitleH = 52, RowGap = 26, ColumnTop = 120, ColumnLeft = 850, ColumnW = 1050, Pad = 22;
         private const double ViewH = 1030 - ColumnTop; // the lit row stays above the safe bottom
 
@@ -92,6 +96,12 @@ namespace Baird.NewUi.Screens
 
         // The Downloads tag: what's requested and everything in Jellyfin, filtered by what's typed.
         private const string DownloadsTagId = "tag:downloads";
+        private const string MainTabId = "tab:main", YouTubeTabId = "tab:youtube";
+        private ResultsTab _tab = ResultsTab.Main;
+        /// <summary>The query the chosen tab belongs to: a new search starts on TV and films again.</summary>
+        private string _tabFor = "";
+        /// <summary>The results tab shown (tests).</summary>
+        public ResultsTab Tab => _tab;
         private const int DownloadsPage = 48;
         private bool _inDownloads;
         private IReadOnlyList<SearchHit>? _dlHits; // null while loading
@@ -117,6 +127,8 @@ namespace Baird.NewUi.Screens
             Zone.Results when _rows.Count > 0 => _rows[_pos.Row].Els[_pos.Col],
             _ => null,
         };
+        /// <summary>The titles of the sections shown, in order (tests).</summary>
+        public IReadOnlyList<string> SectionTitles => _rows.Where(r => r.Title != null).Select(r => r.Title!).ToList();
         /// <summary>The hits shown, row by row (tests).</summary>
         public IReadOnlyList<IReadOnlyList<SearchHit>> ResultRows => _rows.Select(r => (IReadOnlyList<SearchHit>)r.Hits).ToList();
         public double ResultsScroll => _scroll;
@@ -126,6 +138,7 @@ namespace Baird.NewUi.Screens
             _ctx = ctx;
             _timers = timers ?? ctx.Timers;
             _within = within;
+            LearntTiles.Follow(ctx, _root, Relearn);
             // Something deleted: what's shown reads again (Downloads, or the search typed).
             _onLibraryChanged = () => OnUi(() => { if (_inDownloads || _query.Trim().Length > 0) _ = RunAsync(); });
             _ctx.LibraryChanged += _onLibraryChanged;
@@ -334,24 +347,7 @@ namespace Baird.NewUi.Screens
         private static void OnUi(Action a) { if (Dispatcher.UIThread.CheckAccess()) a(); else Dispatcher.UIThread.Post(a); }
 
         private SearchResults _results = SearchResults.Empty;
-        internal void Show(SearchResults r) { _results = _within != null ? Inside(r, _within.Service) : r; Build(); }
-
-        /// <summary>
-        /// Results inside a provider: only titles it has (a title it shares with Jellyfin stays; channels, listings and what only
-        /// Seerr has go), each preferring its copy, so it opens (and plays) inside the provider. The first left is the top result.
-        /// </summary>
-        internal static SearchResults Inside(SearchResults r, string service)
-        {
-            var titles = new[] { r.Top }.Concat(r.Titles)
-                .Where(h => h is { Title: { } t } && t.Sources.Any(s => s.Service == service))
-                .Select(h =>
-                {
-                    var t = (h!.Title! with { PreferService = service }).Preferring();
-                    return h with { Card = Adapters.CatalogueSearch.CardOf(t), Title = t };
-                })
-                .ToList();
-            return r with { Top = titles.FirstOrDefault(), Titles = titles.Skip(1).ToList(), Channels = Array.Empty<SearchHit>(), OnTv = Array.Empty<SearchHit>() };
-        }
+        internal void Show(SearchResults r) { _results = _within != null ? Adapters.CatalogueSearch.Inside(r, _within.Service) : r; Build(); }
 
         /// <summary>Who a hit is, across updates (a title keeps its identity as more sources for it arrive).</summary>
         private static string KeyOf(SearchHit h) => h.Title is { } t
@@ -365,7 +361,7 @@ namespace Baird.NewUi.Screens
         private void Build()
         {
             var q = _query.Trim();
-            var sections = new List<(string Title, Shape Shape, List<SearchHit> Hits)>();
+            var sections = new List<(string? Title, Shape Shape, List<SearchHit> Hits)>();
             if (_inDownloads)
             {
                 // Shown a page at a time (thousands of cards would be too heavy); more as you go down.
@@ -383,16 +379,34 @@ namespace Baird.NewUi.Screens
             }
             else
             {
-                // Channels first: the rarest thing there is to find (a few hundred, against everything in the libraries).
-                if (_results.Channels.Count > 0) sections.Add(("Channels", Shape.Wide, _results.Channels.Take(9).ToList()));
-                if (_results.Top != null) sections.Add(("Top result", Shape.Top, new() { _results.Top }));
-                if (_results.Titles.Count > 0) sections.Add(("Shows and films", Shape.Poster, _results.Titles.Take(24).ToList()));
-                if (_results.OnTv.Count > 0) sections.Add(("On TV", Shape.Wide, _results.OnTv.Take(9).ToList()));
+                // YouTube is never shown with the rest: it has its own tab. Each tab is there only when it has something, and
+                // with nothing but YouTube found, its tab is the one shown.
+                if (_tabFor != _results.Query) { _tabFor = _results.Query; _tab = ResultsTab.Main; }
+                var hasMain = _results.Live.Count + _results.OnDemand.Count + _results.OnTv.Count > 0;
+                var hasYouTube = _results.YouTube.Count > 0;
+                if (!hasMain && hasYouTube) _tab = ResultsTab.YouTube;
+                if (!hasYouTube) _tab = ResultsTab.Main;
+                if (hasYouTube)
+                {
+                    var tabs = new List<SearchHit>();
+                    if (hasMain) tabs.Add(TabHit(MainTabId, "TV and films"));
+                    tabs.Add(TabHit(YouTubeTabId, "YouTube"));
+                    sections.Add((null, Shape.Tab, tabs));
+                }
+                if (_tab == ResultsTab.YouTube)
+                    sections.Add(("Found on YouTube", Shape.Poster, _results.YouTube.Take(24).ToList()));
+                else
+                {
+                    // Always in this order, each only when it has something; nothing is lifted out of its section.
+                    if (_results.Live.Count > 0) sections.Add(("Live", Shape.Wide, _results.Live.Take(9).ToList()));
+                    if (_results.OnDemand.Count > 0) sections.Add(("On demand", Shape.Poster, _results.OnDemand.Take(24).ToList()));
+                    if (_results.OnTv.Count > 0) sections.Add(("On TV", Shape.Wide, _results.OnTv.Take(9).ToList()));
+                }
             }
             _shownQuery = _inDownloads ? "\u0001downloads:" + _dlFor : _results.Query.Length > 0 ? _results.Query : q.Length == 0 ? "" : _shownQuery;
 
             // Nothing new (e.g. a source answered with nothing): leave the cards alone, so nothing flickers.
-            var signature = string.Join("|", sections.Select(sec => $"{sec.Title}:{string.Join(",", sec.Hits.Select(h => $"{KeyOf(h)}/{h.Card.Id}/{h.Card.Sublabel}/{h.Card.Badge}/{h.Card.Programme?.Id}"))}"));
+            var signature = _tab + "|" + string.Join("|", sections.Select(sec => $"{sec.Title}:{string.Join(",", sec.Hits.Select(h => $"{KeyOf(h)}/{h.Card.Id}/{h.Card.Sublabel}/{h.Card.Badge}/{h.Card.Programme?.Id}"))}"));
             if (signature == _signature) { DrawField(); return; }
             _signature = signature;
             // The same query with more results: keep the lit result lit wherever it has moved to (never yank focus).
@@ -408,9 +422,8 @@ namespace Baird.NewUi.Screens
                 {
                     var row = new Row { Title = k == 0 ? title : null, Shape = shape, Hits = hits.Skip(k).Take(PerRow[shape]).ToList() };
                     row.Els = row.Hits.Select(h => Element(h, shape)).ToList();
-                    var track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = shape == Shape.Chip ? 14 : 36, Height = TrackH[shape] };
+                    var track = new StackPanel { Orientation = Orientation.Horizontal, Spacing = shape is Shape.Chip or Shape.Tab ? 14 : 36, Height = TrackH[shape] };
                     foreach (var e in row.Els) track.Children.Add(e);
-                    if (shape == Shape.Top) track.Children.Add(TopText(row.Hits[0]));
                     var view = new StackPanel();
                     if (row.Title != null) view.Children.Add(new TextBlock { Text = row.Title, FontSize = 28, FontWeight = FontWeight.SemiBold, Foreground = T.Text2, Height = TitleH });
                     view.Children.Add(track);
@@ -423,7 +436,8 @@ namespace Baird.NewUi.Screens
                 }
             _inner.Children.Clear();
             foreach (var r in _rows) _inner.Children.Add(r.View);
-            _pos = (0, 0);
+            // The results start below the tabs: ▸ from the keyboard reaches the first result, and the tabs are up from there.
+            _pos = (_rows.Count > 1 && _rows[0].Shape == Shape.Tab ? 1 : 0, 0);
             if (!sameQuery) _memory.Clear();
             if (sameQuery && _rows.Count > 0)
             {
@@ -443,71 +457,28 @@ namespace Baird.NewUi.Screens
         private Control Element(SearchHit h, Shape shape) => shape switch
         {
             Shape.Chip => new Chip(h.Card.Label),
-            Shape.Top => TopCard(h),
-            Shape.Poster => new Card(h.Card, CardShape.Poster),
-            _ => new Card(h.Card, CardShape.Wide, WideSize),
+            Shape.Tab => new Chip(h.Card.Label) { Chosen = TabOf(h) == _tab },
+            Shape.Poster => new Card(LearntTiles.Shown(_ctx, h.Card), CardShape.Poster),
+            _ => new Card(LearntTiles.Shown(_ctx, h.Card), CardShape.Wide, WideSize),
         };
 
-        /// <summary>What the top result's pill says: "▶ Play", "⤓ Request", "Requested", "Live", a time.</summary>
-        public static (string Text, bool Live, bool Get) TopPill(SearchHit h, DateTimeOffset now)
+        private static SearchHit TabHit(string id, string label) => new(HitKind.Recent, new HomeCard(CardKind.Film, id, label, null, null, null, null, "", PlayVia.None));
+        private static ResultsTab? TabOf(SearchHit h) => h.Kind != HitKind.Recent ? null : h.Card.Id switch { MainTabId => ResultsTab.Main, YouTubeTabId => ResultsTab.YouTube, _ => null };
+
+        /// <summary>Show another results tab; the tab stays lit.</summary>
+        private void ShowTab(ResultsTab tab)
         {
-            if (h.Kind == HitKind.Channel) return ("Live", true, false);
-            if (h.Kind == HitKind.Listing && h.Card.Programme is { } p) return p.IsOnAt(now) ? ("Live", true, false) : ($"{Adapters.CatalogueSearch.When(p, now)}", false, false);
-            if (h.Title is { } t && t.Best == null)
-                return t.Availability switch
-                {
-                    Availability.Get => ("⤓ Request", false, true),
-                    Availability.Requested => ("Requested", false, false),
-                    Availability.Partial or Availability.Library => ("In your library", false, false),
-                    _ => (h.Card.Sublabel?.EndsWith(ShowDetails.Checking) == true ? ShowDetails.Checking : "Not streaming", false, false),
-                };
-            return ("▶ Play", false, false);
+            if (tab == _tab) return;
+            _tab = tab;
+            Build();
         }
 
-        /// <summary>The top result: big art with its name set on it and a pill saying what OK does (prototype: search.js top-card).</summary>
-        private Control TopCard(SearchHit h)
+        /// <summary>A title learnt of: its result cards are drawn again from what's known (<see cref="LearntTiles"/>).</summary>
+        private void Relearn(string? key)
         {
-            var card = new Card(h.Card with { Badge = null }, CardShape.Wide, TopSize, fallbackTitle: false); // the name is set on it below
-            var (text, live, get) = TopPill(h, _ctx.Now());
-            card.Overlay(new Border { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0.35, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#D0000000"), 0), new GradientStop(Color.Parse("#00000000"), 1) } } });
-            var name = h.Card.Label;
-            card.Overlay(new StackPanel
-            {
-                Spacing = 10,
-                Margin = new Thickness(22, 0, 22, 20),
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Children =
-                {
-                    new Border
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(999), Padding = new Thickness(14, 5),
-                        Background = live ? T.Live : get ? T.FocusFill : T.Pill,
-                        Child = new TextBlock { Text = text, FontSize = 20, FontWeight = FontWeight.SemiBold, Foreground = get ? T.FocusInk : T.Text },
-                    },
-                    new TextBlock { Text = name, FontSize = 40, FontWeight = FontWeight.Bold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, IsVisible = h.Card.Kind != CardKind.Channel }, // a channel card names itself
-                },
-            });
-            return card;
-        }
-
-        /// <summary>The top result's pill (tests).</summary>
-        public string? TopPillText => _rows.Count > 0 && _rows[0].Shape == Shape.Top ? TopPill(_rows[0].Hits[0], _ctx.Now()).Text : null;
-
-        private static Control TopText(SearchHit h)
-        {
-            var c = h.Card;
-            var panel = new StackPanel { Width = 440, Spacing = 14, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 40, 0, 0) };
-            string kind = h.Kind switch
-            {
-                HitKind.Channel => c.Channel?.Number is null or "" or "0" ? "Radio" : $"Channel {c.Channel.Number}",
-                HitKind.Listing => "On TV",
-                _ => h.Title?.Kind switch { TitleKind.Series => "Series", TitleKind.Episode => "Episode", _ => "Film" },
-            };
-            panel.Children.Add(new TextBlock { Text = kind, FontSize = T.Small, FontWeight = FontWeight.SemiBold, Foreground = c.Badge == "live" ? T.Live : T.Text2 });
-            var where = h.Kind == HitKind.Channel ? c.Programme is { } p ? $"Now: {p.Title}" : c.Channel?.IsRadio == true && c.Sublabel is { } rs ? rs : "No programme information" : h.Title?.Where ?? c.Sublabel;
-            if (where != null) panel.Children.Add(new TextBlock { Text = where, FontSize = T.Body, FontWeight = FontWeight.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap });
-            if (c.Synopsis is { Length: > 0 } syn) panel.Children.Add(new TextBlock { Text = syn, FontSize = T.Small, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap, MaxLines = 4, TextTrimming = TextTrimming.WordEllipsis });
-            return panel;
+            foreach (var row in _rows)
+                for (var j = 0; j < row.Hits.Count && j < row.Els.Count; j++)
+                    if (row.Els[j] is Card card && LearntTiles.Shows(row.Hits[j].Card, key)) card.Update(LearntTiles.Shown(_ctx, row.Hits[j].Card));
         }
 
         private void Draw()
@@ -574,6 +545,8 @@ namespace Baird.NewUi.Screens
                 case UiAction.Up or UiAction.Down or UiAction.Left or UiAction.Right:
                     var dir = a switch { UiAction.Up => Dir.Up, UiAction.Down => Dir.Down, UiAction.Left => Dir.Left, _ => Dir.Right };
                     _pos = FocusMath.MoveInRows(_rows.Select(r => r.Els.Count).ToList(), _pos, dir, _memory);
+                    // Along the tabs: the lit tab is the one shown.
+                    if (TabOf(_rows[_pos.Row].Hits[_pos.Col]) is { } tab && tab != _tab) { ShowTab(tab); return true; }
                     // Downloads: near the bottom of what's shown, show the next page (the lit card stays lit).
                     if (_inDownloads && dir == Dir.Down && _pos.Row >= _rows.Count - 2 && _dlHits is { } dl && _dlLimit < dl.Count)
                     {
@@ -592,6 +565,7 @@ namespace Baird.NewUi.Screens
 
         private void Activate(SearchHit h, bool more)
         {
+            if (TabOf(h) is { } tab) { ShowTab(tab); return; }
             if (h.Kind == HitKind.Recent && h.Card.Id == DownloadsTagId) { EnterDownloads(); return; }
             if (h.Kind == HitKind.Recent) { _zone = Zone.Keyboard; SetQuery(h.Card.Label); return; }
             if (!_inDownloads) _ctx.Search?.Remember(_query);
@@ -664,12 +638,17 @@ namespace Baird.NewUi.Screens
             Child = _text;
             Motion.Animate(this, T.Fast);
         }
+        private bool _lit, _chosen;
+        private static readonly IBrush ChosenFill = new SolidColorBrush(Color.Parse("#59FFFFFF"));
+        /// <summary>A tab that is showing: brighter than the others when not lit.</summary>
+        public bool Chosen { get => _chosen; set { _chosen = value; Lit = _lit; } }
         public bool Lit
         {
             set
             {
+                _lit = value;
                 Classes.Set("focused", value);
-                Background = value ? T.FocusFill : T.Pill;
+                Background = value ? T.FocusFill : _chosen ? ChosenFill : T.Pill;
                 _text.Foreground = value ? T.FocusInk : T.Text;
                 RenderTransform = value ? Motion.Scale(1.06) : Motion.None;
                 BoxShadow = value ? T.FocusGlow : default;

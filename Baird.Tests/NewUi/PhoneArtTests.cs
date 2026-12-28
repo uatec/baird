@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Baird.NewUi.Adapters;
 using Baird.NewUi.Controls;
 using Baird.NewUi.Model;
 using Baird.NewUi.Remote;
@@ -162,6 +163,49 @@ namespace Baird.Tests.NewUi
             next = Jpeg(); Assert.Equal("image/jpeg", (await art.GetAsync(r2))!.Value.ContentType);
             next = Webp(); Assert.Equal("image/webp", (await art.GetAsync(r3))!.Value.ContentType);
             next = Enumerable.Repeat((byte)9, 100).ToArray(); Assert.Null(await art.GetAsync(r4));   // not a picture: never served
+        }
+
+        private const string Poster = "https://image.tmdb.org/t/p/w500/poster.jpg", Backdrop = "https://image.tmdb.org/t/p/w780/backdrop.jpg";
+
+        private static string TitleRef(PhoneRefs refs, string? backdrop)
+        {
+            var card = new HomeCard(CardKind.Film, "tmdb:movie:1", "Heat", "1995", Poster, null, null, "Seerr", PlayVia.None, BackdropUrl: backdrop);
+            return refs.Add(new PhoneApp.TitleRef(ShowData.FromCard(card), card));
+        }
+
+        [Fact]
+        public async Task Wide_art_is_the_cards_backdrop_as_the_TVs_wide_tiles_and_plain_art_stays_the_poster()
+        {
+            var refs = new PhoneRefs();
+            var asked = new System.Collections.Generic.List<string>();
+            var art = new PhoneArt(new DiskImageStore(_dir), (u, _) => { lock (asked) asked.Add(u); return Task.FromResult<byte[]?>(Jpeg()); }, refs);
+            var r = TitleRef(refs, Backdrop);
+            Assert.NotNull(await art.GetAsync("wide/" + r));
+            Assert.Equal(new[] { Backdrop }, asked);
+            asked.Clear();
+            Assert.NotNull(await art.GetAsync(r));
+            Assert.Equal(new[] { Poster }, asked);
+        }
+
+        [Fact]
+        public async Task Wide_art_without_a_backdrop_or_whose_backdrop_fails_is_the_poster()
+        {
+            var refs = new PhoneRefs();
+            var art = new PhoneArt(new DiskImageStore(_dir), (u, _) => Task.FromResult<byte[]?>(u == Poster ? Jpeg() : null), refs);
+            Assert.Equal(Jpeg(), (await art.GetAsync("wide/" + TitleRef(refs, null)))!.Value.Bytes);
+            Assert.Equal(Jpeg(), (await art.GetAsync("wide/" + TitleRef(refs, Backdrop)))!.Value.Bytes);
+        }
+
+        [Fact]
+        public async Task Wide_art_of_a_channel_or_unknown_ref_is_as_plain_art()
+        {
+            var store = new DiskImageStore(_dir);
+            store.Write(Url, Png());
+            var refs = new PhoneRefs();
+            var art = new PhoneArt(store, (_, _) => Task.FromResult<byte[]?>(null), refs);
+            Assert.Equal(Png(), (await art.GetAsync("wide/" + ChannelRef(refs)))!.Value.Bytes);
+            Assert.Null(await art.GetAsync("wide/nope"));
+            Assert.Null(await art.GetAsync("wide/"));
         }
     }
 }

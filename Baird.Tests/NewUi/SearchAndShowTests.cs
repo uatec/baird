@@ -56,6 +56,12 @@ namespace Baird.Tests.NewUi
             Dispatcher.UIThread.RunJobs();
         }
 
+        /// <summary>Right off the keyboard, onto the first card of the results (no further).</summary>
+        internal static void ToResults(SearchScreen s)
+        {
+            for (var i = 0; i < 12 && s.LitElement is not Card; i++) s.OnAction(UiAction.Right, false);
+        }
+
         /// <summary>Walk the on-screen keyboard to a letter and press OK (as the remote would).</summary>
         private static void TypeLetter(SearchScreen s, char ch)
         {
@@ -109,8 +115,7 @@ namespace Baird.Tests.NewUi
             Assert.Equal("Alien", s.ResultRows[0][0].Title!.Name);
         }
 
-        [AvaloniaFact]
-        public void Channels_are_the_first_row_of_the_results()
+        private static (SearchScreen S, SearchResults R) TabsRig(bool withMain = true)
         {
             var rig = Build();
             var s = new SearchScreen(rig.Ctx);
@@ -118,14 +123,67 @@ namespace Baird.Tests.NewUi
             TypeLetter(s, 'x');
             HomeCard C(string id, string label) => new(CardKind.Film, id, label, null, null, null, null, "TV", PlayVia.Mpv);
             var title = new SearchHit(HitKind.Title, C("t", "Film"), new CatalogueTitle("t", TitleKind.Film, "Film", null, null, null, Array.Empty<TitleSource>()));
+            var video = new SearchHit(HitKind.Title, C("y", "Video"), new CatalogueTitle("y", TitleKind.Film, "Video", null, null, null, new[] { new TitleSource("YouTube", "y", PlayVia.Mpv) }));
             var channel = new SearchHit(HitKind.Channel, C("c", "BBC One"));
-            s.Show(new SearchResults("x", title, new[] { title }, new[] { channel }, Array.Empty<SearchHit>(), Array.Empty<string>()));
-            Assert.Equal(HitKind.Channel, s.ResultRows[0][0].Kind);               // the rarest thing there is to find
-            Assert.Equal(HitKind.Title, s.ResultRows[1][0].Kind);
+            var listing = new SearchHit(HitKind.Listing, C("l", "Film"));
+            var r = withMain
+                ? new SearchResults("x", new[] { channel }, new[] { title }, new[] { listing }, new[] { video }, Array.Empty<string>())
+                : new SearchResults("x", Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), new[] { video }, Array.Empty<string>());
+            s.Show(r);
+            return (s, r);
+        }
+
+        private static IEnumerable<string> Shown(SearchScreen s) => s.ResultRows.SelectMany(r => r).Select(h => h.Card.Id);
+
+        [AvaloniaFact]
+        public void Results_are_live_on_demand_then_on_tv_and_youtube_is_never_among_them()
+        {
+            var (s, _) = TabsRig();
+            Assert.Equal(SearchScreen.ResultsTab.Main, s.Tab);
+            Assert.Equal(new[] { "Live", "On demand", "On TV" }, s.SectionTitles);
+            Assert.Equal(new[] { "tab:main", "tab:youtube", "c", "t", "l" }, Shown(s)); // the tabs, then each once; no Top result
+            Assert.DoesNotContain("y", Shown(s));
+        }
+
+        [AvaloniaFact]
+        public void YouTube_has_a_tab_of_its_own_with_nothing_else_on_it()
+        {
+            var (s, _) = TabsRig();
+            ToResults(s);                       // the first result, below the tabs
+            Assert.Equal("c", ((Card)s.LitElement!).Data.Id);
+            s.OnAction(UiAction.Up, false);     // up to the tabs: TV and films is lit
+            Assert.Equal(SearchScreen.ResultsTab.Main, s.Tab);
+            s.OnAction(UiAction.Right, false);  // along to YouTube: lit is shown
+            Assert.Equal(SearchScreen.ResultsTab.YouTube, s.Tab);
+            Assert.Equal(new[] { "Found on YouTube" }, s.SectionTitles);
+            Assert.Equal(new[] { "tab:main", "tab:youtube", "y" }, Shown(s));
+            s.OnAction(UiAction.Left, false); // back to TV and films
+            Assert.Equal(SearchScreen.ResultsTab.Main, s.Tab);
+            Assert.DoesNotContain("y", Shown(s));
+        }
+
+        [AvaloniaFact]
+        public void With_only_youtube_found_its_tab_is_the_one_shown()
+        {
+            var (s, _) = TabsRig(withMain: false);
+            Assert.Equal(SearchScreen.ResultsTab.YouTube, s.Tab);
+            Assert.Equal(new[] { "tab:youtube", "y" }, Shown(s));
+        }
+
+        [AvaloniaFact]
+        public void Without_youtube_results_there_are_no_tabs()
+        {
+            var rig = Build();
+            var s = new SearchScreen(rig.Ctx);
+            Show(s.View);
+            TypeLetter(s, 'x');
+            var title = new CatalogueTitle("t", TitleKind.Film, "Film", null, null, null, Array.Empty<TitleSource>());
+            s.Show(new SearchResults("x", Array.Empty<SearchHit>(), new[] { new SearchHit(HitKind.Title, CatalogueSearch.CardOf(title), title) }, Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<string>()));
+            Assert.Equal(new[] { "t" }, Shown(s));
         }
 
         /// <summary>Results as a search for "x" would give them: a title on Disney+ and Jellyfin (Jellyfin's copy first), one on
-        /// Jellyfin only (the top result), one Seerr only has, and a channel.</summary>
+        /// Jellyfin only (the best match), one Seerr only has, and a channel.</summary>
         private static SearchResults MixedResults()
         {
             HomeCard C(string id, string label, string source) => new(CardKind.Series, id, label, null, null, null, null, source, PlayVia.None);
@@ -133,10 +191,9 @@ namespace Baird.Tests.NewUi
                 new[] { new TitleSource("Jellyfin", "jf-loki", PlayVia.Mpv), new TitleSource("Disney+", "dp-loki", PlayVia.Browser) });
             var jellyfin = new CatalogueTitle("heat", TitleKind.Film, "Heat", 1995, null, null, new[] { new TitleSource("Jellyfin", "jf-heat", PlayVia.Mpv) });
             var seerr = new CatalogueTitle("tmdb:tv:9", TitleKind.Series, "Andor", 2022, null, null, Array.Empty<TitleSource>(), new SeerrRef(9, "tv", 1));
-            var top = new SearchHit(HitKind.Title, CatalogueSearch.CardOf(jellyfin), jellyfin);
-            var titles = new[] { new SearchHit(HitKind.Title, CatalogueSearch.CardOf(both), both), new SearchHit(HitKind.Title, CatalogueSearch.CardOf(seerr), seerr) };
+            var titles = new[] { new SearchHit(HitKind.Title, CatalogueSearch.CardOf(jellyfin), jellyfin), new SearchHit(HitKind.Title, CatalogueSearch.CardOf(both), both), new SearchHit(HitKind.Title, CatalogueSearch.CardOf(seerr), seerr) };
             var channel = new SearchHit(HitKind.Channel, C("c", "BBC One", "TV"));
-            return new SearchResults("x", top, titles, new[] { channel }, Array.Empty<SearchHit>(), Array.Empty<string>());
+            return new SearchResults("x", new[] { channel }, titles, Array.Empty<SearchHit>(), Array.Empty<SearchHit>(), Array.Empty<string>());
         }
 
         [AvaloniaFact]
@@ -238,14 +295,15 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
-        public async Task Results_are_grouped_top_result_then_shows_and_films_then_on_tv()
+        public async Task Results_are_grouped_on_demand_then_on_tv_with_no_top_result()
         {
             var rig = Build();
             var s = new SearchScreen(rig.Ctx);
             Show(s.View);
             await Type(s, rig, "simpsons");
             var rows = s.ResultRows;
-            Assert.Equal("The Simpsons", rows[0].Single().Title!.Name);
+            Assert.Equal(new[] { "On demand", "On TV" }, s.SectionTitles);
+            Assert.Equal(new[] { "The Simpsons", "The Simpsons Movie" }, rows[0].Select(h => h.Title!.Name)); // the best match first, in its section
             Assert.Equal(new[] { "Jellyfin", "BBC iPlayer" }, rows[0][0].Title!.Sources.Select(x => x.Service));
             Assert.Contains(rows.SelectMany(r => r), h => h.Title?.Name == "The Simpsons Movie" && h.Card.Badge == "requested");
             Assert.Equal(HitKind.Listing, rows[^1][0].Kind);
@@ -258,7 +316,7 @@ namespace Baird.Tests.NewUi
             var s = new SearchScreen(rig.Ctx);
             Show(s.View);
             await Type(s, rig, "simpsons");
-            for (var i = 0; i < 12; i++) s.OnAction(UiAction.Right, false);
+            ToResults(s); // the first card of the first section
             var lit = Assert.IsType<Card>(s.LitElement);
             Assert.Equal("The Simpsons", lit.Data.Label);
             s.OnAction(UiAction.Ok, false);
@@ -346,7 +404,7 @@ namespace Baird.Tests.NewUi
         {
             var rig = Build();
             var r = await rig.World.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow);
-            var page = new ShowPage(rig.Ctx, r.Top!.Title!);
+            var page = new ShowPage(rig.Ctx, r.OnDemand[0].Title!);
             await page.Loaded; await page.OnTvLoaded;
             Dispatcher.UIThread.RunJobs();
             Show(page.View);
@@ -362,7 +420,7 @@ namespace Baird.Tests.NewUi
             rig.Ctx.Shows = new Baird.NewUi.Adapters.ShowData(w.Data, w.Seerr, w.Search, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(200));
             w.Jellyfin.HangChildren = true; w.IPlayer.HangChildren = true; w.Seerr.HangStatus = true;
 
-            var page = new ShowPage(rig.Ctx, r.Top!.Title!);
+            var page = new ShowPage(rig.Ctx, r.OnDemand[0].Title!);
             Show(page.View);
             // At 0 s: the spinner, over the card's own title; no error yet; nothing to move through.
             Assert.True(page.IsLoading);
@@ -674,8 +732,8 @@ namespace Baird.Tests.NewUi
         {
             var rig = Build();
             var w = rig.World;
-            var series = (await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
-            var film = (await w.Search.SearchAsync("alien", CatalogueTests.Channels, DateTimeOffset.UtcNow)).Top!.Title!;
+            var series = (await w.Search.SearchAsync("simpsons", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
+            var film = (await w.Search.SearchAsync("alien", CatalogueTests.Channels, DateTimeOffset.UtcNow)).OnDemand[0].Title!;
             var store = new ShowDataStoreTests.MemStore();
             store.Put(series.Key, ShowDataStoreTests.Record(series, DateTimeOffset.UtcNow, 2, 3, 2, 2));
             store.Put(film.Key, new StoredShow(film with { Sources = Array.Empty<TitleSource>() }, Array.Empty<StoredSeason>(), DateTimeOffset.UtcNow));
@@ -737,7 +795,7 @@ namespace Baird.Tests.NewUi
             var s = new SearchScreen(rig.Ctx);
             Show(s.View);
             await Type(s, rig, q);
-            for (var i = 0; i < 12; i++) s.OnAction(UiAction.Right, false);
+            ToResults(s); // the first card of the first section
             return (s, rig, guide);
         }
 

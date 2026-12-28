@@ -36,7 +36,6 @@ namespace Baird.NewUi.Screens
         private const double MorePad = 40;
         /// <summary>When the lit episode is this close to the end of a season that has more pages, the next page is fetched.</summary>
         private const int LoadAhead = 8;
-        private static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
         /// <summary>
         /// A page still on "–" when its load settled (something didn't answer in time) asks again after this, then twice as long each
         /// time up to <see cref="RejoinMax"/>, for as long as it is open: an answer that comes late still reaches it.
@@ -52,7 +51,8 @@ namespace Baird.NewUi.Screens
         private CatalogueTitle _title;
         /// <summary>
         /// The provider the page was opened inside (<see cref="CatalogueTitle.PreferService"/>), else null: its theme, its copy plays first,
-        /// a button that plays from elsewhere says where, and Seerr's requests and downloads are not offered.
+        /// a button that plays from elsewhere says where, no library or download status is shown, and a request is only offered as the
+        /// way to get a title nothing can play, or as the alternative to playing it (see the buttons' Inside).
         /// </summary>
         private readonly Provider? _provider;
         private bool _warmed;
@@ -86,14 +86,13 @@ namespace Baird.NewUi.Screens
         private readonly Dictionary<RowKind, int> _memory = new();
         private int _season; // index into Seasons
         private readonly CancellationTokenSource _life = new();
-        private IDisposable? _poll;
         private IDisposable? _rejoin;
         private int _rejoined;
         /// <summary>The title as the page was opened with (before what was learnt of it): what a recheck searches for.</summary>
         private readonly CatalogueTitle _opened;
         private readonly Adapters.ShowData? _shows;
-        private readonly Action<string, Adapters.ShowData.ShowChange>? _onChanged;
-        private bool _reloading, _reloadAgain;
+        /// <summary>Follows the title while the page is open (news, rechecks, a download's polling), as the phone's page does.</summary>
+        private readonly Adapters.ShowFollower? _follow;
         private bool _moved;
         private string? _focusId; // the episode to land on (from "Open the series" on an episode)
         private bool _loadingMore;
@@ -149,16 +148,18 @@ namespace Baird.NewUi.Screens
         {
             _ctx = ctx; _title = _opened = title; _focusId = title.FocusItemId;
             _provider = Providers.ForService(title.PreferService);
-            if (_provider != null) _root.Background = Providers.BackgroundBrush(_provider);
+            LearntTiles.Follow(ctx, _root, Relearn);
+            if (_provider != null) _root.Background = ProviderPage.Ground(ProviderSkins.For(_provider)); // the space's own ground, as its page and search
+
             _onLibraryChanged = () => OnUi(() => { if (!_life.IsCancellationRequested) Loaded = LoadAsync(fresh: true); });
             _ctx.LibraryChanged += _onLibraryChanged; // an episode deleted: its card goes
             // Warming or a background refresh learnt something new of this title: what's on screen catches up.
             _shows = _ctx.Shows;
             if (_shows != null)
-            {
-                _onChanged = (key, change) => OnUi(() => OnShowChanged(key, change));
-                _shows.Changed += _onChanged;
-            }
+                _follow = new Adapters.ShowFollower(_shows, _title.Key, _ctx.Timers,
+                    fresh => _details == null ? Task.CompletedTask : Loaded = LoadAsync(fresh), // news before the first answer: that answer has it
+                    () => { if (_details != null && _shows.WithKeptNames(_details) is var filled && !ReferenceEquals(filled, _details)) Apply(filled); },
+                    OnUi);
             _root.Children.Add(_art);
             _root.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#F5000000"), 0), new GradientStop(Color.Parse("#C0000000"), 0.45), new GradientStop(Color.Parse("#40000000"), 0.8) } } });
             _root.Children.Add(new Border { Background = new LinearGradientBrush { StartPoint = new RelativePoint(0, 1, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 0, RelativeUnit.Relative), GradientStops = { new GradientStop(Color.Parse("#F0000000"), 0), new GradientStop(Color.Parse("#80000000"), 0.4), new GradientStop(Colors.Transparent, 0.7) } } });
@@ -335,7 +336,7 @@ namespace Baird.NewUi.Screens
                     _warmed = true;
                     _ctx.Warm?.ShowPageOpened(d);
                     var opened = _opened with { Seerr = _opened.Seerr ?? d.Title.Seerr };
-                    _ = Task.Run(() => _ctx.Shows!.RevalidateAsync(opened, _life.Token));
+                    _follow?.Opened(opened);
                 });
             }
             catch (OperationCanceledException) { }
@@ -352,47 +353,8 @@ namespace Baird.NewUi.Screens
             }
         }
 
-        /// <summary>
-        /// Names kept for a season of this title: filled in from the store (no network). Availability refreshed: asked again (the shared
-        /// answer was dropped), at most one ask at a time, and one more after it when more news arrived meanwhile.
-        /// </summary>
-        private void OnShowChanged(string key, Adapters.ShowData.ShowChange change)
-        {
-            if (_life.IsCancellationRequested || _shows == null || key != _title.Key || _details == null) return;
-            if (change == Adapters.ShowData.ShowChange.Names)
-            {
-                var filled = _shows.WithKeptNames(_details);
-                if (!ReferenceEquals(filled, _details)) Apply(filled);
-                return;
-            }
-            Reload();
-        }
-
         /// <summary>How many times this page asked again after news of its title (tests).</summary>
-        public int Reloads { get; private set; }
-
-        private void Reload()
-        {
-            if (_reloading) { _reloadAgain = true; return; }
-            _reloading = true;
-            Reloads++;
-            Loaded = ReloadAsync();
-        }
-
-        private async Task ReloadAsync()
-        {
-            try { await LoadAsync(); }
-            finally
-            {
-                OnUi(() =>
-                {
-                    _reloading = false;
-                    if (!_reloadAgain || _life.IsCancellationRequested) return;
-                    _reloadAgain = false;
-                    Reload();
-                });
-            }
-        }
+        public int Reloads => _follow?.Reloads ?? 0;
 
         private void Retry()
         {
@@ -434,18 +396,8 @@ namespace Baird.NewUi.Screens
             KeepPolling();
         }
 
-        /// <summary>
-        /// While what's on screen is downloading, read it again in <see cref="Poll"/>. Armed after every load, whether its answer was shown,
-        /// dropped as older than what's on screen, or never came: a refresh that learnt nothing must not stop the ones after it.
-        /// </summary>
-        private void KeepPolling()
-        {
-            _poll?.Dispose();
-            _poll = null;
-            if (_details is not { } d || _life.IsCancellationRequested) return;
-            var downloading = d.Seasons.Any(s => s.State == SeasonState.Requested || s.Episodes.Any(e => e.State == EpisodeState.Requested)) || d.FilmState == SeasonState.Requested;
-            if (downloading) _poll = _ctx.Timers.After(Poll, () => { Loaded = LoadAsync(fresh: true); });
-        }
+        /// <summary>Whatever is on screen now (after every load, shown or not): while it's downloading, it's read again (<see cref="Adapters.ShowFollower.Shown"/>).</summary>
+        private void KeepPolling() { if (!_life.IsCancellationRequested) _follow?.Shown(_details); }
 
         // ------------------------------------------------------------------ building
         /// <param name="keepLit">Keep the highlight on the same button, tab, episode or card wherever the rebuild puts it (false when
@@ -583,15 +535,23 @@ namespace Baird.NewUi.Screens
 
         /// <summary>
         /// A recommendation as shown inside a provider: Seerr's "not in your library" ("get") isn't "not on Disney+", and nothing is
-        /// requested inside a provider, so it carries no Request badge there. Outside a provider it's unchanged.
+        /// requested inside a provider, so it carries no library badge there (Request, Requested, Partly available). Outside a
+        /// provider it's unchanged.
         /// </summary>
-        private HomeCard Inside(HomeCard c) => _provider != null && c.Badge == "get" ? c with { Badge = null } : c;
+        private HomeCard Inside(HomeCard c) => _provider != null && c.Badge is "get" or "requested" or "partial" ? c with { Badge = null } : c;
 
         /// <summary>OK on a recommendation: its page, inside the same provider when this page is in one.</summary>
         private void OpenMore(HomeCard c)
         {
             if (_provider == null || _ctx.Shows == null) { _ctx.Activate(c); return; }
             _ctx.OpenShow(Adapters.ShowData.FromCard(c) with { PreferService = _title.PreferService });
+        }
+
+        /// <summary>A title learnt of: its More like this card is drawn again from what's known (<see cref="LearntTiles"/>).</summary>
+        private void Relearn(string? key)
+        {
+            for (var i = 0; i < _moreCards.Count && i < _moreEls.Count; i++)
+                if (LearntTiles.Shows(_moreCards[i], key)) _moreEls[i].Update(Inside(LearntTiles.Shown(_ctx, _moreCards[i])));
         }
 
         /// <summary>The More like this cards, made once for the answer (a rebuild of the page keeps them).</summary>
@@ -601,7 +561,7 @@ namespace Baird.NewUi.Screens
             if (ReferenceEquals(_moreShown, _moreCards)) return;
             _moreShown = _moreCards;
             _moreTrack.Children.Clear();
-            _moreEls = _moreCards.Select(c => new Card(Inside(c), CardShape.Poster)).ToList();
+            _moreEls = _moreCards.Select(c => new Card(Inside(LearntTiles.Shown(_ctx, c)), CardShape.Poster)).ToList();
             foreach (var c in _moreEls) _moreTrack.Children.Add(c);
         }
 
@@ -645,50 +605,20 @@ namespace Baird.NewUi.Screens
         private HomeCard EpisodeCard(Episode e)
         {
             var card = Adapters.ShowActions.EpisodeCard(_details!, e);
-            if (_provider == null) return card;
-            // Inside a provider, nothing is requested or downloaded: no badge says so.
-            if (card.Badge is { } b && (b == "requested" || b.StartsWith("dl:", StringComparison.Ordinal))) card = card with { Badge = null };
-            // An episode the provider hasn't got plays from elsewhere: its card says where, so it never plays from there unannounced.
-            return SourceNote(e.Source?.Service, _provider) is { } note
-                ? card with { Sublabel = card.Sublabel is { Length: > 0 } sub ? $"{note}  ·  {sub}" : note }
-                : card;
+            return _provider == null ? card : Adapters.ProviderActions.EpisodeCard(card, e, _provider);
         }
 
         /// <summary>Where something plays inside a provider when it isn't the provider's own: <see cref="Adapters.ShowActions.SourceNote"/>.</summary>
         public static string? SourceNote(string? service, Provider? provider) => Adapters.ShowActions.SourceNote(service, provider);
 
-        /// <summary>
-        /// A season as this page shows it: inside a provider nothing is requested or downloading, so such a season reads as not
-        /// streaming ("Not streaming", never "Downloading 40%" or "Requested"). Otherwise the season as it is.
-        /// </summary>
-        private Season Shown(Season s) => _provider != null ? NotOnItsWay(s) : s;
+        /// <summary>A season as this page shows it: inside a provider, as <see cref="Adapters.ProviderActions.Shown"/> has it.</summary>
+        private Season Shown(Season s) => _provider != null ? Adapters.ProviderActions.Shown(s) : s;
 
-        private static Season NotOnItsWay(Season s) => s.State == SeasonState.Requested ? s with { State = SeasonState.Missing, Download = null } : s;
+        /// <summary>The line under the title inside a provider (<see cref="Adapters.ProviderActions.Summary"/>).</summary>
+        public static string ProviderSummary(ShowDetails d, Provider p) => Adapters.ProviderActions.Summary(d, p);
 
-        /// <summary>
-        /// The line under the title inside a provider: where it streams, never library or download status ("Requested",
-        /// "In your library", "3 downloading", "to request"). Nothing streaming: "Not on Netflix right now".
-        /// </summary>
-        public static string ProviderSummary(ShowDetails d, Provider p)
-        {
-            var t = d.Title;
-            if (d.CheckingLibrary && (t.Sources.Count == 0 || t.Kind == TitleKind.Series)) return ShowDetails.Checking;
-            var none = $"Not on {p.Name} right now";
-            if (t.Kind != TitleKind.Series || d.Seasons.Count == 0) return t.Sources.Count > 0 ? t.Where : none;
-            return ShowDetails.SeriesSummary(d.Seasons.Select(NotOnItsWay).ToList(), "not streaming", none);
-        }
-
-        /// <summary>Seerr can take a request for this title from this page (never inside a provider).</summary>
-        private bool CanRequest => _provider == null && _ctx.Shows?.CanRequest == true && _title.Seerr != null;
-
-        /// <summary>
-        /// A play button's label inside a provider: as it is when it plays the provider's copy (or there is no provider), else where it
-        /// plays ("Play from your library", "Resume on BBC iPlayer").
-        /// </summary>
-        public static string PlayLabel(string label, string? bestService, Provider? provider) =>
-            provider == null || bestService == null || bestService == provider.Service ? label
-            : bestService == "Jellyfin" ? $"{label} from your library"
-            : $"{label} on {bestService}";
+        /// <summary>Seerr can take a request for this title from this page.</summary>
+        private bool CanRequest => _ctx.Shows?.CanRequest == true && _title.Seerr != null;
 
         /// <summary>The show's buttons (<see cref="Adapters.ShowActions"/> decides them) with what each does on the TV.</summary>
         private List<ButtonDef> Buttons()
@@ -699,26 +629,8 @@ namespace Baird.NewUi.Screens
             var canRequest = CanRequest && t.Seerr != null;
             var inWatchlist = t.Best != null && _ctx.Shows != null ? _ctx.Shows.InWatchlist(t) : (bool?)null;
             var actions = Adapters.ShowActions.For(d, Checking, canRequest, inWatchlist, _ctx.Deleter, _onTv, _ctx.Now(), FilmAbout?.TrailerKey);
-            if (_provider != null) actions = Inside(actions, t, _provider);
+            if (_provider != null) actions = Adapters.ProviderActions.Inside(actions, t, _provider, canRequest && !Checking && Adapters.ShowActions.Requestable(d));
             return actions.Select(a => Button(a, d, inWatchlist == true) with { Kind = a.Kind }).ToList();
-        }
-
-        /// <summary>
-        /// The buttons inside a provider: a play button says where it plays when that isn't the provider; nothing requested, downloading
-        /// or waiting in the library is offered, nor deleting or discarding anything; and when nothing can play, the first button says it isn't on the provider (before a Trailer, as outside).
-        /// </summary>
-        private static List<Adapters.TitleAction> Inside(IReadOnlyList<Adapters.TitleAction> actions, CatalogueTitle t, Provider p)
-        {
-            var list = actions
-                .Where(a => a.Kind is not (Adapters.TitleActionKind.Requested or Adapters.TitleActionKind.InLibrary or Adapters.TitleActionKind.Discard
-                    or Adapters.TitleActionKind.Delete or Adapters.TitleActionKind.NotAvailable))
-                .Select(a => a.Kind == Adapters.TitleActionKind.Play
-                    ? a with { Label = PlayLabel(a.Label, a.Episode?.Source?.Service ?? a.Card?.Source ?? t.Best?.Service, p) }
-                    : a)
-                .ToList();
-            if (!list.Any(a => a.Kind is Adapters.TitleActionKind.Play or Adapters.TitleActionKind.Checking))
-                list.Insert(0, new(Adapters.TitleActionKind.NotAvailable, $"Not on {p.Name} right now", list.Count == 0)); // first, as "Not available" is outside
-            return list;
         }
 
         private ButtonDef Button(Adapters.TitleAction a, ShowDetails d, bool inWatchlist)
@@ -736,7 +648,7 @@ namespace Baird.NewUi.Screens
                     _ctx.Toast($"{ShowDetails.Label(downloading.Select(s => s.Number))} of {t.Name} {(downloading.Count == 1 ? "is" : "are")} on the way. New episodes appear in Up next when they're ready.");
                 }),
                 Adapters.TitleActionKind.Requested => new(a.Label, Icon.Get, a.Primary,
-                    () => _ctx.Toast(d.FilmDownload is { } p ? $"{t.Name} is downloading ({p * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")),
+                    () => _ctx.Toast(d.Download is { } p ? $"{t.Name} is downloading ({p * 100:0}%). It appears in Up next when it's ready." : $"{t.Name} is requested. It appears in Up next when it's ready.")),
                 Adapters.TitleActionKind.RequestSeasons => new(a.Label, Icon.Get, a.Primary, () => OpenRequest(null, null)),
                 Adapters.TitleActionKind.Trailer => new(a.Label, Icon.Play, a.Primary, () => _ctx.PlayItem(a.Card!)),
                 Adapters.TitleActionKind.InLibrary => new(a.Label, Icon.Check, a.Primary, () => _ctx.Toast($"Seerr says {t.Name} is in your library, but Baird can't find it to play yet.")),
@@ -763,31 +675,38 @@ namespace Baird.NewUi.Screens
         /// <summary>The Request… sheet, scoped to a season (and an episode) when opened from one.</summary>
         public void OpenRequest(int? season, int? episode)
         {
-            var d = _details;
-            if (d == null || _ctx.Shows == null) return;
+            if (_details is { } d && _ctx.Shows != null) OpenRequestSheet(_ctx, d, season, episode, Request);
+        }
+
+        /// <summary>
+        /// The Request… sheet for a title (from its page, or a tile's options inside a provider): the film, or its missing seasons (the
+        /// one asked about first). <paramref name="request"/> sends what was chosen (null seasons: the film).
+        /// </summary>
+        public static void OpenRequestSheet(NewUiContext ctx, ShowDetails d, int? season, int? episode, Action<IReadOnlyList<int>?> request)
+        {
             var t = d.Title;
             var choices = new List<Choice>();
             if (t.Kind != TitleKind.Series)
-                choices.Add(new($"Request {t.Name}", "Downloads to Jellyfin", () => Request(null)));
+                choices.Add(new($"Request {t.Name}", "Downloads to Jellyfin", () => request(null)));
             else
             {
                 var missing = d.MissingSeasons.ToList();
                 var s = season is { } n ? d.Seasons.FirstOrDefault(x => x.Number == n) : null;
                 if (s is { State: SeasonState.Partial } && episode != null)
                 {
-                    _ctx.Toast($"Season {s.Number} is partly in your library. Seerr can't request the rest of a season it already has part of.");
+                    ctx.Toast($"Season {s.Number} is partly in your library. Seerr can't request the rest of a season it already has part of.");
                     return;
                 }
                 if (s is { State: SeasonState.Missing })
                     choices.Add(episode is { } e
-                        ? new($"Season {s.Number}, for episode {e}", $"Seerr requests whole seasons: all {s.EpisodeCount} episodes", () => Request(new[] { s.Number }))
-                        : new($"Season {s.Number}", $"{s.EpisodeCount} episodes", () => Request(new[] { s.Number })));
-                if (missing.Count > 1) choices.Add(new("All missing seasons", ShowDetails.Label(missing), () => Request(missing)));
+                        ? new($"Season {s.Number}, for episode {e}", $"Seerr requests whole seasons: all {s.EpisodeCount} episodes", () => request(new[] { s.Number }))
+                        : new($"Season {s.Number}", $"{s.EpisodeCount} episodes", () => request(new[] { s.Number })));
+                if (missing.Count > 1) choices.Add(new("All missing seasons", ShowDetails.Label(missing), () => request(missing)));
                 foreach (var m in missing.Where(m => m != s?.Number))
-                    choices.Add(new($"Season {m}", $"{d.Seasons.First(x => x.Number == m).EpisodeCount} episodes", () => Request(new[] { m })));
+                    choices.Add(new($"Season {m}", $"{d.Seasons.First(x => x.Number == m).EpisodeCount} episodes", () => request(new[] { m })));
             }
-            if (choices.Count == 0) { _ctx.Toast("Nothing left to request: every season is in the library or on its way."); return; }
-            _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Request {t.Name}", "Seerr downloads it to Jellyfin, then it appears in Up next", choices)));
+            if (choices.Count == 0) { ctx.Toast("Nothing left to request: every season is in the library or on its way."); return; }
+            ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Request {t.Name}", "Seerr downloads it to Jellyfin, then it appears in Up next", choices)));
         }
 
         private async void Request(IReadOnlyList<int>? seasons)
@@ -962,8 +881,11 @@ namespace Baird.NewUi.Screens
         {
             var choices = Adapters.ShowActions.PlayFrom(t, _provider)
                 .Select(e => new Choice(e.Label, e.Hint, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, e.Source)))).ToList();
-            if (t.Sources[0].Resume > TimeSpan.Zero)
-                choices.Add(new("Play from the start", null, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, t.Sources[0]) with { Resume = TimeSpan.Zero })));
+            if (t.Best is { Resume.Ticks: > 0 } best)
+                choices.Add(new("Play from the start", null, () => _ctx.Activate(Adapters.ShowActions.FilmCard(t, best) with { Resume = TimeSpan.Zero })));
+            // Inside a provider a request is the alternative to playing it, as on the page's buttons.
+            if (_provider != null && _buttons.Any(b => b.Kind == Adapters.TitleActionKind.RequestSeasons))
+                choices.Add(new("Request…", "Seerr downloads it to Jellyfin", () => OpenRequest(null, null)));
             choices.Add(new("More\u2026", null, () => _ctx.Nav.OpenOverlay(new OverlayRef("itemactions", Adapters.CatalogueSearch.CardOf(t)))));
             _ctx.Nav.OpenOverlay(new OverlayRef("choices", new ChoiceList($"Play {t.Name} from\u2026", null, choices)));
         }
@@ -1013,9 +935,8 @@ namespace Baird.NewUi.Screens
         private readonly Action _onLibraryChanged;
         public void Destroy()
         {
-            _life.Cancel(); _poll?.Dispose(); _rejoin?.Dispose(); _ctx.LibraryChanged -= _onLibraryChanged;
+            _life.Cancel(); _follow?.Dispose(); _rejoin?.Dispose(); _ctx.LibraryChanged -= _onLibraryChanged;
             AskExtras(settled: true); // an ask already made settles as it ends (cancelled); one never made won't be
-            if (_shows != null && _onChanged != null) _shows.Changed -= _onChanged;
         }
     }
 

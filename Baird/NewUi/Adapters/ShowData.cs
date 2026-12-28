@@ -93,6 +93,7 @@ namespace Baird.NewUi.Adapters
         private sealed class Entry
         {
             public Task<ShowDetails> Task = null!;
+            public bool DiscoverAlternatives;
             public readonly CancellationTokenSource Cts = new();
             public ShowDetails? Latest;
             public long Seq;                              // reports so far: Latest is report Seq (0 = the kept record, or nothing)
@@ -110,6 +111,11 @@ namespace Baird.NewUi.Adapters
             Availability,
             /// <summary>Episode names were kept for a season that had only placeholders: re-fill from the store (<see cref="WithKeptNames"/>), no network.</summary>
             Names,
+            /// <summary>
+            /// A provider said whether it carries the title (a page's own search, or the warming's): tiles showing it are drawn again from
+            /// <see cref="Known(HomeCard)"/>. A page needs nothing: its own answer already used it, and the warming's refresh says Availability.
+            /// </summary>
+            Found,
         }
 
         /// <summary>
@@ -117,6 +123,36 @@ namespace Baird.NewUi.Adapters
         /// keeping names. Never by a page's own <see cref="DetailsAsync"/>, so a page that re-asks on it never loops.
         /// </summary>
         public event Action<string, ShowChange>? Changed;
+
+        /// <summary>
+        /// The title as what's been learnt of it says, with no network, as its page starts from: the copies other providers were found to
+        /// carry (stale or not, <see cref="WithFound"/>) and Seerr's latest status. So a tile for a film found on Netflix stops saying
+        /// "Request" once its page says "Play on Netflix", and its hold menu agrees.
+        /// </summary>
+        public CatalogueTitle Known(CatalogueTitle title)
+        {
+            var t = WithFound(title, fresh: false, searchUnknown: false).Title;
+            if (t.Seerr is { } r && _statusCache.TryGet($"{r.MediaType}:{r.TmdbId}", out var status, out _) && status != null && status.Status != r.Status)
+                t = t with { Seerr = r with { Status = status.Status } };
+            return t;
+        }
+
+        /// <summary>
+        /// A film's or series' card drawn from <see cref="Known(CatalogueTitle)"/>: its title, and its pill made again from it. The same
+        /// card when nothing more is known. Only drawing uses this: a card handed back to a list is the one it gave, so what's learnt is
+        /// read afresh each time and never sticks (a title Netflix drops goes back to "Request").
+        /// </summary>
+        public HomeCard Known(HomeCard card)
+        {
+            if (card.Kind is not (CardKind.Film or CardKind.Series)) return card;
+            var t = FromCard(card);
+            var known = Known(t);
+            if (ReferenceEquals(known, t)) return card;
+            // Only a pill that says where the title stands is made again: one about something else (a download's, "playing", the next
+            // episode's) is the card's own, and a card wearing none (in the library, or inside a provider's space, where nothing does) gains none.
+            var badge = card.Badge != null && card.Badge == CatalogueSearch.BadgeOf(t.Availability) ? CatalogueSearch.BadgeOf(known.Availability) : card.Badge;
+            return card with { Title = known, Badge = badge };
+        }
 
         internal void RaiseChanged(string key, ShowChange change)
         {
@@ -240,10 +276,14 @@ namespace Baird.NewUi.Adapters
         /// known, never an error: the record itself (still checking) when nothing live was reported.
         /// </summary>
         public async Task<ShowDetails> DetailsAsync(CatalogueTitle title, Action<ShowDetails>? progress = null, CancellationToken ct = default, bool fresh = false) =>
-            (await DetailsCoreAsync(title, progress, ct, fresh).ConfigureAwait(false)).Details;
+            (await DetailsCoreAsync(title, progress, ct, fresh, discover: true).ConfigureAwait(false)).Details;
+
+        // A background card must not drive other providers' browsers outside their warming lane.
+        internal async Task<ShowDetails> PrefetchAsync(CatalogueTitle title, CancellationToken ct) =>
+            (await DetailsCoreAsync(title, null, ct, false).ConfigureAwait(false)).Details;
 
         /// <summary><see cref="DetailsAsync"/>, and whether every piece answered (false: a timeout, a failure, or the budget ran out).</summary>
-        private async Task<(ShowDetails Details, bool Sure)> DetailsCoreAsync(CatalogueTitle title, Action<ShowDetails>? progress, CancellationToken ct, bool fresh)
+        private async Task<(ShowDetails Details, bool Sure)> DetailsCoreAsync(CatalogueTitle title, Action<ShowDetails>? progress, CancellationToken ct, bool fresh, bool discover = false)
         {
             var stored = Kept(title);
             var fromStore = stored == null ? null : FromStore(title, stored, _clock());
@@ -255,7 +295,7 @@ namespace Baird.NewUi.Adapters
             long latestSeq;
             lock (_cache)
             {
-                e = Join(title, fresh, stored, renew: fresh);
+                e = Join(title, fresh, stored, renew: fresh, discover: discover);
                 if (!fresh && fromStore != null && e.Latest == null && !e.Task.IsCompleted) e.Latest = fromStore;
                 e.Waiters++;
                 if (deliver != null) e.Progress += deliver;
@@ -422,14 +462,16 @@ namespace Baird.NewUi.Adapters
         private static IReadOnlyList<string> Stills(StoredSeason s) => s.Episodes.Select(e => e.ImageUrl).OfType<string>().Where(u => u.Length > 0).ToList();
 
         /// <summary>The title's entry, started when there's none (or it failed) or <paramref name="renew"/> asks. Caller holds the lock.</summary>
-        private Entry Join(CatalogueTitle title, bool fresh, StoredShow? stored, bool renew)
+        private Entry Join(CatalogueTitle title, bool fresh, StoredShow? stored, bool renew, bool discover = false)
         {
             var now = DateTimeOffset.UtcNow;
             foreach (var k in _cache.Where(x => x.Value.Task.IsCompleted && now - x.Value.At > Keep).Select(x => x.Key).ToList()) _cache.Remove(k);
             // A compute that failed somewhere is not shared once done (as a failed availability answer isn't cached): the next ask tries again.
             var key = CacheKey(title);
-            if (!renew && _cache.TryGetValue(key, out var e) && !e.Task.IsCanceled && !e.Task.IsFaulted && !(e.Task.IsCompleted && e.Outcome.Failed)) return e;
-            var entry = new Entry();
+            var alternatives = discover && title.Sources.Count > 0 && OtherProviders(title).Any();
+            if (!renew && _cache.TryGetValue(key, out var e) && (!alternatives || e.DiscoverAlternatives)
+                && !e.Task.IsCanceled && !e.Task.IsFaulted && !(e.Task.IsCompleted && e.Outcome.Failed)) return e;
+            var entry = new Entry { DiscoverAlternatives = alternatives };
             void Report(ShowDetails d)
             {
                 d = Fill(d, stored);
@@ -474,7 +516,7 @@ namespace Baird.NewUi.Adapters
         private async Task<ShowDetails> RunAsync(CatalogueTitle title, Action<ShowDetails> report, bool fresh, StoredShow? stored, Entry entry)
         {
             var outcome = entry.Outcome;
-            var d = Fill(await ComputeAsync(title, report, fresh, entry.Cts.Token, outcome).ConfigureAwait(false), stored);
+            var d = Fill(await ComputeAsync(title, report, fresh, entry.Cts.Token, outcome, discover: entry.DiscoverAlternatives).ConfigureAwait(false), stored);
             if (Warmer.OpeningSeason(d) is >= 0 and var open && !d.Seasons[open].Pending) lock (_opening) _opening[title.Key] = d.Seasons[open].Number; // the season to list first next time
             if (stored != null && outcome.Failed)
             {
@@ -577,14 +619,17 @@ namespace Baird.NewUi.Adapters
 
         public bool CanRequest => _seerr != null;
 
-        /// <summary>A title from a Home card (a provider's series or film, or a Seerr "tmdb:tv:7" card).</summary>
+        /// <summary>
+        /// A title from a Home card: the one it carries (every Seerr card carries one, with Seerr's status), else a provider's series or
+        /// film made from it. A bare Seerr "tmdb:tv:7" card says nothing of where it stands: unknown, never "in your library".
+        /// </summary>
         public static CatalogueTitle FromCard(HomeCard c)
         {
             if (c.Title != null) return c.Title;
             var kind = c.Kind switch { CardKind.Series => TitleKind.Series, CardKind.Episode => TitleKind.Episode, _ => TitleKind.Film };
             if (c.Source == "Seerr" && c.Id.Split(':') is ["tmdb", var type, var id] && int.TryParse(id, out var tmdb))
                 return new CatalogueTitle(c.Id, kind, c.Label, CatalogueSearch.YearOf(c.Sublabel), c.ImageUrl, c.Synopsis, Array.Empty<TitleSource>(),
-                    new SeerrRef(tmdb, type, c.Badge == "get" ? 1 : 5));
+                    new SeerrRef(tmdb, type, 1));
             return new CatalogueTitle($"{kind}:{c.Id}", kind, c.Label, null, c.ImageUrl, c.Synopsis,
                 new[] { new TitleSource(CatalogueSearch.ServiceOf(c.Source), c.Id, c.Via, c.StreamUrl, c.Resume, c.Progress) });
         }
@@ -619,8 +664,10 @@ namespace Baird.NewUi.Adapters
             if (last == null || d.Title.Seerr is not { } seerr) return null;
             var later = all.Skip(all.IndexOf(last) + 1).FirstOrDefault(e => e.State != EpisodeState.Available);
             if (later == null) return null;
-            return new HomeCard(CardKind.Series, $"tmdb:{seerr.MediaType}:{seerr.TmdbId}", d.Title.Name, $"Next: {later.Code}", d.Title.ImageUrl, null,
-                later.State == EpisodeState.Requested ? "requested" : "get", "Seerr", PlayVia.None, Synopsis: d.Title.Synopsis);
+            var key = $"tmdb:{seerr.MediaType}:{seerr.TmdbId}";
+            return new HomeCard(CardKind.Series, key, d.Title.Name, $"Next: {later.Code}", d.Title.ImageUrl, null,
+                later.State == EpisodeState.Requested ? "requested" : "get", "Seerr", PlayVia.None, Synopsis: d.Title.Synopsis,
+                Title: new CatalogueTitle(key, TitleKind.Series, d.Title.Name, d.Title.Year, d.Title.ImageUrl, d.Title.Synopsis, Array.Empty<TitleSource>(), seerr));
         }
 
         private static readonly Regex Number = new(@"\d+", RegexOptions.Compiled);
@@ -676,6 +723,7 @@ namespace Baird.NewUi.Adapters
             if (!(asked[0].Results.IsCompletedSuccessfully && asked[0].Results.Result is { } items)) return null;
             var found = SourcesFrom(items, t);
             _foundCache.Put(FoundKey(t, provider), found);
+            RaiseChanged(t.Key, ShowChange.Found);
             return found;
         }
 
@@ -774,35 +822,55 @@ namespace Baird.NewUi.Adapters
             return t.Kind == TitleKind.Series && t.Sources.Where(src => LaneOf(src.Service) == lane).Any(src => !Known(_seasonCache, KeyOf(src)));
         }
 
+        // A card from a provider or a partial search only establishes where we already found it.
+        // Never match a YouTube upload by name, or treat a live channel as an on-demand provider.
+        private IEnumerable<string> OtherProviders(CatalogueTitle title) =>
+            title.Kind == TitleKind.Episode || CatalogueSearch.OnYouTube(title) ? Array.Empty<string>() :
+            _data.Providers.Select(p => p.Name).Where(name => name != YouTubeService.SourceName && name != "TvHeadend"
+                && !title.Sources.Any(s => s.Service == name));
+
+        /// <summary>
+        /// The title with the copies other providers were found to carry, as kept (stale or not), and which providers' answers are stale
+        /// (to be refreshed behind) or missing (to be asked, unless <paramref name="searchUnknown"/> is false). <paramref name="fresh"/>:
+        /// nothing kept is used, every provider is missing. Nothing found: the title as it was (preferring its provider). A page starts from this, and a tile
+        /// is drawn from it (<see cref="Known(CatalogueTitle)"/>), so the two say the same.
+        /// </summary>
+        private (CatalogueTitle Title, List<string> Stale, List<string> Missing) WithFound(CatalogueTitle title, bool fresh, bool searchUnknown)
+        {
+            var t = title.Preferring();
+            List<string> stale = new(), missing = new();
+            var kept = t.Sources.ToList();
+            foreach (var name in OtherProviders(t))
+            {
+                if (!fresh && _foundCache.TryGet(FoundKey(t, name), out var f, out var old))
+                {
+                    kept.AddRange(f);
+                    if (old) stale.Add(name);
+                }
+                else if (searchUnknown) missing.Add(name);
+            }
+            if (kept.Count == t.Sources.Count) return (t, stale, missing);
+            return ((t with { Sources = kept.DistinctBy(x => x.ItemId).OrderBy(x => CatalogueSearch.ServiceRank(x.Service)).ToList() }).Preferring(), stale, missing);
+        }
+
         /// <param name="searchUnknown">False (a recheck): providers with no kept answer for the title are not searched now.</param>
-        private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null, bool searchUnknown = true)
+        private async Task<ShowDetails> ComputeAsync(CatalogueTitle title, Action<ShowDetails>? progress, bool fresh, CancellationToken ct, Outcome? outcome = null, bool searchUnknown = true, bool discover = true)
         {
             // Opened inside a provider: its sources first, here and again whenever sources are added, so Best, the season each source
             // wins (LibrarySeasonsAsync: the first source wins) and Merge's service all follow the provider.
             var t = title.Preferring();
-            var searching = t.Sources.Count == 0 && t.Kind != TitleKind.Episode;
-            // What the warming (or an earlier page) found is used at once, stale or not (a stale answer is refreshed in the background);
-            // only a lane never searched is searched now, so a page doesn't wait on the browser's providers when they were asked already.
+            var searching = t.Sources.Count == 0 || discover;
             var missing = new List<string>();
             if (searching)
             {
-                var kept = new List<TitleSource>();
-                // Never YouTube: an upload under the same name is no evidence the title is there (CatalogueSearch.OnYouTube).
-                foreach (var name in _data.Providers.Select(p => p.Name).Where(n => n != YouTubeService.SourceName))
+                var (withFound, stale, unknown) = WithFound(t, fresh, searchUnknown);
+                foreach (var name in stale)
                 {
-                    var key = FoundKey(t, name);
-                    if (!fresh && _foundCache.TryGet(key, out var f, out var stale))
-                    {
-                        kept.AddRange(f);
-                        if (stale)
-                        {
-                            var owner = t; var provider = name;
-                            Refresh(key, async c => { if (await AskProviderAsync(owner, provider, c).ConfigureAwait(false) is not null) RaiseChanged(owner.Key, ShowChange.Availability); });
-                        }
-                    }
-                    else if (searchUnknown) missing.Add(name);
+                    var owner = t; var provider = name;
+                    Refresh(FoundKey(t, name), async c => { if (await AskProviderAsync(owner, provider, c).ConfigureAwait(false) is not null) RaiseChanged(owner.Key, ShowChange.Availability); });
                 }
-                if (kept.Count > 0) t = (t with { Sources = kept.DistinctBy(x => x.ItemId).OrderBy(x => CatalogueSearch.ServiceRank(x.Service)).ToList() }).Preferring();
+                t = withFound;
+                missing = unknown;
             }
             var sources = missing.Count > 0
                 ? _search.SearchSources(t.Name, ct, missing.Contains)
@@ -841,9 +909,14 @@ namespace Baird.NewUi.Adapters
                 progress?.Invoke(details);
             }
             // Each provider that answered is kept for the next page (and the warming), where "none" is an answer too.
+            var learnt = false;
             foreach (var x in searched)
                 if (x.Results.IsCompletedSuccessfully && x.Results.Result is { } answered)
+                {
                     _foundCache.Put(FoundKey(t, x.Source), SourcesFrom(answered, t));
+                    learnt = true;
+                }
+            if (learnt) RaiseChanged(t.Key, ShowChange.Found);
             return details;
         }
 
@@ -863,12 +936,18 @@ namespace Baird.NewUi.Adapters
         {
             if (t.Kind != TitleKind.Series)
             {
-                var film = t.Sources.Count > 0 || status?.Status == 5 ? SeasonState.Available
-                    : status?.Status is 2 or 3 or 4 ? SeasonState.Requested : SeasonState.Missing;
+                // Where the film stands is its title's own (CatalogueTitle.Availability), as its tile's pill says it.
+                var film = t.Availability switch
+                {
+                    Availability.Play or Availability.Library => SeasonState.Available,
+                    Availability.Partial => SeasonState.Partial,
+                    Availability.Requested => SeasonState.Requested,
+                    _ => SeasonState.Missing,
+                };
                 return new ShowDetails(t, Array.Empty<Season>(), film, status?.Progress(), checking);
             }
             var library = asked != null ? await asked.ConfigureAwait(false) : await LibrarySeasonsAsync(t, ct, fresh, outcome).ConfigureAwait(false);
-            var details = new ShowDetails(t, Merge(library, status, t.Best?.Service, seasonDetails, _clock()), CheckingLibrary: checking);
+            var details = new ShowDetails(t, Merge(library, status, t.Best?.Service, seasonDetails, _clock(), listed: outcome is not { Failed: true }), Download: status?.Progress(), CheckingLibrary: checking);
             // Seerr names the episodes the library lacks: ask for the season the page opens on (bounded, so a hung Seerr can't stall it).
             var i = Warmer.OpeningSeason(details);
             if (i < 0 || _seerr == null || t.Seerr == null) return details;
@@ -883,7 +962,7 @@ namespace Baird.NewUi.Adapters
                 season = answer.Value;
                 if (season != null) seasonDetails[number] = season;
             }
-            return season == null ? details : details with { Seasons = Merge(library, status, t.Best?.Service, seasonDetails, _clock()) };
+            return season == null ? details : details with { Seasons = Merge(library, status, t.Best?.Service, seasonDetails, _clock(), listed: outcome is not { Failed: true }) };
         }
 
         private async Task<JellyseerrMediaStatus?> StatusAsync(CatalogueTitle t, bool fresh, CancellationToken ct, Outcome? outcome)
@@ -898,7 +977,9 @@ namespace Baird.NewUi.Adapters
         }
 
         /// <param name="Pending">The season's folder is known, its episodes are not listed yet (see <see cref="Season.Pending"/>).</param>
-        public sealed record LibrarySeason(int Number, string Label, IReadOnlyList<MediaItemViewModel> Episodes, string? Service = null, string? MoreId = null, bool Pending = false);
+        /// <param name="Elsewhere">The same season from the title's other copies, which lost to this one: read only for what was watched there.</param>
+        public sealed record LibrarySeason(int Number, string Label, IReadOnlyList<MediaItemViewModel> Episodes, string? Service = null, string? MoreId = null, bool Pending = false,
+            IReadOnlyList<LibrarySeason>? Elsewhere = null);
 
         /// <summary>
         /// The show's seasons in the library, across its sources (the best source wins a season both have): each source's
@@ -930,7 +1011,8 @@ namespace Baird.NewUi.Adapters
                 {
                     var at = seasons.FindIndex(x => x.Number == s.Number);
                     if (at < 0) seasons.Add(s);
-                    else if (seasons[at].Pending && !s.Pending) seasons[at] = s; // another source's real listing beats a "–"
+                    else if (seasons[at].Pending && !s.Pending) seasons[at] = s with { Elsewhere = seasons[at].Elsewhere }; // another source's real listing beats a "–"
+                    else if (!s.Pending) seasons[at] = seasons[at] with { Elsewhere = (seasons[at].Elsewhere ?? Array.Empty<LibrarySeason>()).Append(s).ToList() };
                 }
             return seasons.OrderBy(s => s.Number == 0 ? int.MaxValue : s.Number).ToList();
         }
@@ -1162,13 +1244,49 @@ namespace Baird.NewUi.Adapters
         }
 
         /// <summary>
+        /// A season's listed episodes, numbered by the service's own episode numbers (Jellyfin's "S1 E3") when every episode has one: a
+        /// listing that lacks the first episode, or is in another order, would otherwise be numbered by position, and "episode 3" here
+        /// would be another episode than the one Continue watching calls S1 E3.
+        /// </summary>
+        private static List<Episode> Numbered(LibrarySeason lib, int n, DateTimeOffset at)
+        {
+            var real = lib.Episodes.Select(RealNumberOf).ToList();
+            if (lib.Episodes.Count > 0 && real.All(x => x != null) && real.Distinct().Count() == real.Count)
+                return lib.Episodes.Zip(real, (m, r) => (m, r: r!.Value)).OrderBy(x => x.r).Select(x => EpisodeOf(x.m, n, x.r, at)).ToList();
+            return lib.Episodes.Select((m, i) => EpisodeOf(m, n, i + 1, at)).ToList();
+        }
+
+        /// <summary>
+        /// Each episode as the copy of it watched most recently says (watched or not, when, and where to resume), still played from this
+        /// season's own copy: an episode watched half-way on iPlayer resumes there from Jellyfin, and one finished on Netflix is watched here.
+        /// </summary>
+        private static IEnumerable<Episode> WatchedElsewhere(List<Episode> eps, IReadOnlyList<LibrarySeason>? elsewhere, int n, DateTimeOffset at)
+        {
+            if (elsewhere is not { Count: > 0 }) return eps;
+            var copies = elsewhere.SelectMany(o => Numbered(o, n, at)).Where(e => e.LastWatched != null).ToLookup(e => e.Number);
+            return eps.Select(e =>
+            {
+                var latest = copies[e.Number].Where(c => c.LastWatched > (e.LastWatched ?? DateTime.MinValue)).OrderByDescending(c => c.LastWatched).FirstOrDefault();
+                if (latest == null) return e;
+                return e with
+                {
+                    Watched = latest.Watched,
+                    LastWatched = latest.LastWatched,
+                    Source = e.Source is { } s ? s with { Resume = latest.Source?.Resume ?? TimeSpan.Zero, Progress = latest.Source?.Progress, LastWatched = latest.LastWatched } : null,
+                };
+            });
+        }
+
+        /// <summary>
         /// Library seasons merged with Seerr's: a season you have (all of it, or <c>n of m</c>), one requested (with its
         /// download percentage), or one you can request. Episodes Seerr counts beyond those in the library are listed as
         /// missing or downloading.
         /// </summary>
         /// <param name="now">What a YouTube video's age is reckoned from (the page's clock; now when not given).</param>
+        /// <param name="listed">Every library source answered: a season Seerr calls available that none listed is then in your library with
+        /// nothing listed to play. When one didn't answer, it's not known (missing, under the page's "–").</param>
         public static IReadOnlyList<Season> Merge(IReadOnlyList<LibrarySeason> library, JellyseerrMediaStatus? status, string? service, IReadOnlyDictionary<int, JellyseerrSeasonDetails>? seasonDetails = null,
-            DateTimeOffset? now = null)
+            DateTimeOffset? now = null, bool listed = true)
         {
             var numbers = library.Select(s => s.Number).Concat(status?.Seasons.Select(s => s.Number) ?? Enumerable.Empty<int>())
                 .Distinct().OrderBy(n => n == 0 ? int.MaxValue : n).ToList();
@@ -1180,19 +1298,12 @@ namespace Baird.NewUi.Adapters
                 var seerr = status?.Seasons.FirstOrDefault(s => s.Number == n);
                 var seerrState = seerr?.Status ?? 1;
                 var onTheWay = seerrState is 2 or 3;
-                EpisodeState Pending(int ep) => onTheWay ? EpisodeState.Requested : EpisodeState.Missing;
+                // Seerr says it's in the library, but the library didn't list it (yet): it's there, not missing nor on its way.
+                var unlisted = listed && seerrState is 4 or 5 && lib is not { Episodes.Count: > 0 };
+                EpisodeState Pending(int ep) => onTheWay ? EpisodeState.Requested : unlisted ? EpisodeState.Available : EpisodeState.Missing;
                 double? Dl(int ep) => onTheWay ? status?.Progress(n, ep) ?? status?.Progress(n) : null;
                 var eps = new List<Episode>();
-                if (lib != null)
-                {
-                    // The service's own episode numbers (Jellyfin's "S1 E3") when every episode has one: a listing that lacks the first
-                    // episode, or is in another order, would otherwise be numbered by position, and "episode 3" here would be another
-                    // episode than the one Continue watching calls S1 E3.
-                    var real = lib.Episodes.Select(RealNumberOf).ToList();
-                    if (lib.Episodes.Count > 0 && real.All(x => x != null) && real.Distinct().Count() == real.Count)
-                        eps.AddRange(lib.Episodes.Zip(real, (m, r) => (m, r: r!.Value)).OrderBy(x => x.r).Select(x => EpisodeOf(x.m, n, x.r, at)));
-                    else eps.AddRange(lib.Episodes.Select((m, i) => EpisodeOf(m, n, i + 1, at)));
-                }
+                if (lib != null) eps.AddRange(WatchedElsewhere(Numbered(lib, n, at), lib.Elsewhere, n, at));
                 var count = seerr?.EpisodeCount ?? 0;
                 var named = seasonDetails != null && seasonDetails.TryGetValue(n, out var sd) ? sd.Episodes : null;
                 var have = eps.Select(x => x.Number).ToHashSet();
@@ -1215,9 +1326,9 @@ namespace Baird.NewUi.Adapters
                     seasons.Add(new Season(n, label, partial ? SeasonState.Partial : SeasonState.Available, lib.Service ?? service, eps,
                         count > 0 ? count : lib.Episodes.Count, lib.Episodes.Count, partial && onTheWay ? status?.Progress(n) : null, lib.MoreId));
                 }
-                else if (seerrState is 4 or 5)
-                    // Seerr says it's in the library, but the library didn't list it (yet): say so; nothing to request.
-                    seasons.Add(new Season(n, label, SeasonState.Requested, null, eps, count, 0, null));
+                else if (unlisted)
+                    // In the library by Seerr's word, with no copy listed to play: "In your library" (as a film), nothing to request.
+                    seasons.Add(new Season(n, label, SeasonState.Available, null, eps, count, 0, null));
                 else
                     seasons.Add(new Season(n, label, onTheWay ? SeasonState.Requested : SeasonState.Missing, null, eps, count, 0, onTheWay ? status?.Progress(n) : null));
             }
@@ -1249,14 +1360,19 @@ namespace Baird.NewUi.Adapters
             }
         }
 
-        /// <summary>Is the title (its best source) in the watchlist?</summary>
-        public bool InWatchlist(CatalogueTitle t) => t.Best is { } b && _data.IsOnWatchlist(b.ItemId);
+        /// <summary>Is the title in the watchlist: any of its copies, whichever was added (inside a provider its copy comes first, outside Jellyfin's).</summary>
+        public bool InWatchlist(CatalogueTitle t) => t.Sources.Any(s => _data.IsOnWatchlist(s.ItemId));
 
-        /// <summary>Add or remove the title (its best source) from the watchlist; returns whether it's now in it.</summary>
+        /// <summary>Takes every copy of the title off the watchlist when one is on it, else adds its best copy; returns whether it's now in it.</summary>
         public async Task<bool> ToggleWatchlistAsync(CatalogueTitle t)
         {
             if (t.Best is not { } b) return false;
-            if (_data.IsOnWatchlist(b.ItemId)) { await _data.RemoveFromWatchlistAsync(b.ItemId).ConfigureAwait(false); return false; }
+            var listed = t.Sources.Select(s => s.ItemId).Where(_data.IsOnWatchlist).Distinct().ToList();
+            if (listed.Count > 0)
+            {
+                foreach (var id in listed) await _data.RemoveFromWatchlistAsync(id).ConfigureAwait(false);
+                return false;
+            }
             var item = await _data.GetItemAsync(b.ItemId).ConfigureAwait(false);
             if (item == null) return false;
             await _data.AddToWatchlistAsync(item).ConfigureAwait(false);

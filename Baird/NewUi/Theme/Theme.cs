@@ -31,6 +31,13 @@ namespace Baird.NewUi.Theme
         public static readonly IBrush CardBack = new SolidColorBrush(Color.Parse("#1A1A1E"));
         /// <summary>Panels over video. There's no live blur of the picture (mpv/Chromium draw it), so glass is a tint.</summary>
         public static readonly IBrush Glass = new SolidColorBrush(Color.Parse("#E81C1C20"));
+        /// <summary>Home's backdrop when the lit tile has no picture (or it hasn't loaded): a deep blue, lightest top right, so Home never looks empty.</summary>
+        public static readonly IBrush HeroFill = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+            GradientStops = { new GradientStop(Color.Parse("#2C3A5C"), 0), new GradientStop(Color.Parse("#151B2B"), 0.6), new GradientStop(Color.Parse("#0B0E16"), 1) },
+        };
 
         public const double SafeX = 96, SafeTop = 64;
         /// <summary>The stage the interface is laid out on: 1920 × 1080 at 100%, larger when the interface size is smaller (the Viewbox

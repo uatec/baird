@@ -13,11 +13,11 @@ namespace Baird.Tests.NewUi
     {
         [Fact]
         public void Providers_are_in_the_agreed_order() =>
-            Assert.Equal(new[] { "netflix", "disney", "iplayer", "itvx", "channel4", "prime" }, Providers.All.Select(p => p.Key));
+            Assert.Equal(new[] { "netflix", "disney", "iplayer", "itvx", "channel4", "prime", "tubi" }, Providers.All.Select(p => p.Key));
 
         [Fact]
         public void Tmdb_ids_match_the_watch_providers() =>
-            Assert.Equal(new[] { 8, 337, 38, 41, 103, 9 }, Providers.All.Select(p => p.TmdbId));
+            Assert.Equal(new[] { 8, 337, 38, 41, 103, 9, Providers.NoTmdb }, Providers.All.Select(p => p.TmdbId));
 
         [Theory]
         [InlineData("Netflix", "netflix")]
@@ -25,6 +25,7 @@ namespace Baird.Tests.NewUi
         [InlineData("BBC iPlayer", "iplayer")]
         [InlineData("ITVX", "itvx")]
         [InlineData("Channel 4", "channel4")]
+        [InlineData("Tubi", "tubi")]
         [InlineData("Netflix: Stranger Things", "netflix")]
         public void ForSource_finds_the_provider(string source, string key) => Assert.Equal(key, Providers.ForSource(source)?.Key);
 

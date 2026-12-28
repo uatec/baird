@@ -63,8 +63,8 @@ namespace Baird.Tests.NewUi
             }
 
             public static string RefOf(JsonElement results, string title) =>
-                new[] { results.GetProperty("top") }.Where(e => e.ValueKind == JsonValueKind.Object)
-                    .Concat(results.GetProperty("titles").EnumerateArray())
+                results.GetProperty("onDemand").EnumerateArray()
+                    .Concat(results.GetProperty("youTube").EnumerateArray())
                     .First(e => e.GetProperty("title").GetString() == title).GetProperty("ref").GetString()!;
         }
 

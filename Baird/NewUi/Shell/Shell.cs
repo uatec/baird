@@ -32,7 +32,7 @@ namespace Baird.NewUi.Shell
     public sealed class Shell : Grid
     {
         public static readonly Place[] Tabs = { Place.Home, Place.LiveTv, Place.Search, Place.Settings };
-        private static readonly Dictionary<Place, string> TabLabels = new() { [Place.Home] = "Home", [Place.LiveTv] = "Live TV", [Place.Search] = "Search", [Place.Settings] = "Settings" };
+        private static readonly Dictionary<Place, string> TabLabels = new() { [Place.Home] = "Home", [Place.LiveTv] = "Guide", [Place.Search] = "Search", [Place.Settings] = "Settings" };
 
         private readonly ShellDeps _d;
         public Panel Stage { get; } = new() { Width = T.W, Height = T.H, ClipToBounds = true };

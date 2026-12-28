@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -21,10 +22,11 @@ namespace Baird.Services
         private readonly string _serverHostname;
         private readonly string _username;
         private readonly string _password; // Store for lazy auth
-        private string _accessToken = "";
+        private volatile string _accessToken = "";
         private string _userId = "";
-        private bool _authenticationAttempted = false;
-        private readonly string _deviceId;
+        private readonly SemaphoreSlim _authGate = new(1, 1);
+        internal bool Configured { get; }
+        private readonly string _clientHeader;
 
         public bool IsAuthenticated => !string.IsNullOrEmpty(_accessToken);
 
@@ -33,6 +35,9 @@ namespace Baird.Services
         public const string AccessTokenSecretName = "JELLYFIN_TOKEN";
 
         public JellyfinService(Microsoft.Extensions.Configuration.IConfiguration config)
+            : this(config, new DebugHttpHandler(), LoadOrCreateDeviceId()) { }
+
+        internal JellyfinService(Microsoft.Extensions.Configuration.IConfiguration config, HttpMessageHandler handler, string deviceId)
         {
             // Load configuration
             string serverUrl = config["JELLYFIN_URL"] ?? "http://localhost:8096";
@@ -41,32 +46,25 @@ namespace Baird.Services
 
             _serverUrl = serverUrl.TrimEnd('/');
             try { _serverHostname = new Uri(_serverUrl).Host; } catch { _serverHostname = "Jellyfin"; }
+            Configured = !string.IsNullOrWhiteSpace(config["JELLYFIN_USER"]) && config["JELLYFIN_PASS"] != null;
             _username = username;
             _password = password; // Store for lazy authentication
             SecretRedactor.Register("JELLYFIN_PASS", _password);
 
             // Generate a stable DeviceId so Jellyfin sees a single session rather than
             // creating orphaned sessions on every launch / auth call.
-            _deviceId = LoadOrCreateDeviceId();
+            _clientHeader = $"MediaBrowser Client=\"Baird Media Player\", Device=\"Baird Device\", DeviceId=\"{deviceId}\", Version=\"1.0.0\"";
 
             // 1. Setup Request Adapter with Debug Logging
             var authProvider = new AnonymousAuthenticationProvider();
 
             // Keep the debug handler for visibility
-            _httpClient = new HttpClient(new DebugHttpHandler());
+            _httpClient = new HttpClient(new AuthorizationHandler(this, handler));
             // Configure base address so relative URLs work
             _httpClient.BaseAddress = new Uri(_serverUrl + "/");
 
             _requestAdapter = new HttpClientRequestAdapter(authProvider, null, null, _httpClient);
             _requestAdapter.BaseUrl = _serverUrl;
-
-            // Set default client headers for Jellyfin (required for Auth)
-            var authHeader = $"MediaBrowser Client=\"Baird Media Player\", Device=\"Baird Device\", DeviceId=\"{_deviceId}\", Version=\"1.0.0\"";
-
-            // Note: HttpClient DefaultRequestHeaders are persistent.
-            // Jellyfin 12 rejects the legacy X-Emby-Authorization / X-Emby-Token headers
-            // (400 on login, 401 afterwards); the standard Authorization header works on all versions.
-            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", authHeader);
 
             Console.WriteLine($"[JellyfinService] JellyfinService configured for {SecretRedactor.Redact(_serverUrl)} (authentication will happen on first use)");
         }
@@ -80,25 +78,35 @@ namespace Baird.Services
         /// nothing, and the login is retried on a later call (at most every AuthRetryInterval)
         /// instead of Jellyfin staying empty until Baird restarts.
         /// </summary>
-        private async Task EnsureAuthenticatedAsync()
-        {
-            if (IsAuthenticated) return;
-            if (_authenticationAttempted && DateTime.UtcNow - _lastAuthFailure < AuthRetryInterval) return;
-            _authenticationAttempted = true;
+        private Task<bool> EnsureAuthenticatedAsync() => AuthenticateIfNeededAsync(false, CancellationToken.None);
 
+        internal async Task<string> SignInFromPhoneAsync(CancellationToken ct)
+        {
+            if (!Configured) return "unconfigured";
+            return await AuthenticateIfNeededAsync(true, ct) ? "signedIn" : "failed";
+        }
+
+        private async Task<bool> AuthenticateIfNeededAsync(bool renew, CancellationToken ct)
+        {
+            await _authGate.WaitAsync(ct);
             try
             {
-                await AuthenticateAsync(_username, _password);
+                if (!renew && IsAuthenticated) return true;
+                if (DateTime.UtcNow - _lastAuthFailure < AuthRetryInterval) return false;
+                await AuthenticateAsync(_username, _password, ct);
                 Console.WriteLine($"[JellyfinService] Jellyfin authenticated at {SecretRedactor.Redact(_serverUrl)}");
+                return true;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _lastAuthFailure = DateTime.UtcNow;
                 Console.WriteLine($"[JellyfinService] Jellyfin Authentication Failed (retrying after {AuthRetryInterval.TotalSeconds:0}s): {ex.Message}");
+                return false;
             }
+            finally { _authGate.Release(); }
         }
 
-        private async Task AuthenticateAsync(string username, string password)
+        private async Task AuthenticateAsync(string username, string password, CancellationToken ct)
         {
             Console.WriteLine("[JellyfinService] Authenticating via manual HTTP request...");
 
@@ -107,10 +115,11 @@ namespace Baird.Services
             var authBody = new AuthRequest { Username = username, Pw = password };
             var jsonBody = JsonSerializer.Serialize(authBody, AppJsonContext.Default.AuthRequest);
 
-            var request = new HttpRequestMessage(HttpMethod.Post, authUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Post, authUrl);
+            request.Headers.TryAddWithoutValidation("Authorization", _clientHeader); // Never send the expired token to login.
             request.Content = new StringContent(jsonBody, System.Text.Encoding.UTF8, "application/json");
 
-            var response = await _httpClient.SendAsync(request).ConfigureAwait(false);
+            using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
             var respContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -119,12 +128,11 @@ namespace Baird.Services
             using var doc = JsonDocument.Parse(respContent);
             var root = doc.RootElement;
 
-            if (root.TryGetProperty("AccessToken", out var tokenProp))
-            {
-                _accessToken = tokenProp.GetString() ?? "";
-                // Register immediately: the token is embedded in stream URLs (logs, media cache)
-                SecretRedactor.Register(AccessTokenSecretName, _accessToken);
-            }
+            if (!root.TryGetProperty("AccessToken", out var tokenProp) || string.IsNullOrEmpty(tokenProp.GetString()))
+                throw new InvalidOperationException("Jellyfin did not return an access token.");
+            _accessToken = tokenProp.GetString()!;
+            // Register immediately: the token is embedded in stream URLs (logs, media cache)
+            SecretRedactor.Register(AccessTokenSecretName, _accessToken);
 
             if (root.TryGetProperty("User", out var userProp) && userProp.TryGetProperty("Id", out var idProp))
             {
@@ -132,12 +140,22 @@ namespace Baird.Services
             }
 
             Console.WriteLine($"[JellyfinService] Auth Success. Token received: {!string.IsNullOrEmpty(_accessToken)} User: {_userId}");
+        }
 
-            // 3. Update Headers with Token
-            _httpClient.DefaultRequestHeaders.Remove("Authorization");
-            var authHeader = $"MediaBrowser Client=\"Baird Media Player\", Device=\"Baird Device\", DeviceId=\"{_deviceId}\", Version=\"1.0.0\"";
-            var authHeaderWithToken = $"{authHeader}, Token=\"{_accessToken}\"";
-            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", authHeaderWithToken);
+        // Set each request's token independently. A phone can renew the session while
+        // library reads are in flight, so shared default headers must stay immutable.
+        private sealed class AuthorizationHandler(JellyfinService service, HttpMessageHandler inner) : DelegatingHandler(inner)
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                if (!request.Headers.Contains("Authorization"))
+                {
+                    var token = service._accessToken;
+                    var header = token.Length == 0 ? service._clientHeader : $"{service._clientHeader}, Token=\"{token}\"";
+                    request.Headers.TryAddWithoutValidation("Authorization", header);
+                }
+                return base.SendAsync(request, ct);
+            }
         }
 
         // Every provider is asked about every id (e.g. a BBC pid like "m000vbrk"); Jellyfin answers

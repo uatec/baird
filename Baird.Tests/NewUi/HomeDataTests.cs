@@ -126,6 +126,50 @@ namespace Baird.Tests.NewUi
             Assert.DoesNotContain(cards, c => c.Id == "ep1");
         }
 
+        /// <summary>Severance S1 E1–E4 on Apple (skimmed), Slow Horses E1 on Jellyfin, and a film: each with its own history.</summary>
+        private static (HomeData Home, History History) Skimmed(params (string Id, int Minutes, bool Finished)[] watched)
+        {
+            MediaItemData Ep(string id, string show, int n, string source) =>
+                Item(id, $"Episode {n}", source: source, stream: $"http://stream/{id}") with { Details = $"S1:E{n}", SeriesId = $"{source}:{show}", SeriesName = show };
+            var items = new[]
+            {
+                Ep("sev1", "Severance", 1, "Apple"), Ep("sev2", "Severance", 2, "Apple"), Ep("sev3", "Severance", 3, "Apple"), Ep("sev4", "Severance", 4, "Apple"),
+                Ep("sh1", "Slow Horses", 1, "Jellyfin: x"), Item("film1", "Casper", stream: "http://stream/film1"),
+            };
+            var history = new History();
+            foreach (var (id, minutes, finished) in watched)
+                history.Items.Add(new HistoryItem { Id = id, LastPosition = TimeSpan.FromMinutes(finished ? 50 : 10), Duration = TimeSpan.FromMinutes(50), LastWatched = DateTime.Now.AddMinutes(-minutes), IsFinished = finished });
+            var data = new DataService(new List<IMediaProvider> { new Baird.Tests.Mocks.MockMediaProvider("P", items) }, history, new Watchlist(), new MediaItemCache(), new MockMediaDataCache());
+            var home = new HomeData(data, new MockEpgService(), new Seerr())
+            {
+                // The episode after a finished one: the next number in its show.
+                FindNextAfter = (m, ct) => Task.FromResult<HomeCard?>(m.Id == "sev3"
+                    ? new HomeCard(CardKind.Episode, "sev4", "Severance", "S1 E4", null, null, null, "Apple", PlayVia.Mpv, "http://stream/sev4")
+                    : null),
+            };
+            return (home, history);
+        }
+
+        [Fact]
+        public async Task Skimming_a_series_leaves_one_entry_for_it_the_episode_watched_last()
+        {
+            var (home, _) = Skimmed(("sev1", 40, false), ("sev2", 30, false), ("sev4", 10, false), ("sev3", 20, false), ("sh1", 5, false), ("film1", 50, false));
+            var cards = await home.UpNextAsync();
+            Assert.Equal(new[] { "sh1", "sev4", "film1" }, cards.Select(c => c.Id)); // one Severance, the last watched; other shows and films keep theirs
+            Assert.Equal(TimeSpan.FromMinutes(10), cards[1].Resume);
+        }
+
+        [Fact]
+        public async Task A_series_whose_last_watched_episode_was_finished_offers_the_next_one_only()
+        {
+            var (home, _) = Skimmed(("sev1", 40, false), ("sev2", 30, false), ("sev3", 10, true));
+            var cards = await home.UpNextAsync();
+            Assert.Equal(new[] { "sev4" }, cards.Select(c => c.Id)); // not E1 or E2 to resume as well
+            // Watched E1 again since: that's where you are now.
+            var (again, _) = Skimmed(("sev1", 5, false), ("sev2", 30, false), ("sev3", 10, true));
+            Assert.Equal(new[] { "sev1" }, (await again.UpNextAsync()).Select(c => c.Id));
+        }
+
         [Fact]
         public async Task A_lookup_that_fails_leaves_continue_watching_as_it_was()
         {
@@ -269,6 +313,77 @@ namespace Baird.Tests.NewUi
             Assert.Equal("get", cards[0].Badge);
             Assert.Equal("https://image.tmdb.org/t/p/w500/a.jpg", cards[0].ImageUrl);
             Assert.Null(cards[1].Badge);
+        }
+
+        [Fact]
+        public async Task A_discover_card_tells_its_pill_its_page_and_its_hold_menu_the_same_seerr_status()
+        {
+            var seerr = new Seerr
+            {
+                Trending = new()
+                {
+                    new JellyseerrSearchResult { Id = 1, MediaType = "movie", Title = "Unknown", MediaInfoStatus = 1 },
+                    new JellyseerrSearchResult { Id = 2, MediaType = "movie", Title = "Pending", MediaInfoStatus = 2 },
+                    new JellyseerrSearchResult { Id = 3, MediaType = "tv", Title = "Part", MediaInfoStatus = 4 },
+                    new JellyseerrSearchResult { Id = 4, MediaType = "movie", Title = "Owned", MediaInfoStatus = 5 },
+                },
+            };
+            var (home, _, _, data) = Build(seerr: seerr);
+            var cards = await home.DiscoverAsync();
+            Assert.Equal(new string?[] { "get", "requested", "partial", null }, cards.Select(c => c.Badge));
+            Assert.Equal(new int?[] { 1, 2, 4, 5 }, cards.Select(c => ShowData.FromCard(c).Seerr?.Status));
+            Assert.Equal(new int?[] { 1, 2, 4, 5 }, cards.Select(c => Deletion.SeerrOf(c)?.Status));
+            // Only the request still on its way can be discarded: never a title that's already here.
+            var deleter = new Deletion(data, seerr, null);
+            Assert.Equal(new[] { false, true, false, false }, cards.Select(deleter.CanDiscard));
+        }
+
+        [Fact]
+        public async Task A_title_is_on_the_watchlist_whichever_of_its_copies_was_added()
+        {
+            var watchlist = new Watchlist(); // holds film1, the Jellyfin copy
+            var (_, _, _, data) = Build(watchlist: watchlist);
+            var shows = new ShowData(data, null, CatalogueTests.Build().Search);
+            var insideNetflix = new CatalogueTitle("film:casper", TitleKind.Film, "Casper", null, null, null,
+                new[] { new TitleSource("Netflix", "nf1", PlayVia.Browser), new TitleSource("Jellyfin", "film1", PlayVia.Mpv) });
+            Assert.True(shows.InWatchlist(insideNetflix));
+            Assert.False(await shows.ToggleWatchlistAsync(insideNetflix)); // takes it off, rather than adding the Netflix copy too
+            Assert.False(watchlist.IsOnWatchlist("film1"));
+            Assert.False(watchlist.IsOnWatchlist("nf1"));
+            Assert.False(shows.InWatchlist(insideNetflix));
+        }
+
+        [Fact]
+        public async Task A_finished_film_on_the_watchlist_plays_from_the_start_as_search_would()
+        {
+            var (home, history, _, _) = Build();
+            history.Items.RemoveAll(h => h.Id == "film1");
+            history.Items.Add(new HistoryItem { Id = "film1", LastPosition = TimeSpan.FromMinutes(95), Duration = TimeSpan.FromMinutes(100), LastWatched = DateTime.Now, IsFinished = true });
+            var card = (await home.WatchlistAsync()).Single(c => c.Id == "film1");
+            Assert.Equal(TimeSpan.Zero, card.Resume);
+            Assert.Equal(TimeSpan.Zero, ShowData.FromCard(card).Best!.Resume);
+        }
+
+        [Fact]
+        public async Task A_channel_with_nothing_on_now_says_so_rather_than_naming_what_comes_next()
+        {
+            var (home, _, epg, _) = Build();
+            var now = DateTimeOffset.UtcNow;
+            epg.MockSchedules["ch4"] = new List<EpgProgram> { new() { Id = "p9", ChannelId = "ch4", Title = "Hey Duggee", StartUnix = now.AddHours(2).ToUnixTimeSeconds(), StopUnix = now.AddHours(3).ToUnixTimeSeconds() } };
+            Assert.Null(await home.CurrentProgrammeAsync("ch4"));
+            var card = (await home.OnNowAsync(now)).Single(c => c.Id == "ch4");
+            Assert.Null(card.Programme);
+            Assert.Equal("News at Six", (await home.CurrentProgrammeAsync("ch1"))?.Title);
+        }
+
+        [Fact]
+        public async Task A_providers_live_row_leaves_homes_on_now_as_it_was()
+        {
+            var (home, _, _, _) = Build();
+            var now = DateTimeOffset.UtcNow;
+            var all = await home.OnNowAsync(now);
+            Assert.Single(await home.OnNowAsync(now, c => c.Id == "ch1")); // iPlayer's page: BBC channels only
+            Assert.Equal(all.Select(c => c.Id), home.LastOnNow!.Select(c => c.Id));
         }
 
         private static JellyseerrRequest Req(int tmdb, string type, string title, DateTime created, int mediaStatus, double? progress = null, DateTime? updated = null) => new()

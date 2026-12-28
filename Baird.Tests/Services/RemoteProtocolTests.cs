@@ -8,6 +8,20 @@ namespace Baird.Tests.Services
 {
     public class RemoteProtocolTests
     {
+        [Fact]
+        public void Netflix_codes_require_six_ascii_digits_and_are_redacted()
+        {
+            RemoteCommand? Parse(string code) => RemoteProtocol.Parse($$"""{"t":"signIn","provider":"Netflix","id":1,"op":"verify","code":"{{code}}"}""");
+            var request = Assert.IsType<SignInRequest>(Parse("012345"));
+            Assert.True(RemoteProtocol.IsAppRequest(request));
+            Assert.Equal("012345", request.Code);
+            Assert.DoesNotContain("012345", request.ToString());
+            Assert.Null(Parse("12345"));
+            Assert.Null(Parse("1234567"));
+            Assert.Null(Parse("12345a"));
+            Assert.Null(Parse("１２３４５６"));
+        }
+
         [Theory]
         [InlineData("up", RemoteKey.Up)]
         [InlineData("down", RemoteKey.Down)]
@@ -210,9 +224,9 @@ namespace Baird.Tests.Services
             Assert.False(n.GetProperty("autoplay").GetBoolean());
             Assert.Equal(JsonValueKind.Null, n.GetProperty("listenOn").ValueKind); // not offered
 
-            var radio = new NowPlayingInfo("live", "r", null, null, null, null, false, false, "BBC Radio 2", ListenOn: "Listen on Living Room");
+            var radio = new NowPlayingInfo("live", "r", null, null, null, null, false, false, "BBC Radio 2", ListenOn: "Play on Sonos");
             using var r = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("BBC Radio 2", null, false, null, NowPlaying: radio)));
-            Assert.Equal("Listen on Living Room", r.RootElement.GetProperty("nowPlaying").GetProperty("listenOn").GetString());
+            Assert.Equal("Play on Sonos", r.RootElement.GetProperty("nowPlaying").GetProperty("listenOn").GetString());
 
             var offered = new NowPlayingInfo("vod", null, null, null, null, "English", true, false, null, Autoplay: true);
             using var vod = JsonDocument.Parse(RemoteProtocol.Serialize(new RemoteState("Loki", null, false, null, NowPlaying: offered)));

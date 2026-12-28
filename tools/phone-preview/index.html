@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Baird phone preview</title>
+<!-- The phone app as Baird serves it (Baird/Resources/phone-remote.html, phone-app.css, phone-app.js), against fake-ws.js.
+     Serve the repo root (python3 -m http.server 8090) and open /tools/phone-preview/?screen=… at 390×844:
+       (&scroll=<px> scrolls it; &flourish=1 shows the opening)
+       home · netflix · disney · <any service key> · flourish · netflix-title · disney-brand · disney-dots · netflix-films · reconnect · back · history · hop · disney-bar
+       prime-title (request only) · netflix-hold (&holdStep=60000 keeps "looking" up) · netflix-search · disney-search · iplayer-cat · itvx-live · prime-films
+       reconnect-scroll · stale-lower (&step=1500) · empty-space (&emptyScope=watchlist) · left-fail (&failScope=films)
+       hero-play (&play=open|start|fail, &key=<service>) · hero-list (&key=<service>)
+       controls (taps every pill, menu word, dot, hero button and ⌕ in all six spaces; each must send a request or move somewhere)
+     The steps a screen takes and what it saw are written to #preview-log (chromium --dump-dom shows it). -->
+<link rel="stylesheet" href="../../Baird/Resources/phone-app.css">
+<style>
+  #preview-log { display: none; }
+</style>
+<script src="fake-ws.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  const screen = params.get("screen") || "home";
+  const notes = [];
+  const note = s => { notes.push(s); const p = document.getElementById("preview-log"); if (p) p.textContent = notes.join("\n") + "\n" + JSON.stringify(window.fakeBaird.log); };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(sel, ms) {
+    for (let t = 0; t < (ms || 3000); t += 50) { const e = document.querySelector(sel); if (e && e.offsetParent !== null) return e; await sleep(50); }
+    throw new Error("never appeared: " + sel);
+  }
+  const visible = id => { const e = document.getElementById(id); return !!e && !e.hidden; };
+  const state = () => "space=" + visible("space-pane") + " page=" + visible("show-pane") + " " +
+    (document.querySelector("#space .sp-root, #space") || {}).className + " back=" + (document.getElementById("back") || {}).textContent;
+  try { if (params.get("flourish") !== "1") for (const k of ["netflix", "disney", "iplayer", "itvx", "channel4", "prime"]) sessionStorage.setItem("sp-open-" + k, String(Date.now())); else sessionStorage.clear(); } catch (_) {}
+  try { localStorage.setItem("bairdTab", "home"); } catch (_) {}
+  // Headless Chrome's virtual time never runs a smooth scroll: in the preview they jump (what they end at is what's checked).
+  const scrollTo = Element.prototype.scrollTo;
+  Element.prototype.scrollTo = function (o) { return scrollTo.call(this, o && typeof o === "object" ? Object.assign({}, o, { behavior: "auto" }) : o); };
+
+  /** Holds a node down until the hold counts (as a finger would). */
+  async function press(node) {
+    const r = node.getBoundingClientRect();
+    node.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: r.left + 10, clientY: r.top + 10 }));
+    await sleep(700);
+    node.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+  }
+  const byText = (sel, text) => [...document.querySelectorAll(sel)].find(b => b.textContent.replace("✕ ", "") === text);
+  async function typeInto(input, text) { input.focus(); input.value = text; input.dispatchEvent(new Event("input", { bubbles: true })); await sleep(900); }
+
+  async function holdRequest() {
+    await openApp("netflix");
+    const tile = byText("#space .sp-tile", "Wednesday");
+    tile.scrollIntoView({ block: "center" });
+    await press(tile); await sleep(2000);
+    byText("#sheet-panel button", "Request…").click(); await sleep(200);
+    note("asked: sheet=" + (document.getElementById("sheet").hidden ? "closed" : document.getElementById("sheet-panel").textContent));
+  }
+  const dismiss = () => document.getElementById("sheet").click(); // a tap outside the sheet
+  function holdReport() {
+    note("sent: " + window.fakeBaird.log.filter(m => m.t === "show" || m.t === "action" || m.t === "hold" || m.closed).map(m => m.closed ? "(drop)" : m.t + (m.action ? ":" + m.action : "")).join(","));
+    note("sheet: " + (document.getElementById("sheet").hidden ? "closed" : [...document.querySelectorAll("#sheet-panel h2, #sheet-panel button")].map(b => b.textContent).join(" | ")));
+  }
+
+  async function openApp(key) { (await waitFor('.app[data-key="' + key + '"]')).click(); await waitFor("#space .sp-row, #space .sp-brands"); await sleep(900); }
+  const screens = {
+    home: async () => {},
+    /** Mid-opening (with &flourish=1): the logo on Netflix's ground. */
+    flourish: async () => { (await waitFor('.app[data-key="netflix"]')).click(); await sleep(450); },
+    "netflix-title": async () => { await openApp("netflix"); (await waitFor("#space .sp-tile")).click(); await sleep(800); },
+    "netflix-films": async () => { await openApp("netflix"); [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent === "Films").click(); await sleep(900); },
+    "disney-brand": async () => { await openApp("disney"); (await waitFor(".sp-brand")).click(); await sleep(900); },
+    "disney-dots": async () => { await openApp("disney"); await sleep(6500); note("heroIndex dot=" + [...document.querySelectorAll(".sp-dots i")].findIndex(d => d.classList.contains("on"))); },
+    "prime-title": async () => { await openApp("prime"); byText("#space .sp-tile", "Saltburn").click(); await sleep(900); },
+    "netflix-hold": async () => {
+      await openApp("netflix");
+      const tile = byText("#space .sp-tile", "Heat") || document.querySelector("#space .sp-tile");
+      tile.scrollIntoView({ block: "center" });
+      await press(tile); await sleep(300);
+      note("sheet: " + [...document.querySelectorAll("#sheet-panel button")].map(b => b.textContent + (b.disabled ? "(off)" : "")).join(" | "));
+      await sleep(1500);
+      note("then: " + [...document.querySelectorAll("#sheet-panel button")].map(b => b.textContent + (b.disabled ? "(off)" : "")).join(" | "));
+    },
+    /** Request… from a series' hold: its page is read first (which seasons), then the request goes. */
+    "hold-request": async () => {
+      await openApp("netflix");
+      const tile = byText("#space .sp-tile", "Wednesday");
+      tile.scrollIntoView({ block: "center" });
+      await press(tile); await sleep(2000);
+      byText("#sheet-panel button", "Request…").click(); await sleep(1500);
+      note("sent: " + window.fakeBaird.log.filter(m => m.t === "show" || m.t === "action").map(m => m.t + (m.action ? ":" + m.action : "")).join(","));
+      note("sheet hidden=" + document.getElementById("sheet").hidden + " page=" + !document.getElementById("show-pane").hidden);
+    },
+    /**
+     * Request… from a series' hold while its page is slow (&showStep=2000): dismissed, then another tile held (hold-cancel); dismissed,
+     * then the socket drops (hold-cancel-drop); left waiting while the socket drops (hold-drop: asked again, then requested).
+     */
+    "hold-cancel": async () => { await holdRequest(); dismiss(); await sleep(100); await press(byText("#space .sp-tile", "Squid Game")); await sleep(6000); holdReport(); },
+    "hold-cancel-drop": async () => { await holdRequest(); dismiss(); window.fakeBaird.drop(); await sleep(8000); holdReport(); },
+    "hold-drop": async () => { await holdRequest(); window.fakeBaird.drop(); await sleep(9000); holdReport(); },
+    "netflix-search": async () => {
+      await openApp("netflix");
+      document.querySelector(".sp-search").click(); await sleep(400);
+      await typeInto(document.querySelector(".sp-find input"), "the");
+      document.querySelector(".sp-find input").blur();
+      await sleep(1200);
+      note("search requests: " + JSON.stringify(window.fakeBaird.log.filter(m => m.t === "search")));
+    },
+    "disney-search": async () => {
+      await openApp("disney");
+      byText(".sp-menu button", "Search").click(); await sleep(400);
+      note("on=" + (document.querySelector(".sp-menu .on") || {}).textContent);
+      await typeInto(document.querySelector(".sp-find input"), "the"); await sleep(800);
+    },
+    /** Prime's Home word on Prime's own page: back to the top. */
+    "home-word": async () => {
+      await openApp("prime");
+      const sc = document.querySelector("#space .sp-scroll");
+      sc.scrollTop = 300; await sleep(200); note("before: " + sc.scrollTop + " of " + (sc.scrollHeight - sc.clientHeight));
+      byText(".sp-words button", "Home").click(); await sleep(1500);
+      note("after Home: " + document.querySelector("#space .sp-scroll").scrollTop);
+    },
+    "iplayer-cat": async () => { await openApp("iplayer"); byText(".sp-cats button", "Drama").click(); await sleep(900); },
+    "itvx-live": async () => { await openApp("itvx"); byText(".sp-pills button", "Live").click(); await sleep(900); },
+    "prime-films": async () => { await openApp("prime"); byText(".sp-words button", "Films").click(); await sleep(900); },
+    /**
+     * Every control in each space, one at a time from the space's own page: each must send Baird something or move her
+     * somewhere (another page, the title page, Now playing, a sheet, the top). DEAD marks one that did neither.
+     */
+    controls: async () => {
+      const sels = ".sp-pills button, .sp-words button, .sp-menu button, .sp-cats button, .sp-hero-btns button, .sp-dots i, .sp-search, .sp-back, .sp-brand";
+      const where = () => JSON.stringify([document.getElementById("space-pane").hidden, document.getElementById("show-pane").hidden, document.getElementById("sheet").hidden,
+        document.getElementById("np-pane") ? document.getElementById("np-pane").hidden : null, (document.querySelector(".sp-title") || {}).textContent || "",
+        (document.querySelector(".sp-pills .on, .sp-words .on, .sp-menu .on, .sp-cats .on") || {}).textContent || "", !!document.querySelector(".sp-find"),
+        (document.querySelector(".sp-dots .on") ? [...document.querySelectorAll(".sp-dots i")].indexOf(document.querySelector(".sp-dots .on")) : -1)]);
+      let dead = 0, count = 0;
+      for (const key of ["netflix", "disney", "iplayer", "itvx", "channel4", "prime"]) {
+        await openApp(key);
+        const n = document.querySelectorAll(sels).length;
+        for (let i = 0; i < n; i++) {
+          const scroller = document.querySelector("#space .sp-scroll");
+          if (scroller) scroller.scrollTop = 200; // so "back to the top" shows as a move
+          await sleep(100);
+          const node = document.querySelectorAll(sels)[i];
+          if (!node) { note(key + " #" + i + " gone"); continue; }
+          const label = (node.className || node.tagName) + ":" + (node.textContent || "dot");
+          const before = where(), logged = window.fakeBaird.log.length, top = scroller ? scroller.scrollTop : 0;
+          node.click(); await sleep(1500);
+          const sc = document.querySelector("#space .sp-scroll");
+          const sent = window.fakeBaird.log.slice(logged).filter(m => m.t).map(m => m.t + (m.action ? ":" + m.action : "") + (m.scope ? ":" + m.scope : "")).join(",");
+          const moved = where() !== before || (sc && sc.scrollTop < top);
+          count++;
+          if (!sent && !moved) dead++;
+          // The dot already lit is where the banner is: tapping it only restarts its timer.
+          const here = !sent && !moved && node.tagName === "I" && node.classList.contains("on");
+          if (here) dead--;
+          note(key + " " + label + " → " + (sent || "") + (moved ? " moved" : "") + (here ? " (the slide on show)" : !sent && !moved ? " DEAD" : ""));
+          // back to the space's own page
+          if (!document.getElementById("sheet").hidden) document.getElementById("sheet").click();
+          document.getElementById("tab-home").click(); await sleep(400);
+          await openApp(key);
+        }
+        document.getElementById("tab-home").click(); await sleep(400);
+      }
+      note("controls: " + count + ", dead: " + dead);
+    },
+    /** Scrolled down and a row scrolled sideways, the socket drops: after the reconnect she is where she was (sampled throughout). */
+    "reconnect-scroll": async () => {
+      await openApp("netflix"); await sleep(1500);
+      const sc = () => document.querySelector("#space .sp-scroll");
+      let rowKey = "";
+      const row = () => [...document.querySelectorAll("#space [data-row]")].find(r => rowKey ? r.dataset.row === rowKey : r.scrollWidth > r.clientWidth + 150);
+      rowKey = row().dataset.row;
+      sc().scrollTop = 600; row().scrollLeft = 150; await sleep(200);
+      note("before: top=" + sc().scrollTop + " row=" + row().dataset.row + ":" + row().scrollLeft + " rows=" + document.querySelectorAll("#space [data-row]").length);
+      window.fakeBaird.drop();
+      let minTop = 1e9, minLeft = 1e9;
+      for (let t = 0; t < 4000; t += 50) { await sleep(50); minTop = Math.min(minTop, sc().scrollTop); minLeft = Math.min(minLeft, row() ? row().scrollLeft : -1); }
+      const spaces = window.fakeBaird.log.filter(m => m.t === "space");
+      note("space requests: " + spaces.length + "; lowest during refresh: top=" + minTop + " row=" + minLeft);
+      note("after: top=" + sc().scrollTop + " row=" + row().scrollLeft + " rows=" + document.querySelectorAll("#space [data-row]").length + " loading=" + !!byText("#space .sp-note", "Loading…"));
+    },
+    /** Netflix still loading (slow: &step=1500) under Films when the socket drops: back on Netflix, it asks again and finishes. */
+    "stale-lower": async () => {
+      (await waitFor('.app[data-key="netflix"]')).click(); await waitFor("#space .sp-pills button"); await sleep(300);
+      byText(".sp-pills button", "Films").click(); await sleep(300);
+      window.fakeBaird.drop(); await sleep(2500);
+      const before = window.fakeBaird.log.filter(m => m.t === "space").map(m => m.id + ":" + (m.scope || "home"));
+      document.querySelector(".sp-back").click(); await sleep(12000);
+      const all = window.fakeBaird.log.filter(m => m.t === "space").map(m => m.id + ":" + (m.scope || "home"));
+      note("space requests before back: " + before.join(",") + " | after: " + all.join(","));
+      note("netflix page: rows=" + document.querySelectorAll("#space [data-row], #space .sp-row").length + " loading=" + !!byText("#space .sp-note", "Loading…"));
+    },
+    /** A page with nothing in it (&emptyScope=watchlist). */
+    "empty-space": async () => {
+      await openApp("netflix");
+      byText(".sp-pills button", "My List").click(); await sleep(800);
+      note("note: " + [...document.querySelectorAll("#space .sp-note")].map(n => n.textContent).join(" | "));
+    },
+    /** A page that fails (&failScope=films) after she has hopped to another word: no toast for it. Then one she stays on: its toast. */
+    "left-fail": async () => {
+      await openApp("netflix");
+      byText(".sp-pills button", "Films").click(); await sleep(200);
+      byText(".sp-pills button", "TV Shows").click(); await sleep(2500);
+      const t = document.getElementById("toast");
+      note("left: toast=" + (t.hidden ? "none" : t.textContent) + " " + state());
+      byText(".sp-pills button", "Films").click(); await sleep(2500);
+      note("stayed: toast=" + (t.hidden ? "none" : t.textContent) + " " + state());
+    },
+    /** The hero's Play (&play=open|start|fail): what shows while it's asked and after (Now playing never first for open). */
+    "hero-play": async () => {
+      const key = params.get("key") || "netflix";
+      await openApp(key);
+      const np = () => document.body.classList.contains("np-open");
+      const play = document.querySelector("#space .sp-play");
+      note("hero: " + play.textContent);
+      play.click();
+      let npSeen = false;
+      for (let t = 0; t < 300; t += 50) { await sleep(50); npSeen = npSeen || np(); }
+      note("waiting: np=" + np() + " wait=" + !!document.querySelector("#space .sp-play.sp-wait"));
+      for (let t = 0; t < 1500; t += 50) { await sleep(50); npSeen = npSeen || np(); }
+      const t = document.getElementById("toast");
+      note("after: np=" + np() + " npEverShown=" + npSeen + " page=" + visible("show-pane") + " pageTitle=" + ((document.querySelector("#show-pane h1, #show-pane h2") || {}).textContent || "") +
+        " dressed=" + (document.getElementById("show-pane").dataset.skin || "") + " toast=" + (t.hidden ? "none" : t.textContent));
+      note("plays sent: " + window.fakeBaird.log.filter(m => m.t === "play").length);
+    },
+    /** The hero's watchlist button: relabels after each tap, "…" meanwhile; sends what it showed. */
+    "hero-list": async () => {
+      const key = params.get("key") || "netflix";
+      await openApp(key);
+      const btn = () => document.querySelector("#space .sp-list");
+      const seen = [btn().textContent];
+      btn().click(); await sleep(150); seen.push(btn().textContent);
+      await sleep(1200); seen.push(btn().textContent);
+      btn().click(); await sleep(1400); seen.push(btn().textContent);
+      note("labels: " + seen.join(" → "));
+      note("sent: " + window.fakeBaird.log.filter(m => m.t === "action").map(m => m.action + " listed=" + m.listed).join(", "));
+    },
+    reconnect: async () => {
+      await openApp("netflix");
+      note("before drop: " + state());
+      window.fakeBaird.drop();
+      await sleep(2500);
+      const spaces = window.fakeBaird.log.filter(m => m.t === "space");
+      note("space requests: " + spaces.map(s => s.key + (s.scope ? "/" + s.scope : "")).join(","));
+      note("after reconnect: " + state());
+    },
+    /** The phone's own back (iOS edge swipe, Android back): one step at a time, title → films → Netflix → Home. */
+    history: async () => {
+      await openApp("netflix");
+      [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent === "Films").click(); await sleep(600);
+      (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      note("0 title over films: " + state() + " pill=" + (document.querySelector(".sp-pills .on") || {}).textContent);
+      for (let i = 1; i <= 3; i++) {
+        history.back(); await sleep(700);
+        note(i + " after history.back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
+      }
+    },
+    /** Hopping menu words keeps one sub-page: title → page → Netflix → Home is three Backs however many words were tapped. */
+    hop: async () => {
+      await openApp("netflix");
+      const pill = t => [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent.replace("✕ ", "") === t);
+      for (const t of ["Films", "TV Shows", "My List", "Films"]) { pill(t).click(); await sleep(500); }
+      (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      note("0 title over Films: " + state());
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById("show-pane").hidden ? (document.querySelector(".sp-back") || document.body).click() : document.getElementById("back").click();
+        await sleep(600);
+        note(i + " back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
+      }
+    },
+    /** Disney+'s bar: hop Movies → Series; re-tap Series stays; Home returns to the space; Back then leaves. */
+    "disney-bar": async () => {
+      await openApp("disney");
+      const word = t => [...document.querySelectorAll(".sp-menu button")].find(b => b.textContent === t);
+      const on = () => (document.querySelector(".sp-menu .on") || {}).textContent;
+      word("Movies").click(); await sleep(500); word("Series").click(); await sleep(500);
+      note("1 series: " + state() + " on=" + on() + " title=" + (document.querySelector(".sp-title") || {}).textContent);
+      word("Series").click(); await sleep(500);
+      note("2 series re-tap: on=" + on() + " title=" + (document.querySelector(".sp-title") || {}).textContent);
+      word("Home").click(); await sleep(500);
+      note("3 home word: on=" + on() + " title=" + ((document.querySelector(".sp-title") || {}).textContent || "none"));
+      document.querySelector(".sp-back").click(); await sleep(600);
+      note("4 back: " + state());
+      await openApp("disney"); word("Movies").click(); await sleep(500);
+      history.back(); await sleep(600); note("5 history.back from Movies: " + state() + " on=" + on());
+      history.back(); await sleep(600); note("6 history.back: " + state());
+    },
+    back: async () => {
+      await openApp("netflix");
+      note("1 space: " + state());
+      (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      note("2 title: " + state());
+      document.getElementById("back").click(); await sleep(600);
+      note("3 back: " + state());
+      [...document.querySelectorAll(".sp-pills button")].find(b => b.textContent === "Films").click(); await sleep(600);
+      note("4 films: " + state() + " pill=" + (document.querySelector(".sp-pills .on") || {}).textContent);
+      document.querySelector(".sp-back").click(); await sleep(600);
+      note("5 back: " + state() + " pill=" + ((document.querySelector(".sp-pills .on") || {}).textContent || "none"));
+      document.querySelector(".sp-back").click(); await sleep(600);
+      note("6 back: " + state());
+      await openApp("netflix"); (await waitFor("#space .sp-tile")).click(); await sleep(600);
+      document.getElementById("tab-home").click(); await sleep(600);
+      note("7 home tab from title in space: " + state());
+    },
+  };
+
+  fetch("../../Baird/Resources/phone-remote.html").then(r => r.text()).then(html => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll("script").forEach(s => s.remove());
+    document.body.innerHTML = doc.body.innerHTML + '<pre id="preview-log"></pre>';
+    const s = document.createElement("script");
+    s.src = "../../Baird/Resources/phone-app.js";
+    s.onload = async () => {
+      try {
+        await waitFor("#home .np-sec");
+        const key = screen.split("-")[0];
+        if (screens[screen]) await screens[screen]();
+        else await openApp(key);
+        // ?scroll=<px>: the space (or the page over it) scrolled down that far.
+        if (params.get("scroll")) { const sc = !document.getElementById("show-pane").hidden ? document.getElementById("show-pane") : document.querySelector("#space .sp-scroll"); if (sc) sc.scrollTop = Number(params.get("scroll")); await sleep(300); }
+        note("done " + screen + ": " + state());
+      } catch (e) { note("error: " + e.message); }
+    };
+    document.body.appendChild(s);
+  });
+})();
+</script>
+</body>
+</html>

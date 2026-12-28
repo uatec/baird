@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -75,6 +76,8 @@ namespace Baird.Services
         Task<string?> PostNetflixGraphQlAsync(string requestBody, CancellationToken ct = default);
         /// <summary>The browser's netflix.com cookies as a Cookie header (so Baird can call Netflix's API itself), or null.</summary>
         Task<string?> GetNetflixCookieHeaderAsync(CancellationToken ct = default) => Task.FromResult<string?>(null);
+        /// <summary>Presence only. Null if Chromium is not ready to answer.</summary>
+        Task<bool?> HasItvxSessionAsync(CancellationToken ct) => Task.FromResult<bool?>(null);
         Task<string?> CaptureNetflixSearchRequestAsync(string searchTerm, CancellationToken ct = default);
         Task<string?> SelectNetflixProfileAsync(string? preferredName, CancellationToken ct = default);
         Task<SignInSubmitResult> SubmitCredentialsAsync(string user, string password, CancellationToken ct = default);
@@ -86,6 +89,11 @@ namespace Baird.Services
         Task<bool> RevealWindowAsync(CancellationToken ct = default);
         /// <summary>The opposite of <see cref="RevealWindowAsync"/> for a browser that stays open: leave fullscreen and put Baird back on top.</summary>
         Task HideWindowAsync(CancellationToken ct = default);
+        /// <summary>
+        /// Baird owns the screen unless it revealed the browser (a sign-in page): if the hidden browser holds the focus anyway (it
+        /// was raised by something else), put Baird back on top. Returns true when it had to. Blocking (runs xdotool): call off the UI thread.
+        /// </summary>
+        bool ReclaimScreen() => false;
         Task StopAsync();
 
         /// <summary>A message the overlay sent with <c>window.bairdSignal(text)</c>, e.g. <c>{"type":"exit"}</c>. Raised on a background thread.</summary>
@@ -114,7 +122,7 @@ namespace Baird.Services
         Task<CapturedRequest?> NavigateAndCaptureAsync(string url, Func<CapturedRequest, bool> match, TimeSpan timeout, CancellationToken ct = default);
     }
 
-    public class CdpBrowserService : ICdpBrowserService, ICdpPageDriver
+    public class CdpBrowserService : ICdpBrowserService, Cast.IPhonePage
     {
         private Process? _browserProcess;
         // CDP events (messages without an id) from the page socket go here while something is listening.
@@ -558,6 +566,16 @@ namespace Baird.Services
             return r is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
         }
 
+        public async Task<bool?> HasItvxSessionAsync(CancellationToken ct)
+        {
+            if (_pageWs?.State != WebSocketState.Open) return null;
+            var result = await SendPageCommandAsync("Network.getCookies", new JsonObject { ["urls"] = new JsonArray("https://www.itv.com/watch") }, ct);
+            if (!result.TryGetProperty("cookies", out var cookies) || cookies.ValueKind != JsonValueKind.Array) return null;
+            foreach (var cookie in cookies.EnumerateArray())
+                if (cookie.TryGetProperty("name", out var name) && name.ValueEquals("Itv.Session")) return true;
+            return false;
+        }
+
         public async Task<string?> GetNetflixCookieHeaderAsync(CancellationToken ct = default)
         {
             if (_pageWs == null || _pageWs.State != WebSocketState.Open) return null;
@@ -742,6 +760,7 @@ namespace Baird.Services
         {
             var escapedPin = JsonEncodedText.Encode(pin).ToString();
             var script = $@"(function(pin) {{
+                if (location.origin !== 'https://www.netflix.com') return false;
                 const input = document.querySelector('input[data-uia*=""pin""], input[name*=""code""], input[name*=""pin""], input[autocomplete=""one-time-code""]') ||
                               document.querySelector('input[type=""tel""], input[type=""number""], input[type=""text""]');
                 if (input) {{
@@ -953,6 +972,14 @@ namespace Baird.Services
             return reader.ReadToEnd();
         }
 
+        public static string LoadTubiPageStyleScript()
+        {
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Baird.Resources.tubi-page-style.js");
+            if (stream == null) return "console.log('[Baird] Tubi page style not found.'); false";
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+
         public static string LoadNetflixPageStyleScript()
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Baird.Resources.netflix-page-style.js");
@@ -1012,6 +1039,18 @@ namespace Baird.Services
             }
             catch { }
 
+            return true;
+        }
+
+        public bool ReclaimScreen()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || !IsRunning || _windowRevealed || string.IsNullOrEmpty(_bairdWindowId)) return false;
+            var active = RunShellOutput("xdotool", "getactivewindow")?.Trim();
+            if (string.IsNullOrEmpty(active) || active == _bairdWindowId) return false;
+            var browserWindows = RunShellOutput("xdotool", "search --class baird-netflix")?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (browserWindows == null || !browserWindows.Contains(active)) return false;
+            RunShellCommand("xdotool", $"windowraise {_bairdWindowId} windowactivate {_bairdWindowId}");
+            Log("[CDP] Window stacking: the hidden browser had taken the screen; Baird is back on top.");
             return true;
         }
 
@@ -1242,6 +1281,9 @@ namespace Baird.Services
 
             return result;
         }
+
+        Task<JsonElement> Cast.IPhonePage.SendPageCommandAsync(string method, JsonObject args, CancellationToken ct) =>
+            SendPageCommandAsync(method, args, ct);
 
         private async Task<JsonElement> SendPageCommandAsync(string method, JsonObject @params, CancellationToken ct)
         {

@@ -55,11 +55,18 @@ namespace Baird.NewUi.Remote
         /// <summary>A guide listing from the results ("On TV").</summary>
         internal sealed record ListingRef(Channel Channel, Programme Programme);
 
-        /// <summary><paramref name="Started"/>: the ref of what began playing, which Now playing's ref will match once the TV is on it.</summary>
-        private sealed record Outcome(bool Ok, string Message, string? Confirm = null, string? Started = null, string? Open = null, string? OpenTitle = null);
+        /// <summary>
+        /// <paramref name="Started"/>: the ref of what began playing, which Now playing's ref will match once the TV is on it.
+        /// <paramref name="Listed"/>: after a watchlist action, whether the title is on it now.
+        /// </summary>
+        private sealed record Outcome(bool Ok, string Message, string? Confirm = null, string? Started = null, string? Open = null, string? OpenTitle = null,
+            bool? Listed = null);
 
-        /// <summary>Per phone: its search in progress, which a newer one stops.</summary>
-        private sealed class LinkState { public CancellationTokenSource? Search; }
+        /// <summary>
+        /// Per phone: its search in progress, which a newer one stops, and a space's search apart from it (the Search tab's and a
+        /// space's are on screen at once, so neither stops the other).
+        /// </summary>
+        private sealed class LinkState { public CancellationTokenSource? Search, SpaceSearch, Page; }
 
         private readonly CatalogueSearch _search;
         private readonly ShowData _shows;
@@ -69,14 +76,16 @@ namespace Baird.NewUi.Remote
         private readonly IPhonePlayer _player;
         private readonly PhoneRefs _refs;
         private readonly INowPlayingSource? _nowPlaying;
+        private readonly PhoneAccounts? _accounts;
         private readonly PhoneBrowse? _browse;
         private readonly ConditionalWeakTable<IPhoneLink, LinkState> _links = new();
 
         public PhoneApp(CatalogueSearch search, ShowData shows, Deletion? deleter, Func<IReadOnlyList<Channel>> channels, Func<DateTimeOffset> now,
-            IPhonePlayer player, PhoneRefs refs, INowPlayingSource? nowPlaying = null, PhoneBrowse? browse = null)
+            IPhonePlayer player, PhoneRefs refs, INowPlayingSource? nowPlaying = null, PhoneBrowse? browse = null, PhoneAccounts? accounts = null)
         {
             _search = search; _shows = shows; _deleter = deleter; _channels = channels; _now = now; _player = player; _refs = refs; _nowPlaying = nowPlaying;
             _browse = browse;
+            _accounts = accounts;
         }
 
         /// <summary>Answers one request from a phone (from any thread). Never throws: a failure is a <c>done</c> with ok false.</summary>
@@ -98,8 +107,13 @@ namespace Baird.NewUi.Remote
                     case RecentRequest rr: await RecentAsync(link, rr).ConfigureAwait(false); break;
                     case RememberCommand rc: _search.Remember(rc.Query); break;
                     case HoldRequest hr: await HoldAsync(link, hr).ConfigureAwait(false); break;
+                    case SignInRequest n:
+                        var status = _accounts == null ? "unconfigured" : await _accounts.SignInAsync(n).ConfigureAwait(false);
+                        link.Send(PhoneAppJson.SignIn(n.Id, n.Provider, status));
+                        break;
                     case SettingsRequest st: await SettingsAsync(link, st.Id, st.Refresh).ConfigureAwait(false); break;
                     case SettingCommand sg: await SettingAsync(link, sg).ConfigureAwait(false); break;
+                    case SpaceRequest sp: await SpaceAsync(link, sp).ConfigureAwait(false); break;
                 }
             }
             catch (ShowLoadTimeoutException ex) { Send(link, IdOf(request), new Outcome(false, $"{ex.Message} — try again.")); }
@@ -123,31 +137,37 @@ namespace Baird.NewUi.Remote
             ScheduleRequest sc => sc.Id,
             RecentRequest rr => rr.Id,
             HoldRequest hr => hr.Id,
+            SignInRequest n => n.Id,
             SettingsRequest st => st.Id,
             SettingCommand sg => sg.Id,
+            SpaceRequest sp => sp.Id,
             _ => 0,
         };
 
-        private static void Send(IPhoneLink link, int id, Outcome o) => link.Send(PhoneAppJson.Done(id, o.Ok, o.Message, o.Confirm, o.Started, o.Open, o.OpenTitle));
+        private static void Send(IPhoneLink link, int id, Outcome o) => link.Send(PhoneAppJson.Done(id, o.Ok, o.Message, o.Confirm, o.Started, o.Open, o.OpenTitle, o.Listed));
 
         // ------------------------------------------------------------------ search
         /// <summary>Streams results as each source answers, then the final ones (done). A newer search from the phone stops this one.</summary>
         private async Task SearchAsync(IPhoneLink link, SearchRequest r)
         {
+            // Inside a service's space: only its titles, each preferring its copy (the TV's search inside a space).
+            Provider? space = null;
+            if (r.Provider != null && (space = Providers.ByKey(r.Provider)) == null) { Send(link, r.Id, new Outcome(false, "Baird doesn't know that service.")); return; }
             var state = _links.GetValue(link, _ => new LinkState());
             var cts = new CancellationTokenSource();
             lock (state)
             {
                 // Under the lock, so the older search can't have disposed its source yet; CancelAsync runs its callbacks elsewhere.
-                _ = state.Search?.CancelAsync();
-                state.Search = cts;
+                ref var slot = ref space != null ? ref state.SpaceSearch : ref state.Search;
+                _ = slot?.CancelAsync();
+                slot = cts;
             }
             var ct = cts.Token;
             var gate = new object();
             var finished = false;
             void Report(SearchResults results, bool done)
             {
-                var json = ResultsJson(r.Id, results, done);
+                var json = ResultsJson(r.Id, space != null ? CatalogueSearch.Inside(results, space.Service) : results, done);
                 lock (gate)
                 {
                     if (finished || ct.IsCancellationRequested) return;
@@ -167,6 +187,7 @@ namespace Baird.NewUi.Remote
                 lock (state)
                 {
                     if (state.Search == cts) state.Search = null;
+                    if (state.SpaceSearch == cts) state.SpaceSearch = null;
                     cts.Dispose(); // superseded or finished: nobody cancels it any more (that happens under this lock)
                 }
             }
@@ -176,24 +197,27 @@ namespace Baird.NewUi.Remote
         {
             var now = _now();
             List<PhoneItem> Items(IEnumerable<SearchHit> hits) => hits.Select(h => ItemOf(h, now)).ToList();
-            return PhoneAppJson.Results(id, done, r.Pending, r.Top is { } top ? ItemOf(top, now) : null, Items(r.Titles), Items(r.Channels), Items(r.OnTv));
+            return PhoneAppJson.Results(id, done, r.Pending, Items(r.Live), Items(r.OnDemand), Items(r.OnTv), Items(r.YouTube));
         }
 
         /// <summary>A result as display text and a ref; the same thing keeps its ref as results update.</summary>
         private PhoneItem ItemOf(SearchHit h, DateTimeOffset now)
         {
-            var c = h.Card;
+            var c = _shows.Known(h.Card); // as the TV draws it: what its page has learnt (a film found on Netflix isn't "Request")
             var art = c.ImageUrl != null;
             if (h.Kind == HitKind.Channel && c.Channel is { } channel)
             {
                 RememberProgramme(channel, c.Programme);
-                return new(ChannelRef(channel), "channel", c.Label, c.Sublabel, c.Badge, c.Progress, art, true);
+                return new(ChannelRef(channel), "channel", c.Label, c.Sublabel, c.Badge, c.ProgressAt(now), art, true);
             }
             if (h.Kind == HitKind.Listing && c.Channel is { } on && c.Programme is { } p)
-                return new(_refs.Add(new ListingRef(on, p), $"listing:{on.Id}:{p.Id}"), "listing", c.Label, c.Sublabel, c.Badge, c.Progress, art, p.IsOnAt(now));
-            var t = h.Title ?? ShowData.FromCard(c);
+                return new(_refs.Add(new ListingRef(on, p), $"listing:{on.Id}:{p.Id}"), "listing", c.Label, c.Sublabel, c.Badge, c.ProgressAt(now), art, p.IsOnAt(now));
+            var t = c.Title ?? h.Title ?? ShowData.FromCard(c);
             var kind = t.Kind switch { TitleKind.Series => "series", TitleKind.Episode => "episode", _ => "film" };
-            return new(_refs.Add(new TitleRef(t, c), $"title:{CatalogueSearch.IdentityOf(t)}"), kind, c.Label, c.Sublabel, c.Badge, c.Progress, art, false);
+            // A title found inside a space keeps a ref of its own and no badge (as the space's tiles: HomeItem).
+            var space = SpaceOf(t);
+            var key = (space != null ? $"space:{space.Key}:" : "") + $"title:{CatalogueSearch.IdentityOf(t)}";
+            return new(_refs.Add(new TitleRef(t, c), key), kind, c.Label, c.Sublabel, space == null ? c.Badge : null, c.Progress, art, false);
         }
 
         // ------------------------------------------------------------------ show pages
@@ -209,6 +233,8 @@ namespace Baird.NewUi.Remote
                 // An episode from the results: its series' page, at that episode; else a page of its own.
                 if (await _player.SeriesOfAsync(t.Card).ConfigureAwait(false) is { } series)
                 {
+                    // An episode from a space: its series' page inside that space too.
+                    if (t.Title.PreferService is { } prefer) series = (series with { PreferService = prefer }).Preferring();
                     var itemId = t.Card.Id;
                     await PageAsync(link, r.Id, PageRef(series), series, e => e.Source?.ItemId == itemId).ConfigureAwait(false);
                 }
@@ -238,65 +264,147 @@ namespace Baird.NewUi.Remote
 
         /// <summary>The ref of a series' page reached from one of its episodes (kept apart from the search result's, which may know more).</summary>
         private string PageRef(CatalogueTitle series) =>
-            _refs.Add(new TitleRef(series, CatalogueSearch.CardOf(series)), $"page:{CatalogueSearch.IdentityOf(series)}");
+            _refs.Add(new TitleRef(series, CatalogueSearch.CardOf(series)), $"page:{SpacePrefix(series)}{CatalogueSearch.IdentityOf(series)}");
+
+        /// <summary>The service a title was opened inside (<see cref="CatalogueTitle.PreferService"/>), when it's a provider's: its space's rules apply.</summary>
+        private static Provider? SpaceOf(CatalogueTitle t) => Providers.ForService(t.PreferService);
+
+        /// <summary>What keeps a ref inside a space apart from the same thing's outside (its rules differ).</summary>
+        private static string SpacePrefix(CatalogueTitle t) => SpaceOf(t) is { } p ? $"space:{p.Key}:" : "";
+
+        /// <summary>
+        /// A title's details (the shared, cached ones); inside a space, its title still says so and prefers the space's copy (as the
+        /// TV's tile options read it).
+        /// </summary>
+        private async Task<ShowDetails> DetailsAsync(CatalogueTitle title, Action<ShowDetails>? progress = null, bool fresh = false, CancellationToken ct = default)
+        {
+            ShowDetails Kept(ShowDetails d) => title.PreferService is { } p && d.Title.PreferService != p
+                ? d with { Title = (d.Title with { PreferService = p }).Preferring() }
+                : d;
+            var d = await _shows.DetailsAsync(title, progress == null ? null : x => progress(Kept(x)), ct, fresh).ConfigureAwait(false);
+            return Kept(d);
+        }
 
         /// <summary>Streams the page as its details arrive, then the final one (done).</summary>
         private async Task PageAsync(IPhoneLink link, int id, string pageRef, CatalogueTitle title, Func<Episode, bool>? focus)
         {
             var gate = new object();
             var finished = false;
-            var details = await _shows.DetailsAsync(title, d =>
+            var details = await DetailsAsync(title, d =>
             {
                 var json = PhoneAppJson.Show(id, false, PageOf(pageRef, d, focus));
                 lock (gate) if (!finished) link.Send(json);
             }).ConfigureAwait(false);
             var final = PhoneAppJson.Show(id, true, PageOf(pageRef, details, focus));
             lock (gate) { finished = true; link.Send(final); }
+            Follow(link, id, pageRef, title, focus, details);
         }
 
+        /// <summary>How long a page the phone opened is followed at most (a phone that has gone says nothing).</summary>
+        internal static TimeSpan FollowFor { get; set; } = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// After a page is sent, it follows its title as the TV's page does, with the same <see cref="ShowFollower"/>: rechecked behind it,
+        /// sent again on news of the title, read afresh while it downloads. Until the phone opens another page, goes, or <see cref="FollowFor"/> passes.
+        /// </summary>
+        private void Follow(IPhoneLink link, int id, string pageRef, CatalogueTitle title, Func<Episode, bool>? focus, ShowDetails shown)
+        {
+            var state = _links.GetValue(link, _ => new LinkState());
+            var cts = new CancellationTokenSource(FollowFor); // never disposed: it's cancelled from its own callbacks and timers, and holds nothing then
+            lock (state)
+            {
+                state.Page?.Cancel();
+                state.Page = cts;
+            }
+            var ct = cts.Token;
+            var last = shown;
+            void Send(ShowDetails d)
+            {
+                if (ct.IsCancellationRequested) return;
+                last = d;
+                link.Send(PhoneAppJson.Show(id, true, PageOf(pageRef, d, focus)));
+            }
+            ShowFollower? follower = null;
+            follower = new ShowFollower(_shows, shown.Title.Key, PoolTimers.Instance,
+                async fresh =>
+                {
+                    try { Send(await DetailsAsync(title, fresh: fresh, ct: ct).ConfigureAwait(false)); }
+                    finally { follower!.Shown(last); }
+                },
+                () => { if (_shows.WithKeptNames(last) is var filled && !ReferenceEquals(filled, last)) Send(filled); });
+            var gone = link.Gone.Register(cts.Cancel);
+            ct.Register(() =>
+            {
+                gone.Dispose();
+                follower.Dispose();
+                lock (state) if (state.Page == cts) state.Page = null;
+            });
+            if (ct.IsCancellationRequested) return; // the phone went before it began: Register ran it all already
+            follower.Shown(shown);
+            follower.Opened(title with { Seerr = title.Seerr ?? shown.Title.Seerr });
+        }
+
+        /// <summary>
+        /// The page as the phone shows it. Inside a space (the TV's show page inside a provider): no season or episode says it's
+        /// requested or downloading, an episode the space hasn't got says where it plays, and the buttons are the space's.
+        /// </summary>
         private PhoneShow PageOf(string pageRef, ShowDetails d, Func<Episode, bool>? focus)
         {
             var t = d.Title;
+            var space = SpaceOf(t);
             string? focused = null;
-            var seasons = d.Seasons.Select(s => new PhoneSeason(s.Number, s.Label, s.StateLabel, s.State == SeasonState.Missing, s.Episodes.Select(e =>
-            {
-                var card = ShowActions.EpisodeCard(d, e);
-                var @ref = _refs.Add(new EpisodeRef(card, d), $"episode:{CatalogueSearch.IdentityOf(t)}:{e.Season}:{e.Number}");
-                if (focused == null && focus?.Invoke(e) == true) focused = @ref;
-                return new PhoneEpisode(@ref, e.Number, e.Label, card.Sublabel, card.Progress, e.Watched, StateOf(e, card),
-                    CardActionsOf(card).Select(Wire).OfType<PhoneAction>().ToList());
-            }).ToList(), s.Pending)).ToList();
-            return new PhoneShow(pageRef, t.Name, t.Year, d.Summary, t.Synopsis, t.ImageUrl != null,
-                ShowActionsOf(d).Select(Wire).OfType<PhoneAction>().ToList(), seasons, focused, d.MissingSeasons.ToList());
+            var seasons = d.Seasons.Select(s => new PhoneSeason(s.Number, s.Label, (space != null ? ProviderActions.Shown(s) : s).StateLabel,
+                s.State == SeasonState.Missing, s.Episodes.Select(e =>
+                {
+                    var card = ShowActions.EpisodeCard(d, e);
+                    if (space != null) card = ProviderActions.EpisodeCard(card, e, space);
+                    var @ref = _refs.Add(new EpisodeRef(card, d), EpisodeKey(d, e));
+                    if (focused == null && focus?.Invoke(e) == true) focused = @ref;
+                    return new PhoneEpisode(@ref, e.Number, e.Label, card.Sublabel, card.Progress, e.Watched, StateOf(e, card, space != null),
+                        CardActionsOf(card, space != null).Select(Wire).OfType<PhoneAction>().ToList());
+                }).ToList(), s.Pending)).ToList();
+            return new PhoneShow(pageRef, t.Name, t.Year, space != null ? ProviderActions.Summary(d, space) : d.Summary, t.Synopsis, t.ImageUrl != null,
+                ShowActionsOf(d).Select(Wire).OfType<PhoneAction>().ToList(), seasons, focused, d.MissingSeasons.ToList(), space?.Key);
         }
 
         /// <summary>An episode whose series can't be found: its own page, with its actions.</summary>
         private PhoneShow EpisodePage(string @ref, TitleRef t) =>
             new(@ref, t.Title.Subtitle is { } sub ? $"{t.Title.Name} · {sub}" : t.Title.Name, t.Title.Year, t.Title.Where, t.Title.Synopsis, t.Card.ImageUrl != null,
-                CardActionsOf(t.Card).Select(Wire).OfType<PhoneAction>().ToList(), Array.Empty<PhoneSeason>(), null, Array.Empty<int>());
+                CardActionsOf(t.Card, SpaceOf(t.Title) != null).Select(Wire).OfType<PhoneAction>().ToList(), Array.Empty<PhoneSeason>(), null, Array.Empty<int>(),
+                SpaceOf(t.Title)?.Key);
 
-        /// <summary>"missing" only once every library source has answered (until then "checking"), as the TV's badge says.</summary>
-        private static string StateOf(Episode e, HomeCard card) => e.State switch
+        /// <summary>
+        /// "missing" only once every library source has answered (until then "checking"), as the TV's badge says. Inside a space nothing
+        /// is requested: such an episode isn't there ("missing"), as the TV's page inside a provider says.
+        /// </summary>
+        private static string StateOf(Episode e, HomeCard card, bool inside) => e.State switch
         {
             EpisodeState.Available => "available",
-            EpisodeState.Requested => "requested",
+            EpisodeState.Requested => inside ? "missing" : "requested",
             _ => card.Badge == "missing" ? "missing" : "checking",
         };
 
         // ------------------------------------------------------------------ the rules, shared with the TV
+        /// <summary>The page's buttons; inside a space, the space's (as the TV's show page inside a provider: <see cref="ProviderActions.Inside"/>).</summary>
         private IReadOnlyList<TitleAction> ShowActionsOf(ShowDetails d)
         {
             var t = d.Title;
             var inWatchlist = t.Best != null ? _shows.InWatchlist(t) : (bool?)null;
+            var canRequest = _shows.CanRequest && t.Seerr != null;
+            var checking = ShowActions.Checking(d);
             // No On TV button: on the TV it opens the guide, which phone browsing must not do.
-            return ShowActions.For(d, ShowActions.Checking(d), _shows.CanRequest && t.Seerr != null, inWatchlist, _deleter, null, _now());
+            var actions = ShowActions.For(d, checking, canRequest, inWatchlist, _deleter, null, _now());
+            return SpaceOf(t) is { } p ? ProviderActions.Inside(actions, t, p, canRequest && !checking && ShowActions.Requestable(d)) : actions;
         }
 
-        /// <summary>An episode's (or an episode result's) actions, as holding OK on it offers, less what opens TV screens.</summary>
-        private IReadOnlyList<CardAction> CardActionsOf(HomeCard card)
+        /// <summary>
+        /// An episode's (or an episode result's) actions, as holding OK on it offers, less what opens TV screens. Inside a space
+        /// (<paramref name="inside"/>) nothing is deleted or discarded, as on the TV.
+        /// </summary>
+        private IReadOnlyList<CardAction> CardActionsOf(HomeCard card, bool inside = false)
         {
             var inWatchlist = card.Source != "Seerr" ? _shows.InWatchlist(ShowData.FromCard(card)) : (bool?)null;
-            return CardActions.For(card, inWatchlist, _deleter, fromUpNext: false);
+            return CardActions.For(card, inWatchlist, inside ? null : _deleter, fromUpNext: false);
         }
 
         private static string? WireId(TitleAction a) => a.Kind switch
@@ -343,9 +451,11 @@ namespace Baird.NewUi.Remote
             if (_refs.TryGet<EpisodeRef>(@ref, out var episode)) return await PlayEpisodeAsync(episode.Card, episode.Show).ConfigureAwait(false);
             if (!_refs.TryGet<TitleRef>(@ref, out var t)) return new(false, OutOfDate);
             if (t.Title.Kind == TitleKind.Episode) return await PlayEpisodeAsync(t.Card).ConfigureAwait(false);
-            var d = await _shows.DetailsAsync(t.Title).ConfigureAwait(false);
+            var d = await DetailsAsync(t.Title).ConfigureAwait(false);
             var play = ShowActionsOf(d).FirstOrDefault(a => a.Kind == TitleActionKind.Play);
-            return play == null ? new(false, $"There's nothing of {t.Title.Name} to play.") : await StartAsync(CardOf(d, play), d).ConfigureAwait(false);
+            if (play != null) return await StartAsync(CardOf(d, play), d).ConfigureAwait(false);
+            // Inside a space (its hero's Play), as the TV's: what can't play here opens its page in the space, where Request… is.
+            return SpaceOf(t.Title) != null ? new(true, "", Open: @ref, OpenTitle: t.Title.Name) : new(false, $"There's nothing of {t.Title.Name} to play.");
         }
 
         private async Task<Outcome> PlayEpisodeAsync(HomeCard card, ShowDetails? show = null) =>
@@ -396,9 +506,12 @@ namespace Baird.NewUi.Remote
             if (s.IsLive)
             {
                 var channel = card.Channel;
-                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, channel != null ? LiveSubtitle(channel) : null,
+                // Not "playing" on the Sonos until it is: the subtitle says it's connecting.
+                var line = channel != null ? LiveSubtitle(channel) : null;
+                if (s.SonosConnecting) line = line == null ? Playback.SonosWords.Connecting : $"{line} · {Playback.SonosWords.Connecting}";
+                return new NowPlayingInfo("live", channel != null ? ChannelRef(channel) : null, line,
                     Clock(s.Programme?.End), s.SubtitlesOn, audio, CanStartOver: false, CanJumpToLive: s.BehindLive > LiveSlack, channel?.Name,
-                    ListenOn: s.ListenOn);
+                    ListenOn: s.ListenOn, Connecting: s.SonosConnecting);
             }
             var now = _now();
             var show = ShowOf(s);
@@ -508,7 +621,7 @@ namespace Baird.NewUi.Remote
                 card.ImageUrl != null || show.Title.ImageUrl != null, false); // no picture of its own: its show's (PhoneArt)
         }
 
-        private static string EpisodeKey(ShowDetails show, Episode e) => $"episode:{CatalogueSearch.IdentityOf(show.Title)}:{e.Season}:{e.Number}";
+        private static string EpisodeKey(ShowDetails show, Episode e) => $"episode:{SpacePrefix(show.Title)}{CatalogueSearch.IdentityOf(show.Title)}:{e.Season}:{e.Number}";
 
         /// <summary>
         /// The episode of the show this card plays, if it is one of its episodes: matched by the id its show page's card would have
@@ -555,9 +668,10 @@ namespace Baird.NewUi.Remote
                 return r.Action == "watch" ? await WatchAsync(channel).ConfigureAwait(false) : NotOffered(channel.Name);
             if (_refs.TryGet<ListingRef>(r.Ref, out var listing))
                 return r.Action == "watch" ? await WatchListingAsync(listing).ConfigureAwait(false) : NotOffered(listing.Programme.Title);
-            if (_refs.TryGet<EpisodeRef>(r.Ref, out var episode)) return await CardActAsync(episode.Card, r, episode.Show).ConfigureAwait(false);
+            if (_refs.TryGet<EpisodeRef>(r.Ref, out var episode))
+                return await CardActAsync(episode.Card, r, episode.Show, SpaceOf(episode.Show.Title) != null).ConfigureAwait(false);
             if (!_refs.TryGet<TitleRef>(r.Ref, out var t)) return new(false, OutOfDate);
-            if (t.Title.Kind == TitleKind.Episode) return await CardActAsync(t.Card, r).ConfigureAwait(false);
+            if (t.Title.Kind == TitleKind.Episode) return await CardActAsync(t.Card, r, inside: SpaceOf(t.Title) != null).ConfigureAwait(false);
             return await TitleActAsync(t.Title, r).ConfigureAwait(false);
         }
 
@@ -566,7 +680,7 @@ namespace Baird.NewUi.Remote
         /// <summary>A show page's button: only one the page offers now (the same rules as the TV's) can be pressed.</summary>
         private async Task<Outcome> TitleActAsync(CatalogueTitle title, ActionRequest r)
         {
-            var d = await _shows.DetailsAsync(title).ConfigureAwait(false);
+            var d = await DetailsAsync(title).ConfigureAwait(false);
             var t = d.Title;
             var a = ShowActionsOf(d).FirstOrDefault(x => Asks(r.Action, WireId(x)));
             if (a == null) return NotOffered(t.Name);
@@ -591,6 +705,10 @@ namespace Baird.NewUi.Remote
                     }
                 case TitleActionKind.Watchlist:
                     {
+                        // The press means "make it what the button didn't say" (the TV's hero): already so, it's only relabelled.
+                        var was = _shows.InWatchlist(t);
+                        if (r.Listed is { } shown && shown != was)
+                            return new(true, was ? $"“{t.Name}” is on your watchlist" : $"“{t.Name}” isn't on your watchlist", Listed: was);
                         var on = await _shows.ToggleWatchlistAsync(t).ConfigureAwait(false);
                         return Watchlisted(t.Name, on);
                     }
@@ -603,9 +721,9 @@ namespace Baird.NewUi.Remote
         }
 
         /// <summary>An episode's action (or an episode result's), as holding OK on it offers.</summary>
-        private async Task<Outcome> CardActAsync(HomeCard card, ActionRequest r, ShowDetails? show = null)
+        private async Task<Outcome> CardActAsync(HomeCard card, ActionRequest r, ShowDetails? show = null, bool inside = false)
         {
-            var a = CardActionsOf(card).FirstOrDefault(x => Asks(r.Action, WireId(x)));
+            var a = CardActionsOf(card, inside).FirstOrDefault(x => Asks(r.Action, WireId(x)));
             if (a == null) return NotOffered(card.Label);
             switch (a.Kind)
             {
@@ -628,7 +746,7 @@ namespace Baird.NewUi.Remote
         }
 
         private static Outcome Watchlisted(string name, bool on) =>
-            new(true, on ? $"Added “{name}” to your watchlist" : $"Removed “{name}” from your watchlist");
+            new(true, on ? $"Added “{name}” to your watchlist" : $"Removed “{name}” from your watchlist", Listed: on);
 
         /// <summary>
         /// Delete or discard: never what the TV is playing, and only once the phone has asked (confirmed). Afterwards the TV's lists

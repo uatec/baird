@@ -41,8 +41,25 @@ namespace Baird.NewUi.Screens
             _ctx = ctx;
             _browser = new RowBrowser(ctx) { HeroOverride = NowPlayingHero, HeroFor = HeroFor };
             _browser.Moved += () => _browser.OverVideo = false;
-            _browser.Activated += (card, _) => _ctx.Activate(card);
-            _browser.Held += (card, row) => { if (card.Kind != CardKind.Provider) _ctx.Nav.OpenOverlay(new OverlayRef(row == "Continue watching" ? "itemactions-upnext" : "itemactions", card)); };
+            _browser.Activated += (card, row) =>
+            {
+                // From a provider's row: into its space (the opening, then the title's page there), as if chosen inside it.
+                if (HomeData.ServiceOfRow(row) is { } p && card.Kind is CardKind.Film or CardKind.Series)
+                    _ctx.Nav.OpenPage(new PageRef(Navigator.ProviderPage, new ProviderPageParams(p.Key, null, card), p.Name));
+                // On TV today: on now, watch the channel; later, the guide, lit on it.
+                else if (row == HomeData.TodayRow && card is { Channel: { } ch, Programme: { } prog })
+                {
+                    if (prog.IsOnAt(_ctx.Now())) _ctx.PlayLive(ch);
+                    else _ctx.OpenGuide(ch.Id, prog.Start);
+                }
+                else _ctx.Activate(card);
+            };
+            _browser.Held += (card, row) =>
+            {
+                if (card.Kind == CardKind.Provider) return;
+                if (HomeData.ServiceOfRow(row) is { } p) _ctx.Nav.OpenOverlay(new OverlayRef(ItemActions.ProviderOverlay, new ProviderItem(card, p.Key))); // the space's own menu
+                else _ctx.Nav.OpenOverlay(new OverlayRef(row == "Continue watching" ? "itemactions-upnext" : "itemactions", card));
+            };
             _ = LoadAsync();
             _ctx.UpNextChanged += () => _ = RefreshUpNextAsync();
             _ctx.Home.WatchlistChanged += () => _ = RefreshWatchlistAsync();
@@ -60,7 +77,7 @@ namespace Baird.NewUi.Screens
             : _browser.CardHero(c, eyebrow);
 
         /// <summary>What the timer does while Home is up: On now and Downloads read again, in place, without moving the lit card.</summary>
-        public void RefreshInBackground() { _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); }
+        public void RefreshInBackground() { _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); _ = RefreshTodayAsync(); }
 
         private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>Completes once Home's rows are on screen (the start-up animation waits for it).</summary>
@@ -79,29 +96,109 @@ namespace Baird.NewUi.Screens
             var onNow = _ctx.Home.OnNowAsync(now);
             var watch = _ctx.Home.WatchlistAsync();
             var disc = _ctx.Home.DiscoverAsync();
-            await Task.WhenAll(upNext, onNow, watch, disc);
-            _ctx.Channels = onNow.Result.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
+            try { await Task.WhenAll(upNext, onNow, watch, disc); }
+            catch (Exception ex) { Console.WriteLine($"[Home] A row failed to load: {ex.Message}"); }
+            // A row that failed is missing, not Home: the rest are built, and each refresh adds its row back where it belongs.
+            static IReadOnlyList<HomeCard> Got(Task<IReadOnlyList<HomeCard>> t) => t.IsCompletedSuccessfully ? t.Result : Array.Empty<HomeCard>();
+            _ctx.Channels = Got(onNow).Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
             Dispatcher.UIThread.Post(() => Build(new (string, string, CardShape, IReadOnlyList<HomeCard>)[]
             {
-                ("Continue watching", "Continue watching", CardShape.Wide, upNext.Result),
-                ("On now", "On now", CardShape.Wide, onNow.Result),
+                ("Continue watching", "Continue watching", CardShape.Wide, Got(upNext)),
+                ("On now", "On now", CardShape.Wide, Got(onNow)),
+                (HomeData.TodayRow, HomeData.TodayRow, CardShape.Wide, _today),
                 (ProvidersRow, ProvidersEyebrow, CardShape.Circle, HomeData.ProviderCards()),
-                ("Your watchlist", "In your watchlist", CardShape.Poster, watch.Result),
+                ("Your watchlist", "In your watchlist", CardShape.Poster, Got(watch)),
                 (DownloadsRow, DownloadsRow, CardShape.Poster, _downloads),
-                ("Discover", "Discover", CardShape.Poster, disc.Result),
-            }));
+                ("Discover", "Discover", CardShape.Poster, Got(disc)),
+            }.Concat(ServiceRowsNow())));
             Dispatcher.UIThread.Post(() => _ready.TrySetResult());
-            // Downloads asks Seerr about every request, which can be slow: it joins Home when it answers rather than holding it up.
-            await RefreshDownloadsAsync();
+            // Downloads and the providers' rows ask Seerr, which can be slow: they join Home when they answer rather than holding it up.
+            await Task.WhenAll(RefreshDownloadsAsync(), RefreshServiceRowsAsync(), RefreshTodayAsync());
+        }
+
+        /// <summary>How often On TV today is picked again (the whole guide is read for it).</summary>
+        public static readonly TimeSpan TodayEvery = TimeSpan.FromMinutes(30);
+        private DateTime _todayAt = DateTime.MinValue;
+        private IReadOnlyList<HomeCard> _today = Array.Empty<HomeCard>();
+
+        /// <summary>
+        /// On TV today, after On now: Radio Times' picks (<see cref="HomeData.TodayPicks"/>), or when it has none for our channels, picked
+        /// from the guide's data (<see cref="HomeData.TodayOnTv"/>, shared with the guide); not more often than
+        /// <see cref="TodayEvery"/>. An empty answer (no guide yet) keeps the row shown.
+        /// </summary>
+        public async Task RefreshTodayAsync()
+        {
+            if (_ctx.LoadGuide is not { } load || DateTime.UtcNow - _todayAt < TodayEvery) return;
+            _todayAt = DateTime.UtcNow;
+            IReadOnlyList<HomeCard> cards;
+            try
+            {
+                var now = _ctx.Now();
+                var guide = await load(now);
+                // Radio Times' picks where it has any for our channels; otherwise picked from the guide.
+                cards = _ctx.EditorsPicks is { } picks
+                    ? HomeData.TodayPicks(guide, await picks(guide.Channels.Select(c => c.Channel).ToList(), now), now)
+                    : Array.Empty<HomeCard>();
+                if (cards.Count == 0) cards = HomeData.TodayOnTv(guide, await _ctx.Home.WatchedNamesAsync(), now);
+            }
+            catch (Exception ex) { Console.WriteLine($"[Home] On TV today failed: {ex.Message}"); _todayAt = DateTime.MinValue; return; }
+            if (cards.Count == 0) { _todayAt = DateTime.MinValue; return; }
+            void Apply()
+            {
+                _today = cards;
+                if (_browser.RowCount == 0) return; // the first Build includes it
+                var rows = CurrentRows().Where(r => r.Title != HomeData.TodayRow).ToList();
+                rows.Add((HomeData.TodayRow, HomeData.TodayRow, CardShape.Wide, cards));
+                RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
+            }
+            Dispatcher.UIThread.Post(Apply);
         }
 
         /// <summary>The order Home's rows are always in; rows that aren't known yet (or are empty) are simply missing.</summary>
         private static int RowRank(string title)
         {
-            string[] fixedRows = { "Continue watching", "On now", ProvidersRow, "Your watchlist", DownloadsRow, "Discover" };
+            string[] fixedRows = { "Continue watching", "On now", HomeData.TodayRow, ProvidersRow, "Your watchlist", DownloadsRow, "Discover" };
             var i = Array.IndexOf(fixedRows, title);
-            return i >= 0 ? i : int.MaxValue;
+            if (i >= 0) return i;
+            var s = Providers.All.ToList().FindIndex(p => HomeData.ServiceRowTitle(p) == title);
+            return s >= 0 ? fixedRows.Length + s : int.MaxValue;
         }
+
+        private static readonly TimeSpan ServiceRowsEvery = TimeSpan.FromMinutes(5);
+        private DateTime _servicesAt = DateTime.MinValue;
+        private Dictionary<string, IReadOnlyList<HomeCard>> _services = new();
+
+        /// <summary>
+        /// What's popular on each provider, a row each after Discover (<see cref="HomeData.ServiceRowTitle"/>). Each is its own Seerr
+        /// question (Tubi's is its own Featured row), cached by the data layer and shared with the provider's own page, so the rows join Home as they answer.
+        /// </summary>
+        public async Task RefreshServiceRowsAsync()
+        {
+            if (DateTime.UtcNow - _servicesAt < ServiceRowsEvery) return;
+            _servicesAt = DateTime.UtcNow;
+            IReadOnlyList<HomeCard>[] all;
+            try { all = await Task.WhenAll(Providers.All.Select(p => _ctx.Home.ServiceRowAsync(p))); }
+            catch (Exception ex) { Console.WriteLine($"[Home] Providers' rows failed: {ex.Message}"); return; }
+            void Apply()
+            {
+                // A provider that answers with nothing (Seerr timed out, an error) keeps the row it has: a failure isn't an empty service.
+                var next = new Dictionary<string, IReadOnlyList<HomeCard>>();
+                for (var i = 0; i < Providers.All.Count; i++)
+                {
+                    var title = HomeData.ServiceRowTitle(Providers.All[i]);
+                    next[title] = all[i].Count == 0 && _services.TryGetValue(title, out var kept) ? kept : all[i];
+                }
+                _services = next;
+                if (_browser.RowCount == 0) return; // the first Build includes them
+                var rows = CurrentRows().Where(r => HomeData.ServiceOfRow(r.Title) == null).ToList();
+                rows.AddRange(ServiceRowsNow());
+                RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
+            }
+            Dispatcher.UIThread.Post(Apply);
+        }
+
+        private IEnumerable<(string, string, CardShape, IReadOnlyList<HomeCard>)> ServiceRowsNow() =>
+            _services.Select(s => (s.Key, s.Key, CardShape.Poster, s.Value));
 
         /// <summary>Something was added to (or removed from) the watchlist: refresh that row in place, adding or dropping it as needed.</summary>
         public async Task RefreshWatchlistAsync()
@@ -210,7 +307,7 @@ namespace Baird.NewUi.Screens
                 // what's playing joins the front of the first row.
                 RebuildIfChanged(CurrentRows());
             }
-            _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync();
+            _ = RefreshUpNextAsync(); _ = RefreshOnNowAsync(); _ = RefreshDownloadsAsync(); _ = RefreshServiceRowsAsync(); _ = RefreshTodayAsync();
             _browser.Layout();
             _warmedFor = null; // shown again (back from a page): a new batch, so what's forward of the viewer is warmed first
             Unsettled();
@@ -252,7 +349,10 @@ namespace Baird.NewUi.Screens
             return true;
         }
 
-        /// <summary>What's on changes through the day: refresh On now in place (the lit card stays lit).</summary>
+        /// <summary>
+        /// What's on changes through the day: refresh On now in place (the lit card stays lit). A row that was never there (the tuner
+        /// hadn't answered at start-up) is added where it belongs, and the channels everything else uses are taken from it.
+        /// </summary>
         public async Task RefreshOnNowAsync()
         {
             IReadOnlyList<HomeCard> cards;
@@ -261,13 +361,14 @@ namespace Baird.NewUi.Screens
             if (cards.Count == 0) return;
             void Apply()
             {
+                if (_browser.RowCount == 0) return; // still loading: the first load reads On now itself
                 var rows = CurrentRows();
                 var i = rows.FindIndex(r => r.Title == "On now");
-                if (i < 0) return;
-                if (!cards.Select(c => c.Id).SequenceEqual(rows[i].Cards.Select(c => c.Id)) || cards.Zip(rows[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Programme?.Id))
+                if (i < 0 || _ctx.Channels.Count == 0 || !cards.Select(c => c.Id).SequenceEqual(rows[i].Cards.Select(c => c.Id)) || cards.Zip(rows[i].Cards).Any(p => p.First.Programme?.Id != p.Second.Programme?.Id))
                     _ctx.Channels = cards.Where(c => c.Channel != null).Select(c => c.Channel!).ToList();
-                rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
-                RebuildIfChanged(rows);
+                if (i < 0) rows.Add(("On now", "On now", CardShape.Wide, cards));
+                else rows[i] = (rows[i].Title, rows[i].Eyebrow, rows[i].Shape, cards);
+                RebuildIfChanged(rows.OrderBy(r => RowRank(r.Title)).ToList());
             }
             if (Dispatcher.UIThread.CheckAccess()) Apply(); else Dispatcher.UIThread.Post(Apply);
         }

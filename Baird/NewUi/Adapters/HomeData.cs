@@ -53,7 +53,7 @@ namespace Baird.NewUi.Adapters
 
         public static PlayVia ViaOf(string source) =>
             source.StartsWith("Netflix", StringComparison.OrdinalIgnoreCase) || source.StartsWith("Disney", StringComparison.OrdinalIgnoreCase)
-            || source == ItvxProvider.SourceName || source == Channel4Provider.SourceName ? PlayVia.Browser : PlayVia.Mpv;
+            || source == ItvxProvider.SourceName || source == Channel4Provider.SourceName ? PlayVia.Browser : PlayVia.Mpv; // Tubi: mpv, unless its engine finds DRM
 
         /// <summary>"S4 E2 · The Griffin Incident" when the provider says which episode it is, else the episode's title.</summary>
         private static string EpisodeLine(MediaItemViewModel m)
@@ -71,13 +71,13 @@ namespace Baird.NewUi.Adapters
         {
             var series = m.Type == MediaType.Brand ? null : ShowData.SeriesOf(m.Data);
             var episode = m.Type != MediaType.Brand && (series != null || !string.IsNullOrWhiteSpace(m.Subtitle));
-            double? progress = m.History is { } h && !h.IsFinished && h.LastPosition > TimeSpan.Zero ? m.Progress : null;
+            var (resume, progress) = CatalogueSearch.LeftOff(m); // as search reads it: a finished item has no bar and plays from the start
             return new(m.Type == MediaType.Brand ? CardKind.Series : episode ? CardKind.Episode : CardKind.Film,
                 m.Id, episode && series != null ? series.Name : m.Name,
                 m.Type == MediaType.Brand ? m.Details : episode ? EpisodeLine(m) : m.Details,
                 string.IsNullOrEmpty(m.ImageUrl) ? null : m.ImageUrl,
                 progress,
-                null, m.Source, m.StreamUrl is { Length: > 0 } ? ViaOf(m.Source) : PlayVia.None, m.StreamUrl, m.LastPosition, Synopsis: m.Synopsis, Series: series);
+                null, m.Source, m.StreamUrl is { Length: > 0 } ? ViaOf(m.Source) : PlayVia.None, m.StreamUrl, resume, Synopsis: m.Synopsis, Series: series);
         }
 
         /// <summary>Items taken off Continue watching (id → when), so they stay off until watched again. Null = not remembered.</summary>
@@ -140,7 +140,8 @@ namespace Baird.NewUi.Adapters
 
         /// <summary>
         /// Continue watching: what you've watched for a minute or more, most recent first — channels, and videos you haven't finished.
-        /// A finished episode leaves it, but its show's next episode (found through the library and Seerr) takes its place.
+        /// One entry per series: the episode watched last, to resume, or, when that one was finished, the episode after it (found
+        /// through the library and Seerr). Episodes skimmed before it don't each ask to be resumed.
         /// </summary>
         public async Task<IReadOnlyList<HomeCard>> UpNextAsync()
         {
@@ -155,26 +156,51 @@ namespace Baird.NewUi.Adapters
         public async Task<IReadOnlyList<HomeCard>> UpNextOrThrowAsync()
         {
             {
-                var items = (await _data.GetContinueWatchingAsync().ConfigureAwait(false))
-                    .Where(i => !IsHidden(i.Id, i.History?.LastWatched ?? DateTime.MinValue))
-                    .OrderByDescending(i => i.History?.LastWatched ?? DateTime.MinValue).ToList();
+                var watching = (await _data.GetContinueWatchingAsync().ConfigureAwait(false))
+                    .Where(i => !IsHidden(i.Id, When(i))).OrderByDescending(When).ToList();
+                var finished = FindNextAfter != null ? await FinishedAsync().ConfigureAwait(false) : new List<MediaItemViewModel>();
+
+                // Each series is where it was watched last: only that episode counts, finished or not (most recent first, so the first seen wins).
+                var taken = new HashSet<string>();
+                bool Latest(MediaItemViewModel m) => SeriesKeyOf(m) is not { } k || taken.Add(k);
+                var last = watching.Select(m => (m, Finished: false)).Concat(finished.Select(m => (m, Finished: true)))
+                    .OrderByDescending(x => When(x.m)).Where(x => Latest(x.m)).ToList();
+                var items = last.Where(x => !x.Finished).Select(x => x.m).ToList();
                 var cards = await Task.WhenAll(items.Select(async i => i.IsLive || i.Type == MediaType.Channel ? await ChannelCardAsync(i).ConfigureAwait(false) : ItemCard(i))).ConfigureAwait(false);
-                var list = items.Zip(cards, (m, c) => (When: m.History?.LastWatched ?? DateTime.MinValue, Card: c)).Where(x => x.Card != null).Select(x => (x.When, Card: x.Card!)).ToList();
+                var list = items.Zip(cards, (m, c) => (When: When(m), Card: c)).Where(x => x.Card != null).Select(x => (x.When, Card: x.Card!)).ToList();
 
                 if (FindNextAfter != null)
-                    list.AddRange(await NextEpisodesAsync(list.Select(x => x.Card.Id).ToHashSet()).ConfigureAwait(false));
+                    list.AddRange(await NextEpisodesAsync(last.Where(x => x.Finished).Select(x => x.m).Take(MaxFinishedLookups).ToList(), list.Select(x => x.Card.Id).ToHashSet()).ConfigureAwait(false));
                 return LastUpNext = list.OrderByDescending(x => x.When).Select(x => x.Card).ToList();
             }
         }
 
-        private async Task<IReadOnlyList<(DateTime When, HomeCard Card)>> NextEpisodesAsync(HashSet<string> already)
+        private static DateTime When(MediaItemViewModel m) => m.History?.LastWatched ?? DateTime.MinValue;
+
+        /// <summary>
+        /// The series an episode belongs to, by name (the same show on two services is one), so Continue watching keeps one entry for it.
+        /// Null for anything that isn't an episode (a film, a channel): each of those is its own entry.
+        /// </summary>
+        internal static string? SeriesKeyOf(MediaItemViewModel m)
+        {
+            if (m.IsLive || m.Type is MediaType.Channel or MediaType.Brand) return null;
+            var series = ShowData.SeriesOf(m.Data);
+            if (series == null && string.IsNullOrWhiteSpace(m.Subtitle)) return null; // as ItemCard tells an episode from a film
+            return SearchRelevance.Normalize(series?.Name ?? m.Name);
+        }
+
+        /// <summary>Videos watched to the end (not taken off Continue watching), most recent first: each may be followed by its next episode.</summary>
+        private async Task<List<MediaItemViewModel>> FinishedAsync()
         {
             IEnumerable<MediaItemViewModel> history;
             try { history = await _data.GetHistoryItemsAsync().ConfigureAwait(false); }
-            catch (Exception ex) { Console.WriteLine($"[HomeData] Finished episodes failed: {ex.Message}"); return Array.Empty<(DateTime, HomeCard)>(); }
+            catch (Exception ex) { Console.WriteLine($"[HomeData] Finished episodes failed: {ex.Message}"); return new(); }
+            return history.Where(i => i.History is { IsFinished: true } && !i.IsLive && i.Type == MediaType.Video && !IsHidden(i.Id, i.History!.LastWatched))
+                .OrderByDescending(When).ToList();
+        }
 
-            var finished = history.Where(i => i.History is { IsFinished: true } && !i.IsLive && i.Type == MediaType.Video && !IsHidden(i.Id, i.History!.LastWatched))
-                .OrderByDescending(i => i.History!.LastWatched).Take(MaxFinishedLookups).ToList();
+        private async Task<IReadOnlyList<(DateTime When, HomeCard Card)>> NextEpisodesAsync(IReadOnlyList<MediaItemViewModel> finished, HashSet<string> already)
+        {
             var found = await Task.WhenAll(finished.Select(async m =>
             {
                 var key = $"{m.Id}@{m.History!.LastWatched.Ticks}";
@@ -221,12 +247,15 @@ namespace Baird.NewUi.Adapters
         {
             var channels = (await ChannelsAsync().ConfigureAwait(false)).Where(c => which == null || which(c)).ToList();
             var programmes = await WithArtAsync(await Task.WhenAll(channels.Select(c => CurrentProgrammeAsync(c.Id))).ConfigureAwait(false)).ConfigureAwait(false);
-            return LastOnNow = channels.Select((c, k) =>
+            var cards = channels.Select((c, k) =>
             {
                 var p = programmes[k];
                 return new HomeCard(CardKind.Channel, c.Id, c.Label, p?.Title ?? (c.IsRadio ? "Radio" : null), c.LogoUrl, p?.ProgressAt(now), c.IsRadio ? "radio" : "live",
                     "TV", PlayVia.Mpv, c.StreamUrl, Channel: c, Programme: p, Synopsis: p?.Synopsis);
             }).ToList();
+            // Only every channel's row is Home's On now: a provider's live row (BBC channels alone) mustn't stand in for it on the phone.
+            if (which == null) LastOnNow = cards;
+            return cards;
         }
 
         /// <summary>Live channels that have a number (not 0) and a stream, in channel-number order (On now and the guide).</summary>
@@ -254,6 +283,102 @@ namespace Baird.NewUi.Adapters
             catch (Exception ex) { Console.WriteLine($"[HomeData] Guide for {channelId} failed: {ex.Message}"); return null; }
         }
 
+        /// <summary>Home's row of what's worth watching on TV today (<see cref="TodayOnTv"/>).</summary>
+        public const string TodayRow = "On TV today";
+        /// <summary>How far ahead "today" looks.</summary>
+        public static readonly TimeSpan TodayAhead = TimeSpan.FromHours(12);
+        private const int MaxToday = 20;
+
+        /// <summary>
+        /// On TV today, from the guide: what's on now or starts in the next <see cref="TodayAhead"/>, picked from what the guide
+        /// says (it has no genres or ratings). First, programmes of something you've watched (by name); then films (a release year,
+        /// 75 minutes to four hours long, not the news). Each title once, at its earliest showing; radio never. In that order, then
+        /// by start time, so what's on now leads each kind.
+        /// </summary>
+        public static IReadOnlyList<HomeCard> TodayOnTv(GuideModel guide, ISet<string> watched, DateTimeOffset now)
+        {
+            int? Kind(Programme p)
+            {
+                if (watched.Contains(SearchRelevance.Normalize(p.Title))) return 0;
+                var length = p.End - p.Start;
+                var film = p.Year != null && length >= TimeSpan.FromMinutes(75) && length <= TimeSpan.FromHours(4)
+                    && !p.Title.Contains("news", StringComparison.OrdinalIgnoreCase);
+                return film ? 1 : null;
+            }
+            return guide.Channels
+                .Where(c => !c.Channel.IsRadio)
+                .SelectMany(c => c.Schedule.Where(p => !p.NoInfo && p.End > now && p.Start < now + TodayAhead).Select(p => (c.Channel, P: p, Kind: Kind(p))))
+                .Where(x => x.Kind != null)
+                .OrderBy(x => x.P.Start)
+                .GroupBy(x => SearchRelevance.Normalize(x.P.Title)).Select(g => g.First())
+                .OrderBy(x => x.Kind).ThenBy(x => x.P.Start)
+                .Take(MaxToday)
+                .Select(x => TodayCard(x.Channel, x.P, now))
+                .ToList();
+        }
+
+        /// <summary>How far a pick's start may be from the guide's for them to be one showing.</summary>
+        public static readonly TimeSpan PickSlack = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// On TV today, from Radio Times' picks (<see cref="RadioTimesPicks"/>): those on our channels that are on now or start before
+        /// the TV day ends (06:00), each programme once (its first showing not yet over), on now first, then by start. Each is the guide's
+        /// own programme where it has one at that time (so it shows as the guide does), with Radio Times' picture and description where
+        /// the guide has none; otherwise the pick as Radio Times lists it. Empty when nothing matches (the caller falls back to <see cref="TodayOnTv"/>).
+        /// </summary>
+        public static IReadOnlyList<HomeCard> TodayPicks(GuideModel guide, IReadOnlyList<RtPick> picks, DateTimeOffset now)
+        {
+            var until = RadioTimesPicks.DayStart(now).AddDays(1);
+            var tv = guide.Channels.Where(c => !c.Channel.IsRadio).ToList();
+            var ours = RadioTimesPicks.MatchChannels(picks.Select(p => p.ChannelTitle), tv.Select(c => c.Channel));
+            var schedules = tv.GroupBy(c => c.Channel.Id).ToDictionary(g => g.Key, g => g.First().Schedule);
+            return picks
+                .Where(p => p.End > now && p.Start < until && ours.ContainsKey(p.ChannelTitle))
+                .OrderBy(p => p.Start)
+                .GroupBy(p => p.Id).Select(g => g.First())
+                .Select(p =>
+                {
+                    var ch = ours[p.ChannelTitle];
+                    var held = schedules.TryGetValue(ch.Id, out var s) ? s : Array.Empty<Programme>();
+                    var prog = held.Where(x => !x.NoInfo && (x.Start - p.Start).Duration() <= PickSlack).OrderBy(x => (x.Start - p.Start).Duration()).FirstOrDefault();
+                    prog = prog == null
+                        ? new Programme($"rt:{p.Id}", ch.Id, p.Title, null, p.Description, p.Start, p.End, ImageUrl: p.ImageUrl)
+                        : prog with { ImageUrl = prog.ImageUrl ?? p.ImageUrl, Synopsis = prog.Synopsis ?? p.Description };
+                    return (Channel: ch, P: prog);
+                })
+                .Where(x => x.P.End > now)
+                .OrderBy(x => x.P.IsOnAt(now) ? 0 : 1).ThenBy(x => x.P.Start)
+                .Take(MaxToday)
+                .Select(x => TodayCard(x.Channel, x.P, now))
+                .ToList();
+        }
+
+        /// <summary>A programme on Home's On TV today: its picture, and where and when ("Channel 4 · on now", "Film4 · 21:00").</summary>
+        public static HomeCard TodayCard(Channel ch, Programme p, DateTimeOffset now)
+        {
+            var on = p.IsOnAt(now);
+            return new HomeCard(CardKind.Episode, $"today:{ch.Id}:{p.Id}", p.Title, $"{ch.Name} · {(on ? "on now" : CatalogueSearch.When(p, now))}",
+                p.ImageUrl ?? ch.LogoUrl, on ? p.ProgressAt(now) : null, on ? "live" : null, "TV", PlayVia.Mpv, ch.StreamUrl,
+                Channel: ch, Programme: p, Synopsis: p.Synopsis, BackdropUrl: p.ImageUrl);
+        }
+
+        /// <summary>Names of what you've watched (episodes by their series), for <see cref="TodayOnTv"/>.</summary>
+        public async Task<ISet<string>> WatchedNamesAsync()
+        {
+            var names = new HashSet<string>();
+            try
+            {
+                foreach (var m in await _data.GetHistoryItemsAsync().ConfigureAwait(false))
+                {
+                    if (m.IsLive || m.Type == MediaType.Channel) continue;
+                    var key = SeriesKeyOf(m) ?? SearchRelevance.Normalize(m.Name ?? "");
+                    if (key.Length > 0) names.Add(key);
+                }
+            }
+            catch (Exception ex) { Console.WriteLine($"[HomeData] Watched names failed: {ex.Message}"); }
+            return names;
+        }
+
         /// <summary>The channel's programmes the guide service already holds (from asking what's on now), in order; never asks again.</summary>
         public IReadOnlyList<Programme> HeldSchedule(string channelId) =>
             _epg.HeldSchedule(channelId).Select(Map).OfType<Programme>().OrderBy(p => p.Start).ToList();
@@ -275,7 +400,7 @@ namespace Baird.NewUi.Adapters
         public static Programme? Map(EpgProgram? p) => p == null || p.StartUnix <= 0 ? null :
             new Programme(p.Id, p.ChannelId, p.Title, string.IsNullOrWhiteSpace(p.Subtitle) ? null : p.Subtitle,
                 string.IsNullOrWhiteSpace(p.DisplayDetails) ? null : p.DisplayDetails,
-                DateTimeOffset.FromUnixTimeSeconds(p.StartUnix), DateTimeOffset.FromUnixTimeSeconds(p.StopUnix), ImageUrl: p.ImageUrl);
+                DateTimeOffset.FromUnixTimeSeconds(p.StartUnix), DateTimeOffset.FromUnixTimeSeconds(p.StopUnix), ImageUrl: p.ImageUrl, Year: p.Year);
 
         public async Task<IReadOnlyList<HomeCard>> WatchlistAsync()
         {
@@ -299,6 +424,30 @@ namespace Baird.NewUi.Adapters
             }
             catch (Exception ex) { Console.WriteLine($"[HomeData] Discover failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
         }
+
+        /// <summary>
+        /// Home's row of what's popular on a provider ("Popular on Netflix"), one per provider after Discover, in the icons' order. Choosing
+        /// from one enters that provider's space (its opening, then the title's page inside it), so it's clearly part of that app.
+        /// </summary>
+        public static string ServiceRowTitle(Provider p) => $"Popular on {p.Name}";
+
+        /// <summary>
+        /// A provider's row on Home: Seerr's trending for it, or, for a provider with rows of its own (<see cref="Providers.NoTmdb"/>, Tubi),
+        /// what <see cref="OwnPopular"/> gives (nothing when unset or when it fails).
+        /// </summary>
+        public async Task<IReadOnlyList<HomeCard>> ServiceRowAsync(Provider p)
+        {
+            if (p.TmdbId != Providers.NoTmdb) return await ServiceTrendingAsync(p.TmdbId).ConfigureAwait(false);
+            if (OwnPopular is not { } own) return Array.Empty<HomeCard>();
+            try { return await own(p).ConfigureAwait(false); }
+            catch (Exception ex) { Console.WriteLine($"[HomeData] Popular on {p.Name} failed: {ex.Message}"); return Array.Empty<HomeCard>(); }
+        }
+
+        /// <summary>What's popular on a provider with rows of its own (set by the shell: Tubi's from <see cref="TubiRowSource"/>).</summary>
+        public Func<Provider, Task<IReadOnlyList<HomeCard>>>? OwnPopular { get; set; }
+
+        /// <summary>The provider whose Home row this is (<see cref="ServiceRowTitle"/>); null for any other row.</summary>
+        public static Provider? ServiceOfRow(string? row) => row == null ? null : Providers.All.FirstOrDefault(p => ServiceRowTitle(p) == row);
 
         /// <summary>The providers row on Home: one round icon per provider, in order. Needs no network.</summary>
         public static IReadOnlyList<HomeCard> ProviderCards() => Providers.All
@@ -332,19 +481,29 @@ namespace Baird.NewUi.Adapters
             return merged;
         }
 
-        /// <summary>
-        /// A Seerr result as a card that says whether it can be requested: "get" unless it's in the library. Without the badge a
-        /// card from Seerr reads as already requested (<see cref="Deletion.SeerrOf"/>), so its actions would offer to discard it.
-        /// </summary>
-        internal static HomeCard RequestableCard(JellyseerrSearchResult r) => SeerrCard(r) with { Badge = r.IsAvailable ? null : "get" };
+        /// <summary>A Seerr result as a card wearing the pill for where it stands (<see cref="SeerrCard"/>): "get", "requested", "partial" or none.</summary>
+        internal static HomeCard RequestableCard(JellyseerrSearchResult r)
+        {
+            var card = SeerrCard(r);
+            return card with { Badge = CatalogueSearch.BadgeOf(card.Title!.Availability) };
+        }
 
-        /// <summary>A Seerr result as a card: no badge, nothing to play.</summary>
-        internal static HomeCard SeerrCard(JellyseerrSearchResult r) => new(r.MediaType == "tv" ? CardKind.Series : CardKind.Film, $"tmdb:{r.MediaType}:{r.Id}", r.Title,
-            r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null,
-            r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null,
-            null, null, "Seerr", PlayVia.None, Synopsis: r.Overview,
-            BackdropUrl: r.BackdropPath is { Length: > 0 } bp ? $"https://image.tmdb.org/t/p/w780{bp}" : null,
-            Rating: r.VoteAverage > 0 ? r.VoteAverage : null);
+        /// <summary>
+        /// A Seerr result as a card, nothing to play, no pill (a provider's space wears none): it carries Seerr's status as its title, so
+        /// its pill, its page, its hold menu and Delete all read the same answer.
+        /// </summary>
+        internal static HomeCard SeerrCard(JellyseerrSearchResult r)
+        {
+            var kind = r.MediaType == "tv" ? TitleKind.Series : TitleKind.Film;
+            var key = $"tmdb:{r.MediaType}:{r.Id}";
+            var poster = r.PosterPath is { Length: > 0 } pp ? $"https://image.tmdb.org/t/p/w500{pp}" : null;
+            var year = r.ReleaseDate is { Length: >= 4 } d ? d[..4] : null;
+            var title = new CatalogueTitle(key, kind, r.Title, CatalogueSearch.YearOf(year), poster, r.Overview, Array.Empty<TitleSource>(),
+                new SeerrRef(r.Id, r.MediaType, r.MediaInfoStatus == 0 ? 1 : r.MediaInfoStatus));
+            return new(kind == TitleKind.Series ? CardKind.Series : CardKind.Film, key, r.Title, year, poster, null, null, "Seerr", PlayVia.None, Synopsis: r.Overview,
+                BackdropUrl: r.BackdropPath is { Length: > 0 } bp ? $"https://image.tmdb.org/t/p/w780{bp}" : null,
+                Rating: r.VoteAverage > 0 ? r.VoteAverage : null, Title: title);
+        }
 
         /// <summary>What's popular on one streaming service in the UK (Seerr/TMDB): movies and series interleaved.</summary>
         public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId) => (await ServiceTrendingPairAsync(providerId).ConfigureAwait(false)).Cards;
@@ -355,7 +514,7 @@ namespace Baird.NewUi.Adapters
         /// <summary>The cached pair while fresh; else one ask of Seerr (films and series), shared by everyone asking meanwhile.</summary>
         private Task<ServiceTrending> ServiceTrendingPairAsync(int providerId)
         {
-            if (_seerr == null) return Task.FromResult(ServiceTrending.None);
+            if (_seerr == null || providerId == Providers.NoTmdb) return Task.FromResult(ServiceTrending.None);
             if (_service.TryGetValue(providerId, out var hit) && DateTime.UtcNow - hit.At < hit.Keep) return Task.FromResult(hit.Trending);
             lock (_serviceLoading)
             {

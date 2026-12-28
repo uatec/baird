@@ -53,17 +53,17 @@ namespace Baird.NewUi.Remote
 
         public NowPlayingSnapshot? Snapshot => _snapshot;
 
-        /// <summary>Now playing's Listen on button, as the TV's hold-OK menu: to the Sonos when it's on offer, back to the TV when on it.</summary>
+        /// <summary>Now playing's Play on button, as the TV's hold-OK menu: to the Sonos when it's on offer, back to the TV when on it.</summary>
         private void SwitchOutput()
         {
             var p = _ctx.Playback;
-            if (p.Output == Playback.AudioOutput.Sonos) p.ListenOnTv();
+            if (p.CanListenOnTv) p.ListenOnTv();
             else if (p.CanListenOnSonos) _ = p.ListenOnSonosAsync();
         }
 
         /// <summary>The Listen on button's words, as the TV's hold-OK menu has them; null when it doesn't offer one.</summary>
         private static string? ListenOn(Playback.PlaybackController p) =>
-            p.Output == Playback.AudioOutput.Sonos ? "Listen on the TV" : p.CanListenOnSonos ? $"Listen on {p.Speaker!.Room}" : null;
+            p.CanListenOnTv ? Playback.SonosWords.PlayOnTv : p.CanListenOnSonos ? Playback.SonosWords.PlayOnSonos : null;
         public IReadOnlyList<HomeCard>? HeldUpNext => _ctx.Home.LastUpNext;
         public IReadOnlyList<HomeCard>? HeldWatchlist => _ctx.Home.LastWatchlist;
         public bool Autoplay => _ctx.Autoplay;
@@ -99,7 +99,8 @@ namespace Baird.NewUi.Remote
             // On the Sonos mpv is stopped: no subtitles or audio tracks to offer (as the TV's hold-OK menu).
             var tv = p.Output == Playback.AudioOutput.Tv;
             return new NowPlayingSnapshot(cur.Kind, card, _ctx.Following, held.Show, programme, held.NextOnChannel, held.OnNowElsewhere,
-                tv ? p.SubtitlesOn : null, tv && _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero, ListenOn(p));
+                tv ? p.SubtitlesOn : null, tv && _canCycleAudio(), _ctx.AudioLabel, remaining, live ? p.EffectiveBehindLive : TimeSpan.Zero, ListenOn(p),
+                p.SonosConnecting);
         }
 
         /// <summary>The show page and guide lists for what plays, worked out again only when the item, its sources or the minute change.</summary>
@@ -111,7 +112,7 @@ namespace Baird.NewUi.Remote
             if (key == _heldKey) return _held;
             _heldKey = key;
             return _held = cur.Channel is { } channel && cur.Kind == "live"
-                ? new Held(null, NextOn(key.Guide, _ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, channel, now))
+                ? new Held(null, NextOn(_ctx.Home, channel, programme, now), Elsewhere(key.Guide, key.OnNow, _ctx.Home, channel, now))
                 : new Held(ShowOf(key.Details, card), Array.Empty<Programme>(), Array.Empty<(Channel, Programme)>());
         }
 
@@ -119,22 +120,27 @@ namespace Baird.NewUi.Remote
         private static ShowDetails? ShowOf(ShowDetails? details, HomeCard card) =>
             details != null && details.Seasons.Any(s => s.Episodes.Any(e => ShowActions.EpisodeId(details, e) == card.Id)) ? details : null;
 
-        /// <summary>What follows on the channel: from the guide when it's been loaded, else what the guide service holds from asking what's on now.</summary>
-        private static IReadOnlyList<Programme> NextOn(GuideModel? guide, HomeData home, Channel channel, Programme? programme, DateTimeOffset now)
+        /// <summary>
+        /// What follows on the channel, from the schedule the guide service holds: every ask writes it (the guide's load, what's on now,
+        /// tuning) and none shortens it, so it reaches as far as the guide and is never older (an overrun the TV has heard of shows here too).
+        /// </summary>
+        private static IReadOnlyList<Programme> NextOn(HomeData home, Channel channel, Programme? programme, DateTimeOffset now)
         {
             var after = programme?.End ?? now;
-            var schedule = guide?.Channels.FirstOrDefault(c => c.Channel.Id == channel.Id)?.Schedule ?? home.HeldSchedule(channel.Id);
-            return schedule.Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
+            return home.HeldSchedule(channel.Id).Where(p => !p.NoInfo && p.Start >= after).Take(MaxNextOnChannel).ToList();
         }
 
-        /// <summary>What's on now on the other channels: from the guide when it's been loaded, else Home's On now row (what's still on).</summary>
-        private static IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere(GuideModel? guide, IReadOnlyList<HomeCard>? onNow, Channel channel,
+        /// <summary>
+        /// What's on now on the other channels (the guide's channels when it's been loaded, else Home's On now row's, in their order):
+        /// each from the schedule the guide service holds, as <see cref="NextOn"/>. Only what is on.
+        /// </summary>
+        private static IReadOnlyList<(Channel Channel, Programme Programme)> Elsewhere(GuideModel? guide, IReadOnlyList<HomeCard>? onNow, HomeData home, Channel channel,
             DateTimeOffset now)
         {
-            var all = guide != null
-                ? guide.Channels.Select(c => (c.Channel, Programme: c.Schedule.FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now))))
-                : (onNow ?? Array.Empty<HomeCard>()).Where(c => c.Channel != null).Select(c => (Channel: c.Channel!, c.Programme));
-            return all.Where(x => x.Channel.Id != channel.Id && x.Programme is { NoInfo: false } p && p.IsOnAt(now))
+            var channels = guide != null ? guide.Channels.Select(c => c.Channel) : (onNow ?? Array.Empty<HomeCard>()).Select(c => c.Channel).OfType<Channel>();
+            return channels.Where(c => c.Id != channel.Id)
+                .Select(c => (Channel: c, Programme: home.HeldSchedule(c.Id).FirstOrDefault(p => !p.NoInfo && p.IsOnAt(now))))
+                .Where(x => x.Programme != null)
                 .Select(x => (x.Channel, x.Programme!)).Take(MaxElsewhere).ToList();
         }
     }

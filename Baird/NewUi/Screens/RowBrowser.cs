@@ -53,6 +53,8 @@ namespace Baird.NewUi.Screens
             public required CardShape Shape;
             public double Scale = 1;
             public List<Card> Cards = new();
+            /// <summary>The cards as given (each <see cref="Card"/> draws its one through <see cref="LearntTiles.Shown"/>): what's handed back.</summary>
+            public List<HomeCard> Given = new();
             public Control View = null!;
             public StackPanel Track = null!;
         }
@@ -60,6 +62,8 @@ namespace Baird.NewUi.Screens
         private readonly NewUiContext _ctx;
         private readonly Panel _root = new() { Background = Brushes.Transparent };
         private readonly Panel _heroArt = new();
+        /// <summary>Under every backdrop picture: the standard colour, shown whenever there's no picture to show (none, still loading, or failed).</summary>
+        private readonly Border _heroFill = new() { Background = T.HeroFill, OpacityMask = BackdropMask() };
         private readonly Border _scrim, _bottom, _top;
         private Color _scrimTint = Colors.Black;
         private readonly StackPanel _hero = new() { Width = 900, Spacing = 0, Margin = new Thickness(T.SafeX, 160, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -131,6 +135,8 @@ namespace Baird.NewUi.Screens
             PaintScrims();
             if (Off("lowinterp")) RenderOptions.SetBitmapInterpolationMode(_root, BitmapInterpolationMode.LowQuality);
             if (Off("noscrim")) { _scrim.IsVisible = false; _bottom.IsVisible = false; _top.IsVisible = false; }
+            Motion.Animate(_heroFill, T.Slow);
+            _heroArt.Children.Add(_heroFill);
             _root.Children.Add(_heroArt);
             _root.Children.Add(_scrim);
             _root.Children.Add(_bottom);
@@ -138,6 +144,21 @@ namespace Baird.NewUi.Screens
             _root.Children.Add(_hero);
             _root.Children.Add(_customHero);
             _root.Children.Add(_rows);
+            // A title learnt of (a page found it on Netflix, say): only its tiles are drawn again, from what's known.
+            LearntTiles.Follow(ctx, _root, Relearn);
+        }
+
+        private void Relearn(string? key)
+        {
+            var lit = false;
+            for (var r = 0; r < _rowList.Count; r++)
+                for (var i = 0; i < _rowList[r].Given.Count; i++)
+                    if (LearntTiles.Shows(_rowList[r].Given[i], key))
+                    {
+                        _rowList[r].Cards[i].Update(LearntTiles.Shown(_ctx, _rowList[r].Given[i]));
+                        lit |= r == _pos.Row && i == _pos.Col;
+                    }
+            if (lit) Layout(); // the hero describes the lit card
         }
 
         /// <summary>The scrims in <see cref="ScrimTint"/>: from the left, from the bottom, and from the top.</summary>
@@ -151,7 +172,7 @@ namespace Baird.NewUi.Screens
 
         /// <summary>The rows' data as shown now.</summary>
         public List<(string Title, string Eyebrow, CardShape Shape, IReadOnlyList<HomeCard> Cards)> CurrentRows() =>
-            _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Cards.Select(c => c.Data).ToList())).ToList();
+            _rowList.Select(r => (r.Title, r.Eyebrow, r.Shape, (IReadOnlyList<HomeCard>)r.Given.ToList())).ToList();
 
         /// <summary>
         /// Brings the rows up to date. If they still hold the same titles in the same order, each card is updated in place (a new
@@ -164,15 +185,19 @@ namespace Baird.NewUi.Screens
         {
             var wanted = rows.Where(r => r.Cards.Count > 0).ToList();
             var same = wanted.Count == _rowList.Count && wanted.Zip(_rowList).All(p =>
-                p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Cards.Select(c => c.Data.Id)));
+                p.First.Title == p.Second.Title && p.First.Cards.Select(c => c.Id).SequenceEqual(p.Second.Given.Select(c => c.Id)));
             if (!same) { Build(wanted, keepLit); return true; }
             var changed = false;
             foreach (var (want, row) in wanted.Zip(_rowList))
-                foreach (var (data, card) in want.Cards.Zip(row.Cards))
+            {
+                for (var i = 0; i < want.Cards.Count; i++)
                 {
-                    changed |= card.Data with { Progress = null } != data with { Progress = null };
-                    card.Update(data);
+                    var data = want.Cards[i];
+                    changed |= row.Given[i] with { Progress = null } != data with { Progress = null };
+                    row.Cards[i].Update(LearntTiles.Shown(_ctx, data));
                 }
+                row.Given = want.Cards.ToList();
+            }
             if (changed) Layout(); // the hero describes the lit card, which may now be something else (a new programme)
             return false;
         }
@@ -204,10 +229,11 @@ namespace Baird.NewUi.Screens
             _rowList = rows.Where(r => r.Cards.Count > 0).Select(r =>
             {
                 var tiles = TilesFor?.Invoke(r.Title);
-                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape, Scale = tiles?.Scale ?? 1 };
+                var row = new Row { Title = r.Title, Eyebrow = r.Eyebrow, Shape = r.Shape, Scale = tiles?.Scale ?? 1, Given = r.Cards.ToList() };
                 var size = row.Scale == 1 ? (Size?)null : Card.SizeOf(r.Shape) * row.Scale;
-                row.Cards = r.Cards.Select(c =>
+                row.Cards = r.Cards.Select(given =>
                 {
+                    var c = LearntTiles.Shown(_ctx, given);
                     if (!reusable.TryGetValue((r.Title, r.Shape, c.Id), out var q) || q.Count == 0) return new Card(c, r.Shape, size, style: tiles?.Style, look: tiles?.Look);
                     var kept = q.Dequeue();
                     kept.Update(c);
@@ -500,17 +526,33 @@ namespace Baird.NewUi.Screens
         /// <summary>Crossfade the backdrop: the new one fades in over the old, which is removed once it's covered.</summary>
         private void SwapBackdrop(string? image, bool overVideo)
         {
-            foreach (var old in _heroArt.Children.ToList())
+            foreach (var old in _heroArt.Children.Where(c => c != _heroFill).ToList())
             {
                 // The old picture stays whole underneath while the new one fades in over it: one picture blending, not two.
                 if (!Off("heroover")) { Motion.Animate(old, T.Slow); old.Opacity = 0; }
                 DispatcherTimer.RunOnce(() => _heroArt.Children.Remove(old), T.Slow + TimeSpan.FromMilliseconds(50));
             }
+            // Nothing behind the rows but the video; else the standard colour until a picture is shown (if one ever is).
+            _heroFill.IsVisible = !overVideo;
+            _heroFill.Opacity = 1;
+            _backdrop = null;
             if (overVideo || string.IsNullOrEmpty(image) || Off("noart")) return;
             // Shown whole if it's a portrait poster (on the right, over a dimmed fill), never cropped through a face.
-            var img = new Baird.NewUi.Controls.ArtImage(image) { OpacityMask = Off("nomask") ? null : new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Colors.Black, 0.4), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.92) } } };
-            img.Shown += poster => img.Main.Margin = poster ? new Thickness(0, 0, 96, 0) : default;
+            var img = _backdrop = new Baird.NewUi.Controls.ArtImage(image) { OpacityMask = BackdropMask() };
+            void Shown(bool poster)
+            {
+                img.Main.Margin = poster ? new Thickness(0, 0, 96, 0) : default;
+                if (img == _backdrop) _heroFill.Opacity = 0; // the picture is the backdrop now (a poster isn't tinted by it)
+            }
+            img.Shown += Shown;
+            if (img.Main.Source != null) Shown(img.IsPoster); // already in memory: shown as it was made
             _heroArt.Children.Add(img);
         }
+
+        /// <summary>The backdrop picture asked for last (null: none), whose showing hides <see cref="_heroFill"/>.</summary>
+        private Baird.NewUi.Controls.ArtImage? _backdrop;
+
+        /// <summary>The backdrop fades out towards the rows.</summary>
+        private static IBrush? BackdropMask() => Off("nomask") ? null : new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative), GradientStops = { new GradientStop(Colors.Black, 0.4), new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.92) } };
     }
 }

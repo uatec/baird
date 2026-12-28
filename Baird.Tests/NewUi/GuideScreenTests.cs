@@ -26,10 +26,13 @@ namespace Baird.Tests.NewUi
         private sealed record Rig(GuideScreen Guide, NewUiContext Ctx, PlaybackControllerTests.FakeTimers Timers, List<string> Toasts, List<Channel> Tuned, GuideModel Model, List<GuideLayout> Saved);
 
         /// <summary>Channels numbered 101…; every row is 30-minute programmes, except a 20-minute offset on odd rows and no EPG on rows listed.</summary>
-        internal static GuideModel Model(int channels, params int[] noEpg)
+        internal static GuideModel Model(int channels, params int[] noEpg) => Model(channels, TimeSpan.Zero, noEpg);
+
+        /// <summary>As above, reaching <paramref name="back"/> further back than the half hour of context.</summary>
+        internal static GuideModel Model(int channels, TimeSpan back, params int[] noEpg)
         {
-            var start = GuideData.WindowStartFor(Now);
-            var end = start + GuideData.Ahead;
+            var start = GuideData.WindowStartFor(Now) - back;
+            var end = GuideData.WindowStartFor(Now) + GuideData.Ahead;
             var list = new List<GuideChannel>();
             for (var i = 0; i < channels; i++)
             {
@@ -88,22 +91,62 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task With_the_last_day_kept_it_still_opens_on_now_and_left_goes_back_through_what_has_ended()
+        {
+            var r = await Shown(Model(3, GuideData.Back));
+            Assert.Equal("Show 0.49", r.Guide.Lit.Title); // 18:00–18:30, a day of half hours after the window starts
+            Press(r.Guide, UiAction.Left, 9);             // a quarter hour a press: 18:00, 17:45 … 16:00
+            Assert.Equal("Show 0.45", r.Guide.Lit.Title); // 16:00: over, and still there
+            Assert.False(r.Guide.Lit.NoInfo);
+        }
+
+        [AvaloniaFact]
         public async Task Left_and_right_move_through_time_and_stop_at_the_window_start()
         {
             var r = await Shown();
-            Press(r.Guide, UiAction.Right);
+            Press(r.Guide, UiAction.Right);                 // 18:10 → 18:15, the next quarter hour: still 18:00–18:30
+            Assert.Equal(Local(18, 15), r.Guide.Pos.Anchor);
+            Assert.Equal("Show 0.1", r.Guide.Lit.Title);
+            Press(r.Guide, UiAction.Right, 3);              // 18:30, 18:45, 19:00
+            Assert.Equal("Show 0.3", r.Guide.Lit.Title);
+            Assert.Equal(Local(19, 0), r.Guide.Pos.Anchor);
+            Press(r.Guide, UiAction.Left);                  // 18:45
             Assert.Equal("Show 0.2", r.Guide.Lit.Title);
-            Press(r.Guide, UiAction.Left, 2);
-            Assert.Equal("Show 0.0", r.Guide.Lit.Title); // 17:30, the first in the window
-            Press(r.Guide, UiAction.Left);
+            Press(r.Guide, UiAction.Left, 5);               // back to 17:30, the window's start
             Assert.Equal("Show 0.0", r.Guide.Lit.Title);
+            Press(r.Guide, UiAction.Left);                  // 17:15 is before it: stays
+            Assert.Equal("Show 0.0", r.Guide.Lit.Title);
+            Assert.Equal(Local(17, 30), r.Guide.Pos.Anchor);
+        }
+
+        private static DateTimeOffset Local(int h, int m) => new(new DateTime(2026, 10, 26, h, m, 0, DateTimeKind.Local));
+
+        [AvaloniaFact]
+        public async Task The_view_moves_a_step_only_when_the_cursor_steps_past_its_edge_and_never_for_a_channel_change()
+        {
+            var r = await Shown(Model(8));
+            var opened = r.Guide.WindowStart;                  // 17:30: half an hour before now
+            Assert.Equal(Local(17, 30), opened);
+            for (var i = 0; i < 6; i++) { Press(r.Guide, UiAction.Down); Assert.Equal(opened, r.Guide.WindowStart); } // rows of other lengths: no move
+            Press(r.Guide, UiAction.Up, 6);
+            Press(r.Guide, UiAction.Right, 2);                 // 18:15, 18:30: in view, nothing moves
+            Assert.Equal(opened, r.Guide.WindowStart);
+            Press(r.Guide, UiAction.Right);                    // 18:45: past the edge, the view steps a quarter hour
+            Assert.Equal(Local(17, 45), r.Guide.WindowStart);
+            Press(r.Guide, UiAction.Right, 5);                 // on to 20:00, a quarter hour at a time
+            Assert.Equal(Local(19, 0), r.Guide.WindowStart);
+            Press(r.Guide, UiAction.Left);                     // 19:45: still in view, nothing moves
+            Assert.Equal(Local(19, 0), r.Guide.WindowStart);
+            Press(r.Guide, UiAction.Down); Press(r.Guide, UiAction.Down);
+            Assert.Equal(Local(19, 0), r.Guide.WindowStart);
+            Assert.Equal(Local(19, 45), r.Guide.Pos.Anchor);   // and the cursor stays at 19:45
         }
 
         [AvaloniaFact]
         public async Task Up_and_down_keep_the_time_column_you_are_in()
         {
             var r = await Shown();
-            Press(r.Guide, UiAction.Right, 2); // 19:00–19:30 on channel 0
+            Press(r.Guide, UiAction.Right, 4); // 19:00–19:30 on channel 0
             Press(r.Guide, UiAction.Down);     // channel 1 runs :20/:50: the one covering 19:00 is 18:50–19:20
             Assert.Equal(1, r.Guide.Pos.Ch);
             Assert.Equal(new DateTime(2026, 10, 26, 18, 50, 0), r.Guide.Lit.Start.LocalDateTime);
@@ -214,7 +257,7 @@ namespace Baird.Tests.NewUi
         public async Task Ok_on_a_later_programme_sets_a_reminder_with_a_bell_and_ok_again_cancels_it()
         {
             var r = await Shown();
-            Press(r.Guide, UiAction.Right, 2);
+            Press(r.Guide, UiAction.Right, 4); // 19:00
             Press(r.Guide, UiAction.Ok);
             Assert.Empty(r.Tuned);
             Assert.Contains("Reminder set: Show 0.3", r.Toasts.Single());
@@ -237,13 +280,13 @@ namespace Baird.Tests.NewUi
             var r = await Shown(layout: GuideLayout.Columns);
             Assert.Equal(GuideLayout.Columns, r.Guide.Layout);
             Assert.Equal("Show 0.1", r.Guide.Lit.Title);
-            Press(r.Guide, UiAction.Down); // later
-            Assert.Equal("Show 0.2", r.Guide.Lit.Title);
+            Press(r.Guide, UiAction.Down, 4); // later, a quarter hour a press: 19:00
+            Assert.Equal("Show 0.3", r.Guide.Lit.Title);
             Press(r.Guide, UiAction.Right, 2); // two channels across, same time
-            Assert.Equal("Show 2.2", r.Guide.Lit.Title);
-            Press(r.Guide, UiAction.PageDown); // an hour on: 19:30
-            Assert.Equal("Show 2.4", r.Guide.Lit.Title);
-            Press(r.Guide, UiAction.PageUp, 3); // never before the window
+            Assert.Equal("Show 2.3", r.Guide.Lit.Title);
+            Press(r.Guide, UiAction.PageDown); // an hour on: 20:00
+            Assert.Equal("Show 2.5", r.Guide.Lit.Title);
+            Press(r.Guide, UiAction.PageUp, 4); // never before the window
             Assert.Equal("Show 2.0", r.Guide.Lit.Title);
             Press(r.Guide, UiAction.Left, 5);
             Assert.Equal(0, r.Guide.Pos.Ch);
@@ -288,11 +331,11 @@ namespace Baird.Tests.NewUi
         public async Task Digits_jump_to_a_channel_keeping_the_time()
         {
             var r = await Shown();
-            Press(r.Guide, UiAction.Right); // 18:30
+            Press(r.Guide, UiAction.Right, 4); // 19:00
             Press(r.Guide, UiAction.Digit1); Press(r.Guide, UiAction.Digit1); Press(r.Guide, UiAction.Digit2);
             r.Timers.Advance(TimeSpan.FromSeconds(2));
             Assert.Equal(11, r.Guide.Pos.Ch); // 112
-            Assert.Equal("Show 11.2", r.Guide.Lit.Title); // 18:20–18:50 covers 18:30
+            Assert.Equal("Show 11.3", r.Guide.Lit.Title); // 18:50–19:20 covers 19:00
             Assert.Empty(r.Tuned);
         }
 
@@ -358,7 +401,7 @@ namespace Baird.Tests.NewUi
             var renamed = ch2.Schedule.Select(p => p.Id == target.Id ? p with { Title = "Show 0.3" } : p).ToList();
             model = model with { Channels = model.Channels.Select((c, i) => i == 2 ? c with { Schedule = renamed } : c).ToList() };
             var r = await Shown(model);
-            Press(r.Guide, UiAction.Right, 2); // Show 0.3
+            Press(r.Guide, UiAction.Right, 4); // 19:00: Show 0.3
             Press(r.Guide, UiAction.HoldOk);
             Assert.Contains("All showings", r.Guide.ActionLabels);
             r.Guide.RunAction("All showings");
@@ -378,7 +421,7 @@ namespace Baird.Tests.NewUi
             var renamed = ch2.Schedule.Select(p => p.Id == target.Id ? p with { Title = "Show 0.3" } : p).ToList();
             model = model with { Channels = model.Channels.Select((c, i) => i == 2 ? c with { Schedule = renamed } : c).ToList() };
             var r = await Shown(model);
-            Press(r.Guide, UiAction.Right, 2);
+            Press(r.Guide, UiAction.Right, 4); // 19:00
             Press(r.Guide, UiAction.HoldOk);
             r.Guide.RunAction("All showings");
             var items = r.Guide.ActionItems;
@@ -469,6 +512,25 @@ namespace Baird.Tests.NewUi
             Assert.Equal(GuideLayout.Columns, layout);
             s.OnAction(UiAction.Left, false);
             Assert.Equal(new[] { GuideLayout.Columns, GuideLayout.Rows }, set);
+        }
+
+        [AvaloniaFact]
+        public async Task A_longer_span_from_settings_shows_more_time_and_the_view_stays_put_for_longer()
+        {
+            var r = await Shown();
+            Assert.Equal(TimeSpan.FromHours(2), r.Guide.Span);
+            var lit = r.Guide.Lit;
+            r.Ctx.SetGuideSpan(TimeSpan.FromHours(4), save: false);
+            Assert.Equal(TimeSpan.FromHours(4), r.Guide.Span);
+            Assert.Equal(lit.Id, r.Guide.Lit.Id);
+            var opened = r.Guide.WindowStart;
+            Press(r.Guide, UiAction.Right, 7);              // 18:10 → 19:45: inside four hours, nothing moves
+            Assert.Equal(Local(19, 45), r.Guide.Pos.Anchor);
+            Assert.Equal(opened, r.Guide.WindowStart);
+            r.Ctx.SetGuideSpan(TimeSpan.FromHours(1), save: false);
+            Assert.Equal(TimeSpan.FromHours(1), r.Guide.Span);
+            Assert.Single(r.Guide.Cells, c => c.Lit);       // the cursor is still in view after shrinking
+            Assert.InRange(r.Guide.Pos.Anchor, r.Guide.WindowStart, r.Guide.WindowStart + r.Guide.Span);
         }
 
         [AvaloniaFact]

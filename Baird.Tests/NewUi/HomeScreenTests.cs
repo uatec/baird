@@ -190,6 +190,43 @@ namespace Baird.Tests.NewUi
         }
 
         [AvaloniaFact]
+        public async Task A_discover_tile_stops_saying_Request_once_its_page_finds_it_streaming()
+        {
+            var seerr = new HomeDataTests.Seerr { Trending = new() { ShowDataCacheTests.RayGunn } };
+            var rig = Context(seerr);
+            var world = ShowDataCacheTests.RayGunnWorld();
+            rig.Ctx.Shows = world.Shows;
+            var home = new HomeScreen(rig.Ctx);
+            await home.LoadAsync();
+            var win = new Window { Width = 1920, Height = 1080, Content = home.View };
+            win.Show();
+            Dispatcher.UIThread.RunJobs();
+            HomeCard Tile() => home.CurrentRows().Single(r => r.Title == "Discover").Cards.Single();
+            Assert.Equal("get", Tile().Badge);
+            await world.Shows.DetailsAsync(Baird.NewUi.Adapters.ShowData.FromCard(Tile())); // the page is opened (or warmed)
+            await Wait(100);
+            Assert.Null(Cards(home.View).Single(c => c.Data.Id == Tile().Id).Data.Badge);
+            // The row hands back the card it was given: what's learnt is read afresh at each drawing, never kept on the card, so a title
+            // a service drops goes back to "Request" (and refreshes, which feed the rows back in, don't carry it along).
+            Assert.Equal(("get", null), (Tile().Badge, Tile().Title?.Best));
+            // Held anywhere (Home, Search, the phone), its menu says what its tile says: nothing left to request.
+            Assert.DoesNotContain("Open the page to request it", new ItemActions(rig.Ctx, Tile()).Items);
+        }
+
+        [AvaloniaFact]
+        public async Task On_now_comes_back_when_the_tuner_answers_after_a_slow_start()
+        {
+            var (home, rig, _) = await Shown();
+            // As Home looks when TvHeadend hadn't answered at start-up: no On now row, no channels.
+            home.Build(home.CurrentRows().Where(r => r.Title != "On now").ToList());
+            rig.Ctx.Channels = new List<Channel>();
+            await home.RefreshOnNowAsync();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "Continue watching", "On now" }, home.CurrentRows().Take(2).Select(r => r.Title));
+            Assert.NotEmpty(rig.Ctx.Channels);
+        }
+
+        [AvaloniaFact]
         public async Task A_lit_poster_is_wholly_on_screen()
         {
             var (home, _, w) = await Shown();
@@ -415,7 +452,7 @@ namespace Baird.Tests.NewUi
             seerr.Requests.Add(new JellyseerrRequest { Id = 1, Status = 2, TmdbId = 9, MediaType = "tv", Title = "Severance", CreatedAt = DateTime.UtcNow.ToString("o"), UpdatedAt = DateTime.UtcNow.ToString("o"), MediaInfoStatus = 2 });
             var (home, _, _) = await Shown(seerr);
             await Wait(300);
-            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" },
+            Assert.Equal(new[] { "Continue watching", "On now", "Apps", "Your watchlist", "Downloads", "Discover" }.Concat(Providers.All.Where(p => p.TmdbId != Providers.NoTmdb).Select(p => $"Popular on {p.Name}")), // Tubi's row is its own, not Seerr's: none here
                 home.CurrentRows().Select(r => r.Title));
             Assert.Equal("Severance", home.CurrentRows().Single(r => r.Title == "Downloads").Cards.Single().Label);
             Assert.Equal("Casper", ((Card)home.LitElement!).Data.Label); // Home still opens on Continue watching

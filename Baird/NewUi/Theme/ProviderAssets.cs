@@ -9,7 +9,7 @@ namespace Baird.NewUi.Theme
 {
     /// <summary>
     /// The bundled look of each streaming service: logo, wordmark, typefaces and opening sound.
-    /// Keys are the provider keys used across Baird (netflix, disney, iplayer, itvx, channel4, prime).
+    /// Keys are the provider keys used across Baird (netflix, disney, iplayer, itvx, channel4, prime, tubi).
     /// </summary>
     public static class ProviderAssets
     {
@@ -21,7 +21,7 @@ namespace Baird.NewUi.Theme
         /// <summary>The service's wordmark (transparent PNG), or null where none is bundled.</summary>
         public static Uri? Wordmark(string key) => key switch
         {
-            "netflix" or "prime" or "itvx" or "disney" => new Uri($"avares://Baird/Assets/Providers/{key}-wordmark.png"),
+            "netflix" or "prime" or "itvx" or "disney" or "tubi" => new Uri($"avares://Baird/Assets/Providers/{key}-wordmark.png"),
             _ => null,
         };
 
@@ -31,7 +31,7 @@ namespace Baird.NewUi.Theme
             "disney" => new FontFamily(Fonts + "Inspire"),
             "iplayer" => new FontFamily(Fonts + "BBC Reith Sans"),
             "prime" => new FontFamily(Fonts + "Amazon Ember"),
-            _ => InstrumentSans, // itvx, channel4: their own typefaces could not be obtained
+            _ => InstrumentSans, // itvx, channel4: their own typefaces could not be obtained; tubi: not looked for
         };
 
         public static FontFamily BodyFont(string key) => TitleFont(key);

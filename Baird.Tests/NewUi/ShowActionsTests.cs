@@ -118,11 +118,12 @@ namespace Baird.Tests.NewUi
         [Fact]
         public void Requested_series_shows_percent()
         {
+            // The title's figure (as its Downloads tile), not the season's: season 1 is at 90%, all of it at 42%.
             var d = new ShowDetails(Series() with { Seerr = new SeerrRef(83867, "tv", 3) },
-                new[] { Season(1, SeasonState.Requested, 0.42, Ep(1, 1, EpisodeState.Requested)) });
+                new[] { Season(1, SeasonState.Requested, 0.9, Ep(1, 1, EpisodeState.Requested)) }, Download: 0.42);
             Assert.Equal(new[] { (TitleActionKind.Requested, "Requested · 42%", true) }, Shape(d));
 
-            var waiting = d with { Seasons = new[] { Season(1, SeasonState.Requested, null, Ep(1, 1, EpisodeState.Requested)) } };
+            var waiting = d with { Download = null, Seasons = new[] { Season(1, SeasonState.Requested, null, Ep(1, 1, EpisodeState.Requested)) } };
             Assert.Equal(new[] { (TitleActionKind.Requested, "Requested", true) }, Shape(waiting));
         }
 

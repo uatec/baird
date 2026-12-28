@@ -1,0 +1,7 @@
+onnxruntime
+tqdm
+scipy
+scikit-learn
+requests
+numpy
+webrtcvad-wheels

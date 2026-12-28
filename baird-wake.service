@@ -1,0 +1,19 @@
+[Unit]
+Description=Baird wake word listener
+PartOf=graphical-session.target
+After=graphical-session.target
+# Give up on a service that keeps crashing, rather than restarting it for ever.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+ExecStart=%h/.baird/wake/venv/bin/python %h/.baird/wake/baird_wake.py
+Restart=always
+RestartSec=5
+# It exits 0 only when Voice isn't on in config.ini: don't start it again and again.
+RestartPreventExitStatus=0
+Nice=10
+SyslogIdentifier=baird-wake
+
+[Install]
+WantedBy=graphical-session.target

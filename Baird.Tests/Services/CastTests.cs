@@ -29,6 +29,17 @@ namespace Baird.Tests.Services
             Assert.Equal(TimeSpan.FromSeconds(seconds), CastLinks.Resolve(shared)!.Start);
 
         [Theory]
+        [InlineData("https://tubitv.com/movies/580545/priest?utm_source=share", "https://tubitv.com/movies/580545/priest")]
+        [InlineData("https://tubitv.com/tv-shows/200435877", "https://tubitv.com/tv-shows/200435877")]
+        public void Tubi_film_and_episode_links_play_as_they_are(string shared, string expected)
+        {
+            var link = CastLinks.Resolve(shared)!;
+            Assert.Equal(expected, link.PlayUrl);
+            Assert.Equal("Tubi", link.Service);
+            Assert.Equal("Tubi", CastTitles.Fallback(link));
+        }
+
+        [Theory]
         [InlineData("https://www.netflix.com/title/80057281?s=i&trkid=1&vlang=en", "https://www.netflix.com/watch/80057281")]
         [InlineData("https://www.netflix.com/gb/title/80057281", "https://www.netflix.com/watch/80057281")]
         [InlineData("https://www.netflix.com/watch/80057281?trackId=1", "https://www.netflix.com/watch/80057281")]
@@ -268,6 +279,17 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public async Task Wide_art_is_asked_for_by_its_path()
+        {
+            var token = _pairings.Issue();
+            string? asked = null;
+            var api = ArtApi(r => { asked = r; return Task.FromResult<(byte[], string)?>((new byte[] { 1, 2, 3 }, "image/jpeg")); });
+            var res = await api.HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/art/wide/abc123", ""));
+            Assert.Equal(200, res.Status);
+            Assert.Equal("wide/abc123", asked);
+        }
+
+        [Fact]
         public async Task Art_for_unknown_ref_is_404()
         {
             var token = _pairings.Issue();
@@ -284,6 +306,36 @@ namespace Baird.Tests.Services
             var api = ArtApi(_ => { called = true; return Task.FromResult<(byte[], string)?>((new byte[] { 1 }, "image/png")); });
             Assert.Equal(403, (await api.HandleAsync(new CastRequest("GET", "/phone/nope/remote/art/abc", ""))).Status);
             Assert.False(called);
+        }
+
+        private CastApi ProviderApi() =>
+            new(_pairings, _ => Task.FromResult(""), () => null, providerAsset: (k, n) => k == "netflix" && n == "logo.png" ? ("image/png", new byte[] { 1, 2 }) : null);
+
+        [Fact]
+        public async Task Provider_asset_route_serves_with_token()
+        {
+            var token = _pairings.Issue();
+            var res = await ProviderApi().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/netflix/logo.png", ""));
+            Assert.Equal(200, res.Status);
+            Assert.Equal("image/png", res.ContentType);
+            Assert.Equal(new byte[] { 1, 2 }, res.Body);
+            Assert.Equal("private, max-age=604800", res.CacheControl); // the URL carries the pairing token: never a shared cache
+        }
+
+        [Fact]
+        public async Task Provider_asset_route_without_pairing_is_refused()
+        {
+            _pairings.Issue();
+            Assert.Equal(403, (await ProviderApi().HandleAsync(new CastRequest("GET", "/phone/nope/remote/provider/netflix/logo.png", ""))).Status);
+        }
+
+        [Fact]
+        public async Task Provider_asset_route_unknown_is_404()
+        {
+            var token = _pairings.Issue();
+            Assert.Equal(404, (await ProviderApi().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/hbo/logo.png", ""))).Status);
+            Assert.Equal(404, (await ProviderApi().HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/netflix", ""))).Status);
+            Assert.Equal(404, (await new CastApi(_pairings, _ => Task.FromResult(""), () => null).HandleAsync(new CastRequest("GET", $"/phone/{token}/remote/provider/netflix/logo.png", ""))).Status);
         }
 
         [Fact]

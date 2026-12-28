@@ -275,14 +275,14 @@ namespace Baird.Tests.NewUi
         {
             var w = Build();
             var r = await w.Search.SearchAsync("simpsons", Channels, DateTimeOffset.UtcNow);
-            var all = new[] { r.Top! }.Concat(r.Titles).Where(h => h.Kind == HitKind.Title).ToList();
+            var all = r.OnDemand.Where(h => h.Kind == HitKind.Title).ToList();
             var simpsons = all.Where(h => h.Title!.Name == "The Simpsons").ToList();
             var t = Assert.Single(simpsons).Title!;
             Assert.Equal(new[] { "Jellyfin", "BBC iPlayer" }, t.Sources.Select(s => s.Service));
             Assert.Equal(456, t.Seerr!.TmdbId);
             Assert.Equal("On Jellyfin · also on BBC iPlayer", t.Where);
             Assert.Equal(Availability.Partial, t.Availability);
-            Assert.Same(simpsons[0], r.Top); // the best match is the top result
+            Assert.Same(simpsons[0], r.OnDemand[0]); // the best match comes first
         }
 
         [Fact]
@@ -290,12 +290,12 @@ namespace Baird.Tests.NewUi
         {
             var w = Build();
             var r = await w.Search.SearchAsync("severance", Channels, DateTimeOffset.UtcNow);
-            var t = r.Top!.Title!;
+            var t = r.OnDemand[0].Title!;
             Assert.Equal("Severance", t.Name);
             Assert.Empty(t.Sources);
             Assert.Equal(Availability.Get, t.Availability);
-            Assert.Equal("get", r.Top.Card.Badge);
-            Assert.Equal("https://image.tmdb.org/t/p/w500/sev.jpg", r.Top.Card.ImageUrl);
+            Assert.Equal("get", r.OnDemand[0].Card.Badge);
+            Assert.Equal("https://image.tmdb.org/t/p/w500/sev.jpg", r.OnDemand[0].Card.ImageUrl);
         }
 
         [Fact]
@@ -303,12 +303,12 @@ namespace Baird.Tests.NewUi
         {
             var w = Build();
             var r = await w.Search.SearchAsync("alien", Channels, DateTimeOffset.UtcNow);
-            var t = r.Top!.Title!;
+            var t = r.OnDemand[0].Title!;
             Assert.Equal(TitleKind.Film, t.Kind);
             Assert.Equal("alien", t.Best!.ItemId);
             Assert.Equal(348, t.Seerr!.TmdbId);
-            Assert.Equal("http://stream/alien", r.Top.Card.StreamUrl);
-            Assert.Empty(r.Titles);
+            Assert.Equal("http://stream/alien", r.OnDemand[0].Card.StreamUrl);
+            Assert.Single(r.OnDemand);
         }
 
         [Fact]
@@ -316,9 +316,9 @@ namespace Baird.Tests.NewUi
         {
             var w = Build();
             var byNumber = await w.Search.SearchAsync("104", Channels, DateTimeOffset.UtcNow);
-            Assert.Equal("ch4", byNumber.Top!.Card.Channel!.Id);
-            Assert.Equal(HitKind.Channel, byNumber.Top.Kind);
-            Assert.Equal("The Simpsons", byNumber.Top.Card.Programme!.Title); // channel results say what's on
+            Assert.Equal("ch4", byNumber.Live[0].Card.Channel!.Id);
+            Assert.Equal(HitKind.Channel, byNumber.Live[0].Kind);
+            Assert.Equal("The Simpsons", byNumber.Live[0].Card.Programme!.Title); // channel results say what's on
 
             var simpsons = await w.Search.SearchAsync("simps", Channels, DateTimeOffset.UtcNow);
             var listing = Assert.Single(simpsons.OnTv);
@@ -349,7 +349,7 @@ namespace Baird.Tests.NewUi
             var w = Build();
             var slow = new CatalogueSearch(w.Data, w.Epg, new SlowSeerr(), timeout: TimeSpan.FromMilliseconds(200));
             var r = await slow.SearchAsync("alien", Channels, DateTimeOffset.UtcNow);
-            Assert.Equal("Alien", r.Top!.Title!.Name);
+            Assert.Equal("Alien", r.OnDemand[0].Title!.Name);
         }
 
         private sealed class SlowSeerr : IJellyseerrService
@@ -364,7 +364,7 @@ namespace Baird.Tests.NewUi
         private static async Task<ShowDetails> Simpsons(World w)
         {
             var r = await w.Search.SearchAsync("simpsons", Channels, DateTimeOffset.UtcNow);
-            return await w.Shows.DetailsAsync(r.Top!.Title!, fresh: true);
+            return await w.Shows.DetailsAsync(r.OnDemand[0].Title!, fresh: true);
         }
 
         [Fact]
@@ -395,7 +395,7 @@ namespace Baird.Tests.NewUi
         {
             w.History.Add(new HistoryItem { Id = finishedId, LastPosition = TimeSpan.FromMinutes(22), Duration = TimeSpan.FromMinutes(22), LastWatched = DateTime.Now, IsFinished = true });
             var r = await w.Search.SearchAsync("simpsons", Channels, DateTimeOffset.UtcNow);
-            return await w.Shows.FollowingAsync(r.Top!.Title!);
+            return await w.Shows.FollowingAsync(r.OnDemand[0].Title!);
         }
 
         [Fact]
@@ -422,7 +422,7 @@ namespace Baird.Tests.NewUi
             var w = Build();
             w.History.Add(new HistoryItem { Id = "s1e1", LastPosition = TimeSpan.FromMinutes(5), Duration = TimeSpan.FromMinutes(22), LastWatched = DateTime.Now });
             var r = await w.Search.SearchAsync("simpsons", Channels, DateTimeOffset.UtcNow);
-            Assert.Null(await w.Shows.FollowingAsync(r.Top!.Title!));
+            Assert.Null(await w.Shows.FollowingAsync(r.OnDemand[0].Title!));
         }
 
         [Fact]
@@ -463,7 +463,7 @@ namespace Baird.Tests.NewUi
         {
             var w = Build();
             var r = await w.Search.SearchAsync("severance", Channels, DateTimeOffset.UtcNow);
-            var d = await w.Shows.DetailsAsync(r.Top!.Title!);
+            var d = await w.Shows.DetailsAsync(r.OnDemand[0].Title!);
             Assert.Equal(new[] { SeasonState.Missing, SeasonState.Missing }, d.Seasons.Select(s => s.State));
             Assert.Equal(9, d.Seasons[0].Episodes.Count);
             Assert.Null(d.Next);
@@ -594,7 +594,7 @@ namespace Baird.Tests.NewUi
             return (search, new ShowData(data, seerr, search), gated, seerr);
         }
 
-        private static IEnumerable<SearchHit> All(SearchResults r) => (r.Top == null ? Array.Empty<SearchHit>() : new[] { r.Top }).Concat(r.Titles);
+        private static IEnumerable<SearchHit> All(SearchResults r) => r.OnDemand.Concat(r.YouTube);
 
         [Fact]
         public async Task Results_arrive_source_by_source_and_say_checking_your_library_until_it_has_answered()
@@ -739,8 +739,8 @@ namespace Baird.Tests.NewUi
             nf.Items.Add(Item("nf-1", "Wednesday", source: "Netflix", stream: "https://www.netflix.com/watch/1"));
             var data = new DataService(new List<IMediaProvider> { nf }, new NoHistory(), new NoWatchlist(), new MediaItemCache(), new MockMediaDataCache());
             var r = await new CatalogueSearch(data, new MockEpgService(), null).SearchAsync("wednesday", Channels, DateTimeOffset.UtcNow);
-            Assert.Equal(PlayVia.Browser, r.Top!.Card.Via);
-            Assert.Equal("https://www.netflix.com/watch/1", r.Top.Card.StreamUrl);
+            Assert.Equal(PlayVia.Browser, r.OnDemand[0].Card.Via);
+            Assert.Equal("https://www.netflix.com/watch/1", r.OnDemand[0].Card.StreamUrl);
         }
     }
 }
