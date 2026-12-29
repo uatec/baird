@@ -13,19 +13,24 @@ import sys
 import time
 import uuid
 import wave
+from collections import deque
+from datetime import datetime
 from typing import NamedTuple
 
+import evidence
 from endpoint import Endpointer
 
 CONFIG_PATH = "~/.baird/config.ini"
 SOCKET_PATH = "~/.baird/voice.sock"
 AUDIO_DIR = "~/.baird/voice"
+SAMPLES_DIR = "~/.baird/voice/samples"
 
 RATE = 16000
 WAKE_BYTES = 1280 * 2  # 80 ms of 16-bit mono, what openWakeWord takes
 VAD_MS = 30
 VAD_BYTES = RATE * VAD_MS // 1000 * 2
 COOLDOWN_FRAMES = 25  # 2 s of wake frames
+PRE_ROLL_SECONDS = 2
 RESTART_SECONDS = 2
 LOAD_RETRY_SECONDS = 600
 
@@ -39,6 +44,10 @@ class Config(NamedTuple):
     no_speech_s: float
     mic: str
     vad_threshold: float = 0.5
+    patience: int = 3  # wake frames in a row at or above the threshold
+    vad_gate: float = 0.5  # how sure the VAD must be that the wake was speech; 0 doesn't ask it
+    keep: bool = False
+    reference: bool = True
 
 
 class StreamEnded(Exception):
@@ -95,6 +104,10 @@ def load_config(path):
         no_speech_s=number("WakeNoSpeechSeconds", 4, float),
         mic=text("WakeMic", ""),
         vad_threshold=number("WakeVadThreshold", 0.5, float),
+        patience=number("WakePatienceFrames", 3, int),
+        vad_gate=number("WakeVadGate", 0.5, float),
+        keep=text("VoiceKeepRecordings", "").lower() == "on",
+        reference=text("WakeReference", "on").lower() != "off",
     )
 
 
@@ -133,26 +146,35 @@ class SileroSpeech:
         self._vad = vad
         self._threshold = threshold
 
-    def __call__(self, frame):
+    def __call__(self, frame, threshold=None):
         import numpy as np
 
-        return bool(self._vad.predict(np.frombuffer(frame, dtype=np.int16)) >= self._threshold)
+        threshold = self._threshold if threshold is None else threshold
+        return bool(self._vad.predict(np.frombuffer(frame, dtype=np.int16)) >= threshold)
 
     def reset(self):
-        """The VAD carries state from frame to frame: called between requests."""
+        """The VAD carries state from frame to frame: called before the wake gate and before each recording."""
         self._vad.reset_states()
 
 
 def record(stream, is_speech, config):
-    """The audio of the request that follows the wake word, or None if nobody spoke."""
+    """
+    The audio of the request that follows the wake word, or None if nobody spoke, and how the recording ended:
+    "silence", "cap" or "no speech".
+    """
     endpointer = Endpointer(config.silence_ms, config.max_s, config.no_speech_s, VAD_MS)
     audio = bytearray()
+    quiet_ms = 0
     while True:
         frame = read_frame(stream, VAD_BYTES)
         audio += frame
-        result = endpointer.feed(is_speech(frame))
+        speech = is_speech(frame)
+        quiet_ms = 0 if speech else quiet_ms + VAD_MS
+        result = endpointer.feed(speech)
+        if result == "done":
+            return bytes(audio), "silence" if quiet_ms >= config.silence_ms else "cap"
         if result:
-            return bytes(audio) if result == "done" else None
+            return None, "no speech"
 
 
 def write_wav(path, audio):
@@ -166,11 +188,23 @@ def write_wav(path, audio):
     os.replace(partial, path)
 
 
-def request(stream, is_speech, config, audio_dir):
-    """The lines of one wake, recording the request between the first and the second."""
+def request(stream, is_speech, config, audio_dir, on_done=None):
+    """
+    The lines of one wake, recording the request between the first and the second. on_done is told how the recording
+    ended and how many seconds it lasted.
+    """
     yield "woke"
     try:
-        audio = record(stream, is_speech, config)
+        frames = 0
+
+        def counted(frame):
+            nonlocal frames
+            frames += 1
+            return is_speech(frame)
+
+        audio, ended = record(stream, counted, config)
+        if on_done:
+            on_done(ended, frames * VAD_MS / 1000)
         if audio is not None:
             # A new name each time: Baird deletes a recording when it has finished with it, which may be after the next.
             heard_path = os.path.join(audio_dir, f"heard-{uuid.uuid4().hex}.wav")
@@ -182,25 +216,90 @@ def request(stream, is_speech, config, audio_dir):
     yield "nothing" if audio is None else f"heard {heard_path}"
 
 
+class Tee:
+    """A stream that remembers what was read from it."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self.audio = bytearray()
+
+    def read(self, size):
+        data = self._stream.read(size)
+        self.audio += data
+        return data
+
+
+def spoken(frames, is_speech, config):
+    """Whether the VAD takes the end of any of these wake frames for speech."""
+    if not config.vad_gate:
+        return True
+    is_speech.reset()
+    return any([is_speech(frame[-VAD_BYTES:], config.vad_gate) for frame in frames])
+
+
+def wake(stream, is_speech, config, pre_roll, is_spoken, score):
+    """
+    Records and sends a wake that was spoken, ignores one that wasn't, and keeps the evidence of either if asked to.
+    pre_roll is the audio up to and including the wake.
+    """
+    stamp = datetime.now()
+    recording = Tee(stream)
+    how = {"seconds": 0.0, "ended": "n/a"}
+    decision = "accepted"
+
+    def done(ended, seconds):
+        how.update(ended=ended, seconds=seconds)
+
+    try:
+        if not is_spoken:
+            decision = "ignored: no speech"
+            log("Ignored the wake: no speech.")
+            return
+        is_speech.reset()
+        lines = request(recording, is_speech, config, os.path.expanduser(AUDIO_DIR), done)
+        if send(os.path.expanduser(SOCKET_PATH), lines) is False and not recording.audio:
+            decision = "ignored: Baird isn't listening"
+    except StreamEnded:
+        how.update(ended="microphone stopped", seconds=len(recording.audio) / (RATE * 2))
+        raise
+    finally:
+        if config.keep:
+            evidence.keep(os.path.expanduser(SAMPLES_DIR), stamp, pre_roll + bytes(recording.audio), {
+                "time": f"{stamp:%Y-%m-%d %H:%M:%S}",
+                "mic score": f"{score:.2f}",
+                "reference score": "n/a",
+                "decision": decision,
+                "recording": f"{how['seconds']:.1f} s",
+                "ended by": how["ended"],
+            })
+
+
 def listen(stream, model, is_speech, config):
     import numpy as np
 
+    preroll = evidence.PreRoll(PRE_ROLL_SECONDS)
+    sustained = evidence.Sustained(config.patience)
+    recent = deque(maxlen=max(config.patience, 1))  # (frame, score) of what sustained has been fed
+
     def score():
-        frame = np.frombuffer(read_frame(stream, WAKE_BYTES), dtype=np.int16)
-        return max(model.predict(frame).values())
+        frame = read_frame(stream, WAKE_BYTES)
+        preroll.add(frame)
+        value = max(model.predict(np.frombuffer(frame, dtype=np.int16)).values())
+        recent.append((frame, value))
+        return value
 
     while True:
-        woke = score()
-        if woke < config.threshold:
+        if not sustained.feed(score(), config.threshold):
             continue
-        log(f"Woke, score {woke:.2f}.")
-        is_speech.reset()
-        send(os.path.expanduser(SOCKET_PATH),
-             request(stream, is_speech, config, os.path.expanduser(AUDIO_DIR)))
+        peak = max(value for _, value in recent)
+        log(f"Woke, score {peak:.2f}.")
+        is_spoken = spoken([frame for frame, _ in recent], is_speech, config)
+        wake(stream, is_speech, config, preroll.audio(), is_spoken, peak)
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
         for _ in range(COOLDOWN_FRAMES):
             score()
         model.reset()
+        sustained.reset()
 
 
 def record_command(mic):

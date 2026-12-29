@@ -11,4 +11,4 @@ python3 -m venv "$TARGET/venv"
 # On its own, without its dependencies: it asks for tflite-runtime, which has no wheels past Python 3.11. It is run
 # with ONNX instead, and what that needs is in requirements.txt.
 "$TARGET/venv/bin/pip" install --no-deps openwakeword==0.6.0
-cp "$SOURCE/baird_wake.py" "$SOURCE/endpoint.py" "$TARGET/"
+cp "$SOURCE/baird_wake.py" "$SOURCE/endpoint.py" "$SOURCE/evidence.py" "$TARGET/"

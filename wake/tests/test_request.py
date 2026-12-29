@@ -109,5 +109,5 @@ def test_the_vad_forgets_the_last_request_before_the_next(monkeypatch, tmp_path)
     monkeypatch.setattr(baird_wake, "send", lambda path, lines: resets.append(vad.resets))
     frames = io.BytesIO(bytes(baird_wake.WAKE_BYTES * (2 + 2 * baird_wake.COOLDOWN_FRAMES)))
     with pytest.raises(baird_wake.StreamEnded):
-        baird_wake.listen(frames, Model(), baird_wake.SileroSpeech(vad, 0.5), CONFIG)
+        baird_wake.listen(frames, Model(), baird_wake.SileroSpeech(vad, 0.5), CONFIG._replace(vad_gate=0))
     assert resets == [1, 2]
