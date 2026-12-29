@@ -1,5 +1,8 @@
 import io
 import subprocess
+import sys
+import threading
+import types
 
 import pytest
 
@@ -129,7 +132,9 @@ def test_an_accepted_wake_records_the_after_window_too(sent, tmp_path):
     audio = b"".join(bytes([number]) * FRAME for number in range(1, 101))
     vad = gate_only()
     vad.speech = speech
-    listen(model, clock, evidence.ReferenceGate(), vad, CONFIG._replace(keep=True), audio)
+    gate = evidence.ReferenceGate()
+    gate.running = True
+    listen(model, clock, gate, vad, CONFIG._replace(keep=True), audio)
 
     assert sent == [["woke", "nothing"]]
     assert recorded.startswith(audio[3 * FRAME:(3 + AFTER_FRAMES) * FRAME])  # nothing of the request is lost
@@ -171,6 +176,10 @@ def test_no_reference_stream_still_wakes(sent, capsys):
     assert capsys.readouterr().out.lower().count("reference") == 1
 
 
+def reference_lines(capsys):
+    return [line for line in capsys.readouterr().out.splitlines() if "reference" in line.lower()]
+
+
 def test_a_reference_that_cannot_start_is_logged_once(monkeypatch, capsys):
     def missing(*args, **kwargs):
         raise OSError("no pw-record")
@@ -178,10 +187,92 @@ def test_a_reference_that_cannot_start_is_logged_once(monkeypatch, capsys):
     monkeypatch.setattr(baird_wake, "load_model", lambda name: Model())
     monkeypatch.setattr(subprocess, "run", missing)
     monkeypatch.setattr(subprocess, "Popen", missing)
-    gate, recorder = baird_wake.start_reference(CONFIG)
-    assert recorder is None and gate.heard(0) is None
-    lines = capsys.readouterr().out.lower().splitlines()
-    assert len([line for line in lines if "reference" in line]) == 1
+    reference = baird_wake.Reference(CONFIG)
+    reference.start()
+    reference.start()
+    reference.kill()
+    assert not reference.gate.running
+    assert len(reference_lines(capsys)) == 1
+
+
+def test_a_reference_model_that_cannot_load_is_not_tried_again(monkeypatch, capsys):
+    loads = []
+
+    def broken(name):
+        loads.append(name)
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr(baird_wake, "load_model", broken)
+    reference = baird_wake.Reference(CONFIG)
+    reference.start()
+    reference.start()
+    assert len(loads) == 1 and not reference.gate.running
+    assert len(reference_lines(capsys)) == 1
+
+
+def test_a_wake_while_the_reference_is_down_says_off(sent, tmp_path):
+    gate = evidence.ReferenceGate()
+    baird_wake.watch_reference(io.BytesIO(bytes(FRAME)), Model(), gate, 0.5)
+    with pytest.raises(baird_wake.StreamEnded):
+        baird_wake.listen(io.BytesIO(bytes(FRAME * 200)), Model(0.9, 0.9, 0.9), gate_only(), CONFIG._replace(keep=True), gate)
+    assert sent == [["woke", "nothing"]]
+    assert note(tmp_path)["reference score"] == "off"
+
+
+def test_main_starts_the_reference_again_when_the_mic_restarts(monkeypatch, capsys):
+    """The reference stream ends, then the mic's: the reference is started again, and each outage is logged once."""
+    # What the reference's pw-record gives each time it is started: nothing, nothing, a frame.
+    streams = [b"", b"", bytes(FRAME)]
+    started, killed, loaded, gates = [], [], [], []
+
+    class Recorder:
+        def __init__(self, command, **kwargs):
+            self.is_reference = "-P" in command
+            self.stdout = io.BytesIO(streams.pop(0) if self.is_reference else b"")
+            if self.is_reference:
+                started.append(self)
+
+        def kill(self):
+            if self.is_reference:
+                killed.append(self)
+
+        def wait(self):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    def listen(stream, model, is_speech, config, gate):
+        for thread in threading.enumerate():
+            if thread.name == "reference":
+                thread.join(5)
+        gates.append(gate)
+        if len(gates) == 3:
+            raise KeyboardInterrupt
+        raise baird_wake.StreamEnded()
+
+    vad = types.ModuleType("openwakeword.vad")
+    vad.VAD = lambda: None
+    monkeypatch.setitem(sys.modules, "openwakeword", types.ModuleType("openwakeword"))
+    monkeypatch.setitem(sys.modules, "openwakeword.vad", vad)
+    monkeypatch.setattr(baird_wake, "load_config", lambda path: CONFIG)
+    monkeypatch.setattr(baird_wake, "load_model", lambda name: loaded.append(name) or Model())
+    monkeypatch.setattr(baird_wake, "listen", listen)
+    monkeypatch.setattr(baird_wake.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=""))
+    monkeypatch.setattr(subprocess, "Popen", Recorder)
+    with pytest.raises(KeyboardInterrupt):
+        baird_wake.main()
+
+    assert len(started) == 3 and set(started) <= set(killed)
+    assert len(loaded) == 2  # the mic's model and the reference's, once each
+    assert gates[0] is gates[1] is gates[2]
+    lines = reference_lines(capsys)
+    assert ["stopped" in line for line in lines] == [True, False, True]  # stopped, started again, stopped
+    assert "started again" in lines[1]
 
 
 def test_the_reference_records_what_the_default_sink_plays(monkeypatch):

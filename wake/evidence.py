@@ -1,7 +1,7 @@
 """
 What the wake service holds on to for each wake: the audio just before it, how long the score stayed up, when the wake
-word was last heard in what the Pi itself was playing, and, with Baird:VoiceKeepRecordings=on, a recording and a note of what was decided. It shares ~/.baird/voice/samples, and its cap,
-with Baird's VoiceSamples.
+word was last heard in what the Pi itself was playing, and, with Baird:VoiceKeepRecordings=on, a recording and a note of
+what was decided. It shares ~/.baird/voice/samples, and its cap, with Baird's VoiceSamples.
 """
 import glob
 import os
@@ -53,6 +53,8 @@ class ReferenceGate:
         self._after = after
         self._heard = []  # (time, score), oldest first
         self._lock = threading.Lock()
+        self.running = False  # what the Pi plays is arriving
+        self.down = False  # the current outage has been logged
 
     def note(self, at, score, threshold):
         if score < threshold:

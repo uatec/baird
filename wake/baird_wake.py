@@ -327,10 +327,10 @@ def listen(stream, model, is_speech, config, gate=None, now=time.monotonic):
         heard = preroll.audio()
         is_spoken = spoken(heard, is_speech, config)
         after, reference, why = b"", "n/a", None
-        if gate:
+        if gate is not None:
             after = b"".join(score()[1] for _ in range(AFTER_FRAMES))
             best = gate.best(woke_at)
-            reference = f"{best[1]:.2f}" if best else "none"
+            reference = f"{best[1]:.2f}" if best else "none" if gate.running else "off"
             why = best and f"reference {best[1]:.2f} at {best[0] - woke_at:+.1f} s"
         wake(stream, is_speech, config, heard, after, is_spoken, peak, reference, why)
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
@@ -374,6 +374,14 @@ def load_model(name):
     return openwakeword.Model(wakeword_models=[path if custom else name], inference_framework=framework)
 
 
+def reference_down(gate, message):
+    """Says why the reference isn't running, once per outage."""
+    gate.running = False
+    if not gate.down:
+        gate.down = True
+        log(message)
+
+
 def watch_reference(stream, model, gate, threshold, now=time.monotonic):
     """Notes in the gate when the model hears the wake word in what the Pi plays, until the stream ends."""
     try:
@@ -382,32 +390,54 @@ def watch_reference(stream, model, gate, threshold, now=time.monotonic):
         while True:
             frame = read_frame(stream, WAKE_BYTES)
             at = now()
+            gate.running = True
+            if gate.down:
+                gate.down = False
+                log("The reference started again.")
             gate.note(at, max(model.predict(np.frombuffer(frame, dtype=np.int16)).values()), threshold)
     except StreamEnded:
-        log("The reference recording stopped; carrying on without it.")
+        reference_down(gate, "The reference recording stopped; carrying on without it.")
     except Exception as error:
-        log(f"The reference failed, carrying on without it: {type(error).__name__}: {error}")
+        reference_down(gate, f"The reference failed, carrying on without it: {type(error).__name__}: {error}")
 
 
-def start_reference(config):
+class Reference:
     """
-    Starts listening to what the Pi plays, on a thread, with a model of its own. Returns the gate it notes in and its
-    pw-record, which is None if it couldn't start: the gate then stays empty. It isn't restarted.
+    Listens to what the Pi plays, on a thread, with a model of its own, and notes in its gate. start() does nothing
+    while that is running, so it can be called again to bring it back.
     """
-    gate = evidence.ReferenceGate()
-    try:
-        model = load_model(config.model)
-        recorder = subprocess.Popen(reference_command(), stdout=subprocess.PIPE)
-    except Exception as error:
-        log(f"Couldn't start the reference, carrying on without it: {type(error).__name__}: {error}")
-        return gate, None
 
-    def watch():
-        watch_reference(recorder.stdout, model, gate, config.threshold)
+    def __init__(self, config):
+        self.gate = evidence.ReferenceGate()
+        self._threshold = config.threshold
+        self._recorder = None
+        self._thread = None
+        try:
+            self._model = load_model(config.model)
+        except Exception as error:
+            self._model = None
+            reference_down(self.gate, f"Couldn't load the reference model: {type(error).__name__}: {error}")
+
+    def start(self):
+        if self._model is None or (self._thread and self._thread.is_alive()):
+            return
+        try:
+            self._model.reset()
+            self._recorder = subprocess.Popen(reference_command(), stdout=subprocess.PIPE)
+        except Exception as error:
+            reference_down(self.gate, f"Couldn't start the reference: {type(error).__name__}: {error}")
+            return
+        self._thread = threading.Thread(target=self._watch, args=(self._recorder,), name="reference", daemon=True)
+        self._thread.start()
+
+    def _watch(self, recorder):
+        watch_reference(recorder.stdout, self._model, self.gate, self._threshold)
         recorder.kill()  # if it was the model that failed, nothing reads the pipe any more
+        recorder.wait()
 
-    threading.Thread(target=watch, name="reference", daemon=True).start()
-    return gate, recorder
+    def kill(self):
+        if self._recorder:
+            self._recorder.kill()
 
 
 def main(sleep=time.sleep):
@@ -427,15 +457,17 @@ def main(sleep=time.sleep):
         sleep(LOAD_RETRY_SECONDS)  # so systemd doesn't restart it over and over
         return 1
 
-    gate, reference = start_reference(config) if config.reference else (None, None)
+    reference = Reference(config) if config.reference else None
     try:
         while True:
             try:
+                if reference:
+                    reference.start()  # again, if it stopped: PipeWire restarting ends both recordings
                 command = record_command(config.mic)
                 with subprocess.Popen(command, stdout=subprocess.PIPE) as recorder:
                     log(f"Listening for {config.model} (threshold {config.threshold}).")
                     try:
-                        listen(recorder.stdout, model, is_speech, config, gate)
+                        listen(recorder.stdout, model, is_speech, config, reference and reference.gate)
                     finally:
                         recorder.kill()
             except StreamEnded:
