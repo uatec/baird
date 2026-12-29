@@ -505,6 +505,18 @@ namespace Baird.NewUi.Adapters
                 Rating: r.VoteAverage > 0 ? r.VoteAverage : null, Title: title);
         }
 
+        /// <summary>
+        /// The names in the trending lists already loaded (the top rows of the providers' spaces), never asking for any: each
+        /// provider's first, then each one's second, and so on.
+        /// </summary>
+        public IReadOnlyList<string> HeldTrendingTitles()
+        {
+            var rows = Providers.All
+                .Select(p => _service.TryGetValue(p.TmdbId, out var held) ? held.Trending.Cards : ServiceTrending.None.Cards).ToList();
+            return Enumerable.Range(0, rows.Max(r => r.Count))
+                .SelectMany(i => rows.Where(r => i < r.Count).Select(r => r[i].Label)).ToList();
+        }
+
         /// <summary>What's popular on one streaming service in the UK (Seerr/TMDB): movies and series interleaved.</summary>
         public async Task<IReadOnlyList<HomeCard>> ServiceTrendingAsync(int providerId) => (await ServiceTrendingPairAsync(providerId).ConfigureAwait(false)).Cards;
 

@@ -26,7 +26,7 @@ namespace Baird.Services
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".baird", "voice", "samples");
 
         /// <summary>Copies the recording (the caller still deletes its own) and writes its note beside it.</summary>
-        public void Keep(string wavPath, string source, string? heard, TimeSpan took)
+        public void Keep(string wavPath, string source, string? heard, TimeSpan took, string? recogniser = null)
         {
             try
             {
@@ -39,7 +39,8 @@ namespace Baird.Services
                     $"time: {now:yyyy-MM-dd HH:mm:ss}\n" +
                     $"source: {source}\n" +
                     $"heard: {(heard == null ? "(nothing)" : $"\"{heard}\"")}\n" +
-                    $"transcribed in: {took.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s\n");
+                    $"transcribed in: {took.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s\n" +
+                    (recogniser == null ? "" : $"recogniser: {recogniser}\n"));
                 foreach (var old in Directory.GetFiles(_dir, "*.wav").OrderByDescending(f => f, StringComparer.Ordinal).Skip(_max))
                 {
                     File.Delete(old);

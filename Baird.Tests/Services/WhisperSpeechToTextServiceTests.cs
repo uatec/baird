@@ -1,4 +1,12 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using Baird.Services;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace Baird.Tests.Services
@@ -36,5 +44,56 @@ namespace Baird.Tests.Services
         [InlineData("/usr/lib")]
         public void Nowhere_to_find_them_leaves_Whisper_to_look_for_itself(string? libraryPath) =>
             Assert.Null(WhisperSpeechToTextService.NativeLibraryRoot("/home/uatec/.cache/baird", libraryPath, "linux-arm64", f => f == InLibexec));
+
+        private sealed class Answer(HttpStatusCode status, string body) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+                Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        }
+
+        /// <summary>A service with no local model, asking a cuboid that answers like this.</summary>
+        private static async Task<(string? Heard, List<string> Recognised)> Transcribe(HttpStatusCode status, string body, Func<string>? prompt = null)
+        {
+            var wav = Path.Combine(Path.GetTempPath(), $"baird-stt-{Guid.NewGuid():N}.wav");
+            File.WriteAllText(wav, "RIFFaudio");
+            try
+            {
+                using var speech = new WhisperSpeechToTextService(new ConfigurationBuilder().Build())
+                {
+                    Remote = new RemoteSpeechToText(new HttpClient(new Answer(status, body)), new Uri("http://cuboid:8000"), "m", TimeSpan.FromSeconds(5)),
+                    Prompt = prompt,
+                };
+                var recognised = new List<string>();
+                speech.Recognised += recognised.Add;
+                return (await speech.TranscribeFileAsync(wav), recognised);
+            }
+            finally { File.Delete(wav); }
+        }
+
+        [Fact]
+        public async Task What_the_remote_heard_is_the_answer()
+        {
+            var (heard, recognised) = await Transcribe(HttpStatusCode.OK, "{\"text\":\"Play Bluey.\"}");
+
+            Assert.Equal("Play Bluey.", heard);
+            Assert.Matches(@"^cuboid, \d+\.\d s$", Assert.Single(recognised));
+        }
+
+        [Fact]
+        public async Task Falls_back_to_the_Pi_when_the_remote_fails()
+        {
+            var (heard, recognised) = await Transcribe(HttpStatusCode.InternalServerError, "");
+
+            Assert.Null(heard); // there is no local model here
+            Assert.Matches(@"^Pi, \d+\.\d s \(cuboid: HTTP 500\)$", Assert.Single(recognised));
+        }
+
+        [Fact]
+        public async Task A_prompt_that_cannot_be_built_falls_back_too()
+        {
+            var (_, recognised) = await Transcribe(HttpStatusCode.OK, "{\"text\":\"x\"}", () => throw new InvalidOperationException("no titles"));
+
+            Assert.Contains("cuboid: no titles", Assert.Single(recognised));
+        }
     }
 }

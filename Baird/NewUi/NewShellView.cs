@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -542,6 +545,16 @@ namespace Baird.NewUi
                 // Baird:VoiceKeepRecordings=on keeps each request's audio and what was heard, to compare recognisers on real use.
                 if (string.Equals(config["Baird:VoiceKeepRecordings"], "on", StringComparison.OrdinalIgnoreCase))
                     speech.Samples = new VoiceSamples(VoiceSamples.DefaultDir);
+                // Baird:VoiceServer: a speech service (cuboid) asked first; the Pi's Whisper takes over when it can't answer.
+                if (RemoteSpeechToText.ServerFrom(config["Baird:VoiceServer"]) is { } server)
+                {
+                    var model = config["Baird:VoiceServerModel"]?.Trim();
+                    speech.Remote = new RemoteSpeechToText(new HttpClient(), server,
+                        string.IsNullOrEmpty(model) ? RemoteSpeechToText.DefaultModel : model, RemoteSpeechToText.DefaultTimeout);
+                    var wakePhrase = VoicePrompt.WakePhrase(WakeWordName(config));
+                    speech.Prompt = () => VoicePrompt.Build(wakePhrase, VoiceTitles(), VoicePrompt.ServerMaxChars);
+                    speech.Recognised += _voiceLog.Recognised;
+                }
                 var voicePlay = new VoicePlay(
                     q => _ctx.Search.SearchAsync(q, _ctx.Channels, DateTimeOffset.Now),
                     title => _ctx.Shows!.DetailsAsync(title),
@@ -638,6 +651,20 @@ namespace Baird.NewUi
                 nothing: () => { Dispatcher.UIThread.Post(() => _ = session.NothingAsync()); return Task.CompletedTask; });
             socket.Start();
             return socket;
+        }
+
+        /// <summary>
+        /// Names likely to be asked for, likeliest first, from what is already loaded: Continue watching, the first channels,
+        /// what's trending on the providers, then the other channels.
+        /// </summary>
+        private IEnumerable<string> VoiceTitles()
+        {
+            const int FirstChannels = 20; // the main channels; there are far too many to list them all first
+            var channels = _ctx.Channels.Select(c => c.Name).ToList();
+            return (_ctx.Home.LastUpNext ?? Array.Empty<Model.HomeCard>()).Select(c => c.Channel?.Name ?? c.Heading)
+                .Concat(channels.Take(FirstChannels))
+                .Concat(_ctx.Home.HeldTrendingTitles())
+                .Concat(channels.Skip(FirstChannels));
         }
 
         /// <summary>Plays or searches for what was asked, saying so on screen if that fails.</summary>

@@ -129,22 +129,62 @@ namespace Baird.Services
         /// <summary>Where a copy of each request is kept (Baird:VoiceKeepRecordings), or null to keep none.</summary>
         public VoiceSamples? Samples { get; set; }
 
+        /// <summary>A speech server asked before the Pi's own Whisper (Baird:VoiceServer), or null to use only the Pi's.</summary>
+        public RemoteSpeechToText? Remote { get; set; }
+
+        /// <summary>What <see cref="Remote"/> is told to expect, built for each request.</summary>
+        public Func<string>? Prompt { get; set; }
+
+        /// <summary>Which recogniser a request went to and how long it took, e.g. "cuboid, 1.4 s" or "Pi, 11.2 s (cuboid: timed out)".</summary>
+        public event Action<string>? Recognised;
+
         /// <summary>
         /// What was said in a WAV recording, or null if nothing could be made of it. The file is left where it is;
         /// <paramref name="source"/> ("wake" or "key") only names the kept copy.
         /// </summary>
         public async Task<string?> TranscribeFileAsync(string wavPath, string source = "wake")
         {
+            var took = Stopwatch.StartNew();
+            string? failure = null;
+            if (Remote is { } remote)
+            {
+                // Not behind the semaphore: a request cuboid can answer mustn't wait for a slow one on the Pi.
+                var result = await AskAsync(remote, wavPath);
+                if (result.Text is { } text)
+                {
+                    Console.WriteLine($"[WhisperSTT] Transcript from cuboid: \"{text}\"");
+                    return Done(wavPath, source, text, took.Elapsed, "cuboid", null);
+                }
+                failure = result.Failure;
+            }
+
             // One at a time, and off the caller's thread: loading the model blocks.
             await _transcribing.WaitAsync();
             try
             {
-                var took = Stopwatch.StartNew();
                 var heard = await Task.Run(() => LoadAndTranscribeAsync(wavPath));
-                Samples?.Keep(wavPath, source, heard, took.Elapsed);
-                return heard;
+                return Done(wavPath, source, heard, took.Elapsed, "Pi", failure);
             }
             finally { _transcribing.Release(); }
+        }
+
+        private async Task<RemoteResult> AskAsync(RemoteSpeechToText remote, string wavPath)
+        {
+            try { return await remote.TranscribeAsync(wavPath, Prompt?.Invoke() ?? "", CancellationToken.None); }
+            catch (Exception ex) { return new(null, ex.Message); } // the prompt's builder
+        }
+
+        /// <summary>Keeps the request and says who heard it; <paramref name="took"/> is what the viewer waited, a failed remote included.</summary>
+        private string? Done(string wavPath, string source, string? heard, TimeSpan took, string by, string? remoteFailure)
+        {
+            var recogniser = FormattableString.Invariant($"{by}, {took.TotalSeconds:0.0} s")
+                + (remoteFailure == null ? "" : $" (cuboid: {remoteFailure})");
+            Console.WriteLine($"[WhisperSTT] Recognised by {recogniser}");
+            Samples?.Keep(wavPath, source, heard, took, recogniser);
+            // Only watching: a listener's failure must not lose what was heard.
+            try { Recognised?.Invoke(recogniser); }
+            catch (Exception ex) { Console.WriteLine($"[WhisperSTT] Couldn't report the recogniser: {ex.Message}"); }
+            return heard;
         }
 
         private async Task<string?> LoadAndTranscribeAsync(string wavPath)
