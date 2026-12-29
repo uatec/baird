@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
 The wake-word service: listens to the microphone for the wake word, records what is said next and tells Baird over
-~/.baird/voice.sock. One connection per wake, carrying "woke" and then "heard <wav path>" or "nothing".
+~/.baird/voice.sock. One connection per wake, carrying "woke" and then "heard <wav path>" or "nothing". A wake that the
+same model also heard just before in what the Pi is playing was the TV talking, and is ignored (WakeReference).
 
 openwakeword (which also brings the Silero voice activity detector) and numpy are imported where they are used, so the rest can be tested without them.
 """
 import configparser
+import math
 import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 import wave
@@ -32,6 +35,7 @@ VAD_BYTES = RATE * VAD_MS // 1000 * 2
 COOLDOWN_FRAMES = 25  # 2 s of wake frames
 PRE_ROLL_SECONDS = 2
 GATE_BYTES = RATE * 2 // VAD_BYTES * VAD_BYTES  # the last second or so, in whole VAD frames
+AFTER_FRAMES = math.ceil(0.3 * RATE * 2 / WAKE_BYTES)  # how long the reference has to catch up with the mic
 RESTART_SECONDS = 2
 LOAD_RETRY_SECONDS = 600
 
@@ -243,13 +247,26 @@ def spoken(audio, is_speech, config):
     return any(is_speech(window[at:at + VAD_BYTES], config.vad_gate) for at in range(first, len(window), VAD_BYTES))
 
 
-def wake(stream, is_speech, config, pre_roll, is_spoken, score):
+class Replay:
+    """A stream that gives back what has already been read from another, then carries on reading it."""
+
+    def __init__(self, audio, stream):
+        self._audio = audio
+        self._stream = stream
+
+    def read(self, size):
+        data, self._audio = self._audio[:size], self._audio[size:]
+        return data + self._stream.read(size - len(data)) if len(data) < size else data
+
+
+def wake(stream, is_speech, config, pre_roll, after, is_spoken, score, reference, heard_by_reference):
     """
-    Records and sends a wake that was spoken, ignores one that wasn't, and keeps the evidence of either if asked to.
-    pre_roll is the audio up to and including the wake.
+    Records and sends a wake that was spoken and not the TV's, ignores any other, and keeps the evidence of either if
+    asked to. pre_roll is the audio up to and including the wake, and after what was read since, which starts the
+    recording. reference is what the note says of the reference, and heard_by_reference why it rules the wake out.
     """
     stamp = datetime.now()
-    recording = Tee(stream)
+    recording = Tee(Replay(after, stream))
     how = {"seconds": 0.0, "ended": "n/a"}
     decision = "accepted"
 
@@ -261,6 +278,10 @@ def wake(stream, is_speech, config, pre_roll, is_spoken, score):
             decision = "ignored: no speech"
             log("Ignored the wake: no speech.")
             return
+        if heard_by_reference:
+            decision = f"ignored: {heard_by_reference}"
+            log(f"Ignored the wake: {heard_by_reference}.")
+            return
         is_speech.reset()
         lines = request(recording, is_speech, config, os.path.expanduser(AUDIO_DIR), done)
         if send(os.path.expanduser(SOCKET_PATH), lines) is False and not recording.audio:
@@ -270,37 +291,48 @@ def wake(stream, is_speech, config, pre_roll, is_spoken, score):
         raise
     finally:
         if config.keep:
-            evidence.keep(os.path.expanduser(SAMPLES_DIR), stamp, pre_roll + bytes(recording.audio), {
+            audio = pre_roll + after + bytes(recording.audio[len(after):])
+            evidence.keep(os.path.expanduser(SAMPLES_DIR), stamp, audio, {
                 "time": f"{stamp:%Y-%m-%d %H:%M:%S}",
                 "mic score": f"{score:.2f}",
-                "reference score": "n/a",
+                "reference score": reference,
                 "decision": decision,
                 "recording": f"{how['seconds']:.1f} s",
                 "ended by": how["ended"],
             })
 
 
-def listen(stream, model, is_speech, config):
+def listen(stream, model, is_speech, config, gate=None, now=time.monotonic):
+    """gate is the ReferenceGate that what the Pi plays is noted in, or None when the reference is off."""
     import numpy as np
 
     preroll = evidence.PreRoll(PRE_ROLL_SECONDS)
     sustained = evidence.Sustained(config.patience)
-    recent = deque(maxlen=max(config.patience, 1))  # the scores sustained was last fed
+    recent = deque(maxlen=max(config.patience, 1))  # the scores sustained was last fed, and when
 
     def score():
         frame = read_frame(stream, WAKE_BYTES)
+        at = now()
         preroll.add(frame)
         value = max(model.predict(np.frombuffer(frame, dtype=np.int16)).values())
-        recent.append(value)
-        return value
+        recent.append((value, at))
+        return value, frame
 
     while True:
-        if not sustained.feed(score(), config.threshold):
+        if not sustained.feed(score()[0], config.threshold):
             continue
-        peak = max(recent)
+        peak = max(value for value, _ in recent)
+        woke_at = recent[0][1]  # the first of the sustained frames
         log(f"Woke, score {peak:.2f}.")
         heard = preroll.audio()
-        wake(stream, is_speech, config, heard, spoken(heard, is_speech, config), peak)
+        is_spoken = spoken(heard, is_speech, config)
+        after, reference, why = b"", "n/a", None
+        if gate:
+            after = b"".join(score()[1] for _ in range(AFTER_FRAMES))
+            best = gate.best(woke_at)
+            reference = f"{best[1]:.2f}" if best else "none"
+            why = best and f"reference {best[1]:.2f} at {best[0] - woke_at:+.1f} s"
+        wake(stream, is_speech, config, heard, after, is_spoken, peak, reference, why)
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
         for _ in range(COOLDOWN_FRAMES):
             score()
@@ -308,7 +340,7 @@ def listen(stream, model, is_speech, config):
         sustained.reset()
 
 
-def record_command(mic):
+def pw_record_command():
     command = ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16"]
     # PipeWire 1.4 and later put an AU header in front of the samples on stdout unless told --raw; earlier ones don't
     # have the option.
@@ -317,9 +349,16 @@ def record_command(mic):
             command.append("--raw")
     except (OSError, subprocess.SubprocessError) as error:
         log(f"Couldn't ask pw-record for its options: {error}")
-    if mic:
-        command += ["--target", mic]
-    return [*command, "-"]
+    return command
+
+
+def record_command(mic):
+    return [*pw_record_command(), *(["--target", mic] if mic else []), "-"]
+
+
+def reference_command():
+    """Records what the default sink is playing: its monitor."""
+    return [*pw_record_command(), "-P", "{ stream.capture.sink = true }", "-"]
 
 
 def load_model(name):
@@ -333,6 +372,42 @@ def load_model(name):
     # ONNX unless the model is a .tflite file: tflite-runtime isn't available for newer Pythons.
     framework = "tflite" if custom and path.endswith(".tflite") else "onnx"
     return openwakeword.Model(wakeword_models=[path if custom else name], inference_framework=framework)
+
+
+def watch_reference(stream, model, gate, threshold, now=time.monotonic):
+    """Notes in the gate when the model hears the wake word in what the Pi plays, until the stream ends."""
+    try:
+        import numpy as np
+
+        while True:
+            frame = read_frame(stream, WAKE_BYTES)
+            at = now()
+            gate.note(at, max(model.predict(np.frombuffer(frame, dtype=np.int16)).values()), threshold)
+    except StreamEnded:
+        log("The reference recording stopped; carrying on without it.")
+    except Exception as error:
+        log(f"The reference failed, carrying on without it: {type(error).__name__}: {error}")
+
+
+def start_reference(config):
+    """
+    Starts listening to what the Pi plays, on a thread, with a model of its own. Returns the gate it notes in and its
+    pw-record, which is None if it couldn't start: the gate then stays empty. It isn't restarted.
+    """
+    gate = evidence.ReferenceGate()
+    try:
+        model = load_model(config.model)
+        recorder = subprocess.Popen(reference_command(), stdout=subprocess.PIPE)
+    except Exception as error:
+        log(f"Couldn't start the reference, carrying on without it: {type(error).__name__}: {error}")
+        return gate, None
+
+    def watch():
+        watch_reference(recorder.stdout, model, gate, config.threshold)
+        recorder.kill()  # if it was the model that failed, nothing reads the pipe any more
+
+    threading.Thread(target=watch, name="reference", daemon=True).start()
+    return gate, recorder
 
 
 def main(sleep=time.sleep):
@@ -352,21 +427,26 @@ def main(sleep=time.sleep):
         sleep(LOAD_RETRY_SECONDS)  # so systemd doesn't restart it over and over
         return 1
 
-    while True:
-        try:
-            command = record_command(config.mic)
-            with subprocess.Popen(command, stdout=subprocess.PIPE) as recorder:
-                log(f"Listening for {config.model} (threshold {config.threshold}).")
-                try:
-                    listen(recorder.stdout, model, is_speech, config)
-                finally:
-                    recorder.kill()
-        except StreamEnded:
-            log(f"pw-record stopped; restarting in {RESTART_SECONDS} s.")
-        except OSError as error:
-            log(f"{error}; restarting in {RESTART_SECONDS} s.")
-        time.sleep(RESTART_SECONDS)
-        model.reset()
+    gate, reference = start_reference(config) if config.reference else (None, None)
+    try:
+        while True:
+            try:
+                command = record_command(config.mic)
+                with subprocess.Popen(command, stdout=subprocess.PIPE) as recorder:
+                    log(f"Listening for {config.model} (threshold {config.threshold}).")
+                    try:
+                        listen(recorder.stdout, model, is_speech, config, gate)
+                    finally:
+                        recorder.kill()
+            except StreamEnded:
+                log(f"pw-record stopped; restarting in {RESTART_SECONDS} s.")
+            except OSError as error:
+                log(f"{error}; restarting in {RESTART_SECONDS} s.")
+            time.sleep(RESTART_SECONDS)
+            model.reset()
+    finally:
+        if reference:
+            reference.kill()
 
 
 if __name__ == "__main__":
