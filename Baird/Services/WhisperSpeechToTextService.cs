@@ -122,16 +122,28 @@ namespace Baird.Services
             // Set aside under its own name: the key may be pressed again while this one waits its turn.
             var recording = Path.ChangeExtension(TempWavPath, $"{Guid.NewGuid():N}.wav");
             File.Move(TempWavPath, recording);
-            try { return await TranscribeFileAsync(recording); }
+            try { return await TranscribeFileAsync(recording, "key"); }
             finally { try { File.Delete(recording); } catch { } }
         }
 
-        /// <summary>What was said in a WAV recording, or null if nothing could be made of it. The file is left where it is.</summary>
-        public async Task<string?> TranscribeFileAsync(string wavPath)
+        /// <summary>Where a copy of each request is kept (Baird:VoiceKeepRecordings), or null to keep none.</summary>
+        public VoiceSamples? Samples { get; set; }
+
+        /// <summary>
+        /// What was said in a WAV recording, or null if nothing could be made of it. The file is left where it is;
+        /// <paramref name="source"/> ("wake" or "key") only names the kept copy.
+        /// </summary>
+        public async Task<string?> TranscribeFileAsync(string wavPath, string source = "wake")
         {
             // One at a time, and off the caller's thread: loading the model blocks.
             await _transcribing.WaitAsync();
-            try { return await Task.Run(() => LoadAndTranscribeAsync(wavPath)); }
+            try
+            {
+                var took = Stopwatch.StartNew();
+                var heard = await Task.Run(() => LoadAndTranscribeAsync(wavPath));
+                Samples?.Keep(wavPath, source, heard, took.Elapsed);
+                return heard;
+            }
             finally { _transcribing.Release(); }
         }
 

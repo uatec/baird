@@ -539,6 +539,9 @@ namespace Baird.NewUi
                 }
                 void Wake() => _life.HandleInput(RemoteInput.Other); // so what was asked for can be seen
                 var speech = new WhisperSpeechToTextService(config, WhisperSpeechToTextService.ThreadsFrom(config["Baird:VoiceThreads"]));
+                // Baird:VoiceKeepRecordings=on keeps each request's audio and what was heard, to compare recognisers on real use.
+                if (string.Equals(config["Baird:VoiceKeepRecordings"], "on", StringComparison.OrdinalIgnoreCase))
+                    speech.Samples = new VoiceSamples(VoiceSamples.DefaultDir);
                 var voicePlay = new VoicePlay(
                     q => _ctx.Search.SearchAsync(q, _ctx.Channels, DateTimeOffset.Now),
                     title => _ctx.Shows!.DetailsAsync(title),
