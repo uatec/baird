@@ -62,6 +62,78 @@ namespace Baird.Tests.Services
             finally { File.Delete(script); }
         }
 
+        [Theory]
+        [InlineData(null, null, "")]
+        [InlineData("", "off", "")]
+        [InlineData(null, "on", "baird-voice-in")]
+        [InlineData("  ", " On ", "baird-voice-in")]
+        [InlineData("usb mic", "on", "usb mic")] // an explicit WakeMic wins, as in the wake service
+        [InlineData(" usb mic ", null, "usb mic")]
+        public void The_target_is_the_wake_services(string? wakeMic, string? echoCancel, string expected) =>
+            Assert.Equal(expected, MicLevel.TargetFrom(wakeMic, echoCancel));
+
+        [Fact]
+        public void A_node_is_found_by_its_name_in_pw_clis_listing()
+        {
+            const string listing = "\tid 35, type PipeWire:Interface:Node/3\n \t\tobject.serial = \"58\"\n \t\tnode.name = \"baird-voice-in\"\n";
+            Assert.True(MicLevel.HasNode(listing, "baird-voice-in"));
+            Assert.False(MicLevel.HasNode(listing, "baird-voice-out"));
+            Assert.False(MicLevel.HasNode(listing.Replace("baird-voice-in", "baird-voice-in-2"), "baird-voice-in"));
+        }
+
+        private static string Script(string body)
+        {
+            var script = Path.Combine(Path.GetTempPath(), $"baird-script-{Guid.NewGuid():N}");
+            File.WriteAllText(script, "#!/bin/sh\n" + body);
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return script;
+        }
+
+        /// <summary>The arguments the recorder was started with, when the node lister prints <paramref name="nodes"/>.</summary>
+        private static async Task<string> RecordedWith(string target, string nodes)
+        {
+            var arguments = Path.Combine(Path.GetTempPath(), $"baird-arguments-{Guid.NewGuid():N}");
+            var recorder = Script($"[ \"$1\" = --help ] && exit 0\necho \"$*\" >'{arguments}'\nexit 1\n");
+            var lister = Script($"printf '%b' '{nodes}'\n");
+            try
+            {
+                var mic = new MicLevel(target, recorder, lister);
+                var failed = new TaskCompletionSource<string>();
+                mic.Failed += failed.SetResult;
+                mic.Start();
+                await failed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                mic.Stop();
+                return File.ReadAllText(arguments).Trim();
+            }
+            finally
+            {
+                File.Delete(recorder);
+                File.Delete(lister);
+                File.Delete(arguments);
+            }
+        }
+
+        [Fact]
+        public async Task The_echo_cancel_source_is_recorded_when_it_is_there()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            Assert.Contains("--target baird-voice-in", await RecordedWith("baird-voice-in", "\\t\\tnode.name = \"baird-voice-in\"\\n"));
+        }
+
+        [Fact]
+        public async Task A_missing_echo_cancel_source_falls_back_to_the_default_microphone()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            Assert.DoesNotContain("--target", await RecordedWith("baird-voice-in", "\\t\\tnode.name = \"alsa_input.usb\"\\n"));
+        }
+
+        [Fact]
+        public async Task Other_targets_are_recorded_as_given()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            Assert.Contains("--target usb-mic", await RecordedWith("usb-mic", ""));
+        }
+
         [Fact]
         public async Task A_missing_recorder_is_reported_rather_than_thrown()
         {

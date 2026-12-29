@@ -38,6 +38,20 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
+        public async Task Held_trending_titles_are_those_already_loaded_each_once_asked_for()
+        {
+            var s = new HomeDataTests.Seerr { Movies = { R(1, "movie", "Alien") }, Tv = { R(2, "tv", "Andor") } };
+            var home = Home(s);
+            Assert.Empty(home.HeldTrendingTitles());
+
+            await home.ServiceTrendingAsync(8);
+            var asked = s.Calls;
+
+            Assert.Equal(new[] { "Alien", "Andor" }, home.HeldTrendingTitles());
+            Assert.Equal(asked, s.Calls);
+        }
+
+        [Fact]
         public async Task ServiceTrending_is_empty_without_seerr() => Assert.Empty(await Home(null).ServiceTrendingAsync(8));
 
         [Fact]

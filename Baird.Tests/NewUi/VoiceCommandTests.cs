@@ -16,6 +16,10 @@ namespace Baird.Tests.NewUi
         [InlineData("watch bluey", "bluey")]
         [InlineData("Could you please play Bluey for me?", "Bluey")]
         [InlineData("Hey, Baird. Play Bluey, please.", "Bluey")]
+        [InlineData("Hey Holly, play Red Dwarf", "Red Dwarf")]
+        [InlineData("Hey holy, play Red Dwarf.", "Red Dwarf")]
+        [InlineData("Hey Hollie. Play Red Dwarf.", "Red Dwarf")]
+        [InlineData("Hey Ollie play Red Dwarf", "Red Dwarf")]
         public void Asking_to_play_something_plays_it(string heard, string query) =>
             Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, true));
 
@@ -54,6 +58,8 @@ namespace Baird.Tests.NewUi
         [InlineData("Bayard. Play Loki.")]
         [InlineData("Hey Beard, play Loki")]
         [InlineData("Bird, can you play Loki?")]
+        [InlineData("Holly, play Loki")]
+        [InlineData("Hollie. Play Loki.")]
         public void The_tail_of_the_wake_word_is_ignored(string heard)
         {
             Assert.Equal(new PlayIntent("Loki"), VoiceCommand.Parse(heard, true));
@@ -65,6 +71,14 @@ namespace Baird.Tests.NewUi
         [InlineData("Jarvis")]
         [InlineData("Beard Club")]
         [InlineData("Birdman")]
+        [InlineData("Holly")]
+        [InlineData("Hollie")]
+        [InlineData("Holly Hobbie")]
+        [InlineData("Hollyoaks")]
+        [InlineData("Hollywood")]
+        [InlineData("Holy Flying Circus")]
+        [InlineData("Ollie")]
+        [InlineData("Ollie and Friends")]
         public void From_the_voice_key_a_name_starting_like_the_wake_word_is_kept(string heard) =>
             Assert.Equal(new SearchIntent(heard), VoiceCommand.Parse(heard, false));
 
@@ -109,6 +123,10 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: true));
             Assert.Equal(new PowerIntent(false), VoiceCommand.Parse(heard, fromWake: false));
         }
+
+        [Fact]
+        public void The_tail_of_hey_holly_before_a_tv_command_is_ignored() =>
+            Assert.Equal(new PowerIntent(false), VoiceCommand.Parse("Holly, TV off", fromWake: true));
 
         // A false wake mustn't switch the TV off, so after the wake word it has to be named.
         [Theory]

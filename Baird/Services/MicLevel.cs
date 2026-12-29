@@ -17,16 +17,36 @@ namespace Baird.Services
         private const int ChunkBytes = Rate / 20 * 2; // 50 ms of 16-bit mono
         private const double FloorDb = -60;
 
+        /// <summary>The echo-cancelled microphone that wake/pipewire/50-baird-echo-cancel.conf makes (Baird:VoiceEchoCancel).</summary>
+        public const string EchoCancelSource = "baird-voice-in";
+
         private readonly string _target;
         private readonly string _program;
+        private readonly string _nodeLister;
         private CancellationTokenSource? _run;
+        private bool _saidEchoCancelMissing;
 
-        /// <param name="target">The PipeWire target (Baird:WakeMic); empty for the default microphone.</param>
-        public MicLevel(string? target, string program = "pw-record")
+        /// <param name="target">The PipeWire target (<see cref="TargetFrom"/>); empty for the default microphone.</param>
+        /// <param name="nodeLister">pw-cli, asked whether <see cref="EchoCancelSource"/> is there.</param>
+        public MicLevel(string? target, string program = "pw-record", string nodeLister = "pw-cli")
         {
             _target = target?.Trim() ?? "";
             _program = program;
+            _nodeLister = nodeLister;
         }
+
+        /// <summary>
+        /// The microphone the wake service listens on, so the monitor shows what it hears: Baird:WakeMic when set, else
+        /// echo cancellation's source when Baird:VoiceEchoCancel is on, else the default microphone ("").
+        /// </summary>
+        public static string TargetFrom(string? wakeMic, string? echoCancel) =>
+            wakeMic?.Trim() is { Length: > 0 } mic ? mic
+            : string.Equals(echoCancel?.Trim(), "on", StringComparison.OrdinalIgnoreCase) ? EchoCancelSource
+            : "";
+
+        /// <summary>Whether pw-cli's listing (<c>pw-cli ls Node</c>) has a node of that name.</summary>
+        public static bool HasNode(string listing, string name) =>
+            listing.Contains($"node.name = \"{name}\"", StringComparison.Ordinal);
 
         /// <summary>0 (silence) to 1 (as loud as it gets).</summary>
         public event Action<double>? Level;
@@ -80,7 +100,8 @@ namespace Baird.Services
             {
                 // PipeWire 1.4 and later put a header in front of the samples unless told --raw; earlier ones don't have the option.
                 var raw = (await HelpAsync(stopped)).Contains("--raw", StringComparison.Ordinal);
-                using var recorder = Process.Start(Command(Arguments(_target, raw)))!;
+                var target = await TargetToRecordAsync(stopped);
+                using var recorder = Process.Start(Command(Arguments(target, raw)))!;
                 using var kill = stopped.Register(() => Kill(recorder));
                 try
                 {
@@ -98,19 +119,43 @@ namespace Baird.Services
             catch (Exception ex) { Fail(ex.Message, stopped); }
         }
 
-        private async Task<string> HelpAsync(CancellationToken stopped)
+        /// <summary>
+        /// The target, except that echo cancellation's source falls back to the default microphone when PipeWire hasn't got
+        /// it (the drop-in isn't loaded), as the wake service does; said once. Kept when pw-cli can't be asked.
+        /// </summary>
+        private async Task<string> TargetToRecordAsync(CancellationToken stopped)
+        {
+            if (_target != EchoCancelSource) return _target;
+            string listing;
+            try { listing = await OutputAsync(_nodeLister, new[] { "ls", "Node" }, stopped); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !stopped.IsCancellationRequested)
+            {
+                Console.WriteLine($"[Voice] Couldn't ask {_nodeLister} for PipeWire's nodes: {ex.Message}");
+                return _target;
+            }
+            if (HasNode(listing, _target)) return _target;
+            if (!_saidEchoCancelMissing)
+                Console.WriteLine($"[Voice] PipeWire has no {_target} (echo cancellation); the level meter shows the default microphone.");
+            _saidEchoCancelMissing = true;
+            return "";
+        }
+
+        private Task<string> HelpAsync(CancellationToken stopped) => OutputAsync(_program, new[] { "--help" }, stopped);
+
+        /// <summary>What a program prints, given up on after 10 s.</summary>
+        private async Task<string> OutputAsync(string program, IEnumerable<string> arguments, CancellationToken stopped)
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stopped);
             limit.CancelAfter(TimeSpan.FromSeconds(10));
-            using var help = Process.Start(Command(new[] { "--help" }))!;
+            using var process = Process.Start(Command(program, arguments))!;
             try
             {
-                var errors = Observed(help.StandardError.ReadToEndAsync(limit.Token));
-                var text = await help.StandardOutput.ReadToEndAsync(limit.Token);
+                var errors = Observed(process.StandardError.ReadToEndAsync(limit.Token));
+                var text = await process.StandardOutput.ReadToEndAsync(limit.Token);
                 await errors;
                 return text;
             }
-            finally { Kill(help); }
+            finally { Kill(process); }
         }
 
         /// <summary>A read left behind when stopped may still fail; that is nobody's concern.</summary>
@@ -120,9 +165,11 @@ namespace Baird.Services
             return read;
         }
 
-        private ProcessStartInfo Command(IEnumerable<string> arguments)
+        private ProcessStartInfo Command(IEnumerable<string> arguments) => Command(_program, arguments);
+
+        private static ProcessStartInfo Command(string program, IEnumerable<string> arguments)
         {
-            var start = new ProcessStartInfo(_program) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            var start = new ProcessStartInfo(program) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var argument in arguments) start.ArgumentList.Add(argument);
             return start;
         }

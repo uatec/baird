@@ -23,6 +23,7 @@ namespace Baird.NewUi.Screens
         private readonly MicLevel _mic;
         private readonly Panel _root = new() { Background = new SolidColorBrush(Color.Parse("#F0000000")) };
         private readonly TextBlock _microphone = new() { Text = "Microphone", FontSize = T.H3, Foreground = T.Text2, TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _recogniser = new() { Text = "", FontSize = T.H3, Foreground = T.Text2, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly Waveform _wave = new() { Height = 200 };
         private readonly TailPanel _lines = new() { ClipToBounds = true };
         private readonly IScreensaverWatch? _saver;
@@ -51,13 +52,14 @@ namespace Baird.NewUi.Screens
             var page = new Grid
             {
                 Margin = new Thickness(T.SafeX, 110, T.SafeX, T.H - T.SafeBottom),
-                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"),
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*"),
                 RowSpacing = 24,
-                Children = { header, _microphone, _wave, _lines },
+                Children = { header, _microphone, _wave, _recogniser, _lines },
             };
             Grid.SetRow(_microphone, 1);
             Grid.SetRow(_wave, 2);
-            Grid.SetRow(_lines, 3);
+            Grid.SetRow(_recogniser, 3);
+            Grid.SetRow(_lines, 4);
             _root.Children.Add(page);
             DrawLines();
         }
@@ -115,9 +117,12 @@ namespace Baird.NewUi.Screens
         private void Heard(double level) => Dispatcher.UIThread.Post(() => _wave.Add(level));
         private void Unavailable(string reason) => Dispatcher.UIThread.Post(() => _microphone.Text = $"Microphone: not available ({reason})");
 
-        /// <summary>The entries, newest last.</summary>
+        /// <summary>The last recogniser, and the entries, newest last.</summary>
         private void DrawLines()
         {
+            var last = _log.LastRecognition;
+            _recogniser.IsVisible = last != null;
+            if (last != null) _recogniser.Text = $"Last recognised by: {last.Text}, at {last.At:HH:mm:ss}";
             _lines.Children.Clear();
             foreach (var entry in _log.Entries)
                 _lines.Children.Add(new TextBlock

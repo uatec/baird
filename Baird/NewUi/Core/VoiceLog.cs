@@ -21,6 +21,16 @@ namespace Baird.NewUi.Core
         /// <summary>The entries, oldest first.</summary>
         public IReadOnlyList<VoiceLogEntry> Entries { get { lock (_entries) return _entries.ToArray(); } }
 
+        /// <summary>The last <see cref="Recognised"/>, or null.</summary>
+        public VoiceLogEntry? LastRecognition { get; private set; }
+
+        /// <summary>A request was turned into text, by <paramref name="recogniser"/> (e.g. "cuboid, 1.4 s").</summary>
+        public void Recognised(string recogniser)
+        {
+            LastRecognition = new VoiceLogEntry(_now(), recogniser);
+            Add($"Recognised by {recogniser}");
+        }
+
         public void Add(string text)
         {
             lock (_entries)

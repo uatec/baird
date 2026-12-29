@@ -15,10 +15,10 @@ namespace Baird.NewUi.Core
         private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
         // The wake word, including the ways Whisper spells it.
-        private static readonly Regex Wake = new(@"^(?:(?:hey[\s,]+)?baird|hey[\s,]+(?:bird|jarvis))(?![\w'])", Options);
+        private static readonly Regex Wake = new(@"^(?:(?:hey[\s,]+)?baird|hey[\s,]+(?:bird|jarvis|holly|holy|hollie|ollie))(?![\w'])", Options);
         // What is left of the wake word when the recording starts partway through it. These are words in their own right
         // ("Bird Box"), so from the voice key they only go when a command follows.
-        private static readonly Regex WakeTail = new(@"^(?:hey[\s,]+(?:bared|beard|bayard)|jarvis|bird|bared|beard|bayard)(?![\w'])", Options);
+        private static readonly Regex WakeTail = new(@"^(?:hey[\s,]+(?:bared|beard|bayard)|jarvis|bird|bared|beard|bayard|holly|hollie)(?![\w'])", Options);
         private static readonly Regex LeadingFiller = new(@"^(?:can you|could you|please)(?![\w'])", Options);
         private static readonly Regex TrailingFiller = new(@"(?<![\w'])(?:please|for me)$", Options);
         private static readonly Regex Verb = new(@"^(?:(?<play>play|put on|watch)|search for|search|find)(?![\w'])", Options);
