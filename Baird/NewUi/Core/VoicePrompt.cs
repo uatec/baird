@@ -12,10 +12,13 @@ namespace Baird.NewUi.Core
     public static class VoicePrompt
     {
         /// <summary>
-        /// The length Baird sends. faster-whisper keeps only the last 223 tokens of a prompt, so a longer one loses the wake
-        /// phrase and the verbs; 800 characters of titles came to 234 tokens, 700 to about 205.
+        /// The length Baird sends. Two reasons to keep it short. faster-whisper keeps only the LAST 223 tokens of a prompt, so
+        /// one over that silently loses its start (the wake phrase, the verbs, Continue watching); 800 characters of titles
+        /// came to 234 tokens, and 450 is about 140, a wide margin even for names that take more tokens a letter. And a longer
+        /// prompt makes the server slower, against the 5 s after which the Pi takes over. Shorter than this lost titles the
+        /// recogniser only gets right when told them (measured on cuboid; see the Hey Holly design).
         /// </summary>
-        public const int ServerMaxChars = 700;
+        public const int ServerMaxChars = 450;
 
         public static string Build(string wakePhrase, IEnumerable<string> titles, int maxChars = 800)
         {

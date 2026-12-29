@@ -545,6 +545,7 @@ namespace Baird.NewUi
                 // Baird:VoiceKeepRecordings=on keeps each request's audio and what was heard, to compare recognisers on real use.
                 if (string.Equals(config["Baird:VoiceKeepRecordings"], "on", StringComparison.OrdinalIgnoreCase))
                     speech.Samples = new VoiceSamples(VoiceSamples.DefaultDir);
+                speech.Recognised += _voiceLog.Recognised; // for the Voice monitor, with or without a server
                 // Baird:VoiceServer: a speech service (cuboid) asked first; the Pi's Whisper takes over when it can't answer.
                 if (RemoteSpeechToText.ServerFrom(config["Baird:VoiceServer"]) is { } server)
                 {
@@ -553,7 +554,6 @@ namespace Baird.NewUi
                         string.IsNullOrEmpty(model) ? RemoteSpeechToText.DefaultModel : model, RemoteSpeechToText.DefaultTimeout);
                     var wakePhrase = VoicePrompt.WakePhrase(WakeWordName(config));
                     speech.Prompt = () => VoicePrompt.Build(wakePhrase, VoiceTitles(), VoicePrompt.ServerMaxChars);
-                    speech.Recognised += _voiceLog.Recognised;
                 }
                 var voicePlay = new VoicePlay(
                     q => _ctx.Search.SearchAsync(q, _ctx.Channels, DateTimeOffset.Now),

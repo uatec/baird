@@ -132,7 +132,7 @@ namespace Baird.Services
         /// <summary>A speech server asked before the Pi's own Whisper (Baird:VoiceServer), or null to use only the Pi's.</summary>
         public RemoteSpeechToText? Remote { get; set; }
 
-        /// <summary>What <see cref="Remote"/> is told to expect, built for each request.</summary>
+        /// <summary>What <see cref="Remote"/> is told to expect, built for each request. It must only read snapshots already in memory: no fetching.</summary>
         public Func<string>? Prompt { get; set; }
 
         /// <summary>Which recogniser a request went to and how long it took, e.g. "cuboid, 1.4 s" or "Pi, 11.2 s (cuboid: timed out)".</summary>

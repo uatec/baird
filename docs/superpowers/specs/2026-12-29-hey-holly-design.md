@@ -170,3 +170,8 @@ The prompt was Baird-like: `Hey Holly, Hey Jarvis. Play, put on, switch to, TV o
   ~0.5 s, so Baird should send the prompt; the 3 s target is not met yet on cuboid at 4 CPU while it's shared.
 - The first request after the service restarts takes ~9 s (the model loads on first use, then stays loaded); that one
   request falls back to the Pi's Whisper.
+- Prompt length, later the same day (the 12 clips, 3 runs each, prompts from `VoicePrompt.Build`): medians for the 6 s
+  clips were 3.56 s at a 350-character cap, 3.71 s at 450 and 4.00 s at 700; 1 of 108 requests (450, a 3 s clip, 5.30 s)
+  passed 5 s. 350 missed "Blackadder" and "Bluey" (neither fitted in it); 450 and 700 got every title. **Baird sends at
+  most 450 characters** (about 140 tokens; faster-whisper keeps only the last 223). The 6 s clips are still not under
+  3.5 s.
