@@ -245,7 +245,7 @@ namespace Baird.NewUi
                     : ProviderPage.For(_ctx, p) is { } space ? space
                     : p.Name == NewUiContext.ProviderSearchPage && p.Params is string key && Model.Providers.ByKey(key) is { } within ? new SearchScreen(_ctx, within: within)
                     : p.Name == PhonesPageName ? new PhonesPage(CastServer.BaseUrl(config, phonePort), pairings.Issue)
-                    : p.Name == VoiceMonitorPageName ? new VoiceMonitorPage(_voiceLog, new MicLevel(config["Baird:WakeMic"]), WakeWordName(config), wakeOn, saver)
+                    : p.Name == VoiceMonitorPageName ? new VoiceMonitorPage(_voiceLog, new MicLevel(MicLevel.TargetFrom(config["Baird:WakeMic"], config["Baird:VoiceEchoCancel"])), WakeWordName(config), wakeOn, saver)
                     : p.Name == Shell.Shell.GuidePage ? GuideScreen.ForPage(_ctx, guideData.LoadAsync, timers, p) : new EmptyScreen(),
                 CreateOverlay: o => o.Name switch
                 {

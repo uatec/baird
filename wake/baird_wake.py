@@ -38,6 +38,8 @@ GATE_BYTES = RATE * 2 // VAD_BYTES * VAD_BYTES  # the last second or so, in whol
 AFTER_FRAMES = math.ceil(0.3 * RATE * 2 / WAKE_BYTES)  # how long the reference has to catch up with the mic
 RESTART_SECONDS = 2
 LOAD_RETRY_SECONDS = 600
+# The echo-cancelled microphone that wake/pipewire/50-baird-echo-cancel.conf makes, when VoiceEchoCancel is on.
+ECHO_CANCEL_SOURCE = "baird-voice-in"
 
 
 class Config(NamedTuple):
@@ -53,6 +55,7 @@ class Config(NamedTuple):
     vad_gate: float = 0.5  # how sure the VAD must be that the wake was speech; 0 doesn't ask it
     keep: bool = False
     reference: bool = True
+    echo_cancel: bool = False
 
 
 class StreamEnded(Exception):
@@ -100,6 +103,7 @@ def load_config(path):
             log(f"{key}={value} isn't a number; using {default}.")
             return default
 
+    echo_cancel = text("VoiceEchoCancel", "").lower() == "on"
     return Config(
         voice=text("Voice", "").lower() == "on",
         model=text("WakeModel", "hey_jarvis"),
@@ -107,12 +111,14 @@ def load_config(path):
         silence_ms=number("WakeSilenceMs", 600, int),
         max_s=number("WakeMaxSeconds", 6, float),
         no_speech_s=number("WakeNoSpeechSeconds", 4, float),
-        mic=text("WakeMic", ""),
+        # Echo cancellation's source unless a microphone is named.
+        mic=text("WakeMic", ECHO_CANCEL_SOURCE if echo_cancel else ""),
         vad_threshold=number("WakeVadThreshold", 0.5, float),
         patience=number("WakePatienceFrames", 3, int),
         vad_gate=number("WakeVadGate", 0.5, float),
         keep=text("VoiceKeepRecordings", "").lower() == "on",
         reference=text("WakeReference", "on").lower() != "off",
+        echo_cancel=echo_cancel,
     )
 
 
@@ -352,7 +358,35 @@ def pw_record_command():
     return command
 
 
-def record_command(mic):
+def node_exists(name, run=subprocess.run):
+    """Whether PipeWire has a node of that name; None when pw-cli can't be asked."""
+    try:
+        listing = run(["pw-cli", "ls", "Node"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"Couldn't ask pw-cli for PipeWire's nodes: {error}")
+        return None
+    return f'node.name = "{name}"' in listing
+
+
+_echo_cancel_missing = False  # said once per outage
+
+
+def record_command(mic, exists=node_exists):
+    """
+    Records the microphone. Echo cancellation's source is checked for first, as it is missing until PipeWire has loaded
+    the drop-in (or if that failed): then the default microphone is recorded, which is what echo cancellation would
+    have listened to.
+    """
+    global _echo_cancel_missing
+    if mic == ECHO_CANCEL_SOURCE:
+        if exists(mic) is False:
+            if not _echo_cancel_missing:
+                log(f"PipeWire has no {mic} (echo cancellation); listening on the default microphone instead.")
+            _echo_cancel_missing = True
+            mic = ""
+        elif _echo_cancel_missing:
+            log(f"{mic} (echo cancellation) is back; listening on it.")
+            _echo_cancel_missing = False
     return [*pw_record_command(), *(["--target", mic] if mic else []), "-"]
 
 

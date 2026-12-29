@@ -26,7 +26,7 @@ if [ "${1:-}" = -m ] && [ "${2:-}" = venv ]; then
 fi
 exec "$REAL_PYTHON3" "$@"
 STUB
-printf '#!/bin/bash\necho "systemctl $*" >>"$LOG"\n' >"$WORK/bin/systemctl"
+printf '#!/bin/bash\necho "systemctl $*" >>"$LOG"\n[ -z "${PIPEWIRE_FAILS:-}" ] || [[ "$*" != *pipewire* ]]\n' >"$WORK/bin/systemctl"
 chmod +x "$WORK/bin/"*
 export PATH="$WORK/bin:$PATH"
 
@@ -62,6 +62,10 @@ install() {
 called() { grep -qF -- "$1" "$LOG"; }
 not_called() { ! called "$1"; }
 UNIT=.config/systemd/user/baird-wake.service
+DROPIN=.config/pipewire/pipewire.conf.d/50-baird-echo-cancel.conf
+RESTART_PIPEWIRE="systemctl --user restart pipewire pipewire-pulse wireplumber"
+# The line number of the first call that has $1 in it, or nothing.
+line_of() { grep -nF -- "$1" "$LOG" | head -1 | cut -d: -f1; }
 
 # --------------------------------------------------------------- Voice on ---
 new_home '[Baird]\nVoice=on\n'
@@ -118,6 +122,60 @@ for config in none '[Baird]\nVoice=off\n' '[Baird]\n;Voice=on\n' '[Baird]\n/Voic
     check "Voice off ($config): no wake unit or systemctl call" not_called baird-wake
     check "Voice off ($config): no unit file" test ! -e "$HOME/$UNIT"
 done
+
+# ---------------------------------------------------------- echo cancel ---
+new_home '[Baird]\nVoice=on\n'
+install
+check "echo cancel off by default: no drop-in" test ! -e "$HOME/$DROPIN"
+check "echo cancel off by default: PipeWire left alone" not_called pipewire
+
+new_home '[Baird]\nVoice=on\nVoiceEchoCancel=on\n'
+check "echo cancel on: install succeeds" install
+check "echo cancel on: the drop-in is installed" cmp -s "$PKG/wake/pipewire/50-baird-echo-cancel.conf" "$HOME/$DROPIN"
+check "echo cancel on: PipeWire restarted" called "$RESTART_PIPEWIRE"
+check "echo cancel on: PipeWire restarted before Baird, so Baird starts on the new sink" \
+    test "$(line_of "$RESTART_PIPEWIRE")" -lt "$(line_of "restart baird.service")"
+check "echo cancel on: PipeWire restarted before the wake service" \
+    test "$(line_of "$RESTART_PIPEWIRE")" -lt "$(line_of "restart baird-wake.service")"
+install
+check "echo cancel still on: the drop-in is kept" test -f "$HOME/$DROPIN"
+check "echo cancel unchanged: PipeWire not restarted" not_called pipewire
+
+echo "# changed" >>"$PKG/wake/pipewire/50-baird-echo-cancel.conf"
+install
+check "a changed drop-in is installed" cmp -s "$PKG/wake/pipewire/50-baird-echo-cancel.conf" "$HOME/$DROPIN"
+check "a changed drop-in restarts PipeWire" called "$RESTART_PIPEWIRE"
+
+printf '[Baird]\nVoice=on\nVoiceEchoCancel=off\n' >"$HOME/.baird/config.ini"
+install
+check "echo cancel switched off: the drop-in is removed" test ! -e "$HOME/$DROPIN"
+check "echo cancel switched off: PipeWire restarted" called "$RESTART_PIPEWIRE"
+install
+check "echo cancel still off: PipeWire not restarted" not_called pipewire
+
+printf '[Baird]\nVoice=on\nVoiceEchoCancel=on\n' >"$HOME/.baird/config.ini"
+install
+printf '[Baird]\nVoice=off\nVoiceEchoCancel=on\n' >"$HOME/.baird/config.ini"
+install
+check "Voice switched off: the drop-in is removed" test ! -e "$HOME/$DROPIN"
+check "Voice switched off: PipeWire restarted" called "$RESTART_PIPEWIRE"
+
+new_home '[Baird]\nVoiceEchoCancel=on\n'
+install
+check "echo cancel without Voice: no drop-in" test ! -e "$HOME/$DROPIN"
+check "echo cancel without Voice: PipeWire left alone" not_called pipewire
+
+mkdir -p "$HOME/.config/pipewire/pipewire.conf.d"
+echo mine >"$HOME/.config/pipewire/pipewire.conf.d/60-owner.conf"
+install
+check "other drop-ins are left alone" test -f "$HOME/.config/pipewire/pipewire.conf.d/60-owner.conf"
+
+new_home '[Baird]\nVoice=on\nVoiceEchoCancel=on\n'
+export PIPEWIRE_FAILS=1
+check "a failing PipeWire restart doesn't fail install_service.sh" install
+check "a failing PipeWire restart is logged" grep -q "WARNING: .*PipeWire" "$WORK/out.log"
+check "Baird is still restarted after a failing PipeWire restart" called "systemctl --user restart baird.service"
+unset PIPEWIRE_FAILS
 
 check "nothing written into the package" test -z "$(find "$PKG" -name __pycache__ -newer "$PKG/update_ytdlp.sh")"
 
