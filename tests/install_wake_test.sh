@@ -170,6 +170,19 @@ echo mine >"$HOME/.config/pipewire/pipewire.conf.d/60-owner.conf"
 install
 check "other drop-ins are left alone" test -f "$HOME/.config/pipewire/pipewire.conf.d/60-owner.conf"
 
+# A setting that can't be read (the parser failing) is never taken as off.
+new_home '[Baird]\nVoice=on\nVoiceEchoCancel=on\n'
+install
+cp "$PKG/wake/baird_wake.py" "$WORK/baird_wake.py.good"
+echo "raise ImportError('broken')" >>"$PKG/wake/baird_wake.py"
+check "an unreadable setting: install succeeds" install
+check "an unreadable setting: the drop-in is kept" test -f "$HOME/$DROPIN"
+check "an unreadable setting: PipeWire not restarted" not_called pipewire
+check "an unreadable setting is logged" grep -q "WARNING: couldn't read Voice or VoiceEchoCancel" "$WORK/out.log"
+check "an unreadable setting: the wake service is left as it is" not_called baird-wake
+check "an unreadable setting: Baird is still restarted" called "systemctl --user restart baird.service"
+cp "$WORK/baird_wake.py.good" "$PKG/wake/baird_wake.py"
+
 new_home '[Baird]\nVoice=on\nVoiceEchoCancel=on\n'
 export PIPEWIRE_FAILS=1
 check "a failing PipeWire restart doesn't fail install_service.sh" install

@@ -21,16 +21,27 @@ done
 #    anything is enabled or restarted.
 systemctl --user daemon-reload
 
-# Whether a switch in config.ini is on (voice or echo_cancel), read by the wake service's own parser.
-wake_setting_is_on() {
-    [ -d "$SCRIPT_DIR/wake" ] &&
-        python3 -I -B -c 'import os, sys
+# A switch in config.ini (voice or echo_cancel), read by the wake service's own parser: prints on, off, or unknown when
+# it couldn't be read (python3 or the parser failing), which is never taken as off.
+wake_setting() {
+    [ -d "$SCRIPT_DIR/wake" ] || {
+        echo off
+        return
+    }
+    local status=0
+    python3 -I -B -c 'import os, sys
 sys.path.insert(0, sys.argv[1])
 import baird_wake
-sys.exit(0 if getattr(baird_wake.load_config(os.path.expanduser(baird_wake.CONFIG_PATH)), sys.argv[2]) else 1)' \
-            "$SCRIPT_DIR/wake" "$1"
+sys.exit(0 if getattr(baird_wake.load_config(os.path.expanduser(baird_wake.CONFIG_PATH)), sys.argv[2]) else 3)' \
+        "$SCRIPT_DIR/wake" "$1" >&2 || status=$?
+    case "$status" in
+    0) echo on ;;
+    3) echo off ;;
+    *) echo unknown ;;
+    esac
 }
-voice_is_on() { wake_setting_is_on voice; }
+VOICE="$(wake_setting voice)"
+ECHO_CANCEL="$(wake_setting echo_cancel)"
 
 # Echo cancellation for the voice input (wake/pipewire/50-baird-echo-cancel.conf), when Voice and VoiceEchoCancel are
 # both on; taken out again otherwise. Like the wake service, nothing here fails this script.
@@ -39,12 +50,17 @@ voice_is_on() { wake_setting_is_on voice; }
 # restarting it cuts off every stream, so Baird's mpv or browser would be left playing into a sink that has gone, and
 # the wake service's recordings would stop. Baird and the wake service are restarted below anyway, after this, so they
 # start against the new PipeWire. pipewire-pulse and wireplumber go with it: both are clients of the old daemon, and
-# WirePlumber has to see the new nodes to make baird-voice-out the default sink. Only when the file actually changed,
-# as it interrupts the sound.
+# WirePlumber has to link the new nodes. Only when the file actually changed, as it interrupts the sound.
 ECHO_CANCEL_SOURCE="$SCRIPT_DIR/wake/pipewire/50-baird-echo-cancel.conf"
 ECHO_CANCEL_TARGET="$HOME/.config/pipewire/pipewire.conf.d/50-baird-echo-cancel.conf"
 echo_cancel_changed=""
-if voice_is_on && wake_setting_is_on echo_cancel; then
+if [ "$VOICE" = off ]; then
+    remove_echo_cancel=1
+elif [ "$VOICE" = unknown ] || [ "$ECHO_CANCEL" = unknown ]; then
+    remove_echo_cancel=""
+    echo "WARNING: couldn't read Voice or VoiceEchoCancel from config.ini; PipeWire's echo cancellation is left as it is."
+elif [ "$ECHO_CANCEL" = on ]; then
+    remove_echo_cancel=""
     if ! cmp -s "$ECHO_CANCEL_SOURCE" "$ECHO_CANCEL_TARGET"; then
         if mkdir -p "$(dirname "$ECHO_CANCEL_TARGET")" && cp "$ECHO_CANCEL_SOURCE" "$ECHO_CANCEL_TARGET"; then
             echo "VoiceEchoCancel is on: installed $ECHO_CANCEL_TARGET."
@@ -53,7 +69,10 @@ if voice_is_on && wake_setting_is_on echo_cancel; then
             echo "WARNING: couldn't install PipeWire's echo cancellation; Voice listens to the microphone as it is."
         fi
     fi
-elif [ -e "$ECHO_CANCEL_TARGET" ]; then
+else
+    remove_echo_cancel=1
+fi
+if [ -n "$remove_echo_cancel" ] && [ -e "$ECHO_CANCEL_TARGET" ]; then
     if rm -f "$ECHO_CANCEL_TARGET"; then
         echo "VoiceEchoCancel or Voice is off: removed $ECHO_CANCEL_TARGET."
         echo_cancel_changed=1
@@ -105,7 +124,9 @@ install_wake() {
         systemctl --user restart baird-wake.service
 }
 
-if voice_is_on; then
+if [ "$VOICE" = unknown ]; then
+    echo "WARNING: couldn't read Voice from config.ini; the wake-word service is left as it is."
+elif [ "$VOICE" = on ]; then
     echo "Voice is on: installing baird-wake.service..."
     if install_wake; then
         echo "baird-wake.service installed and restarted."
