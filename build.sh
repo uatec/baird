@@ -27,6 +27,11 @@ cp update_baird.sh "$OUTPUT_DIR/linux-arm64/"
 cp update_ytdlp.sh "$OUTPUT_DIR/linux-arm64/"
 cp baird-updater.service "$OUTPUT_DIR/linux-arm64/"
 cp baird-updater.timer "$OUTPUT_DIR/linux-arm64/"
+cp baird-wake.service "$OUTPUT_DIR/linux-arm64/"
+# The wake-word service (install_service.sh installs it when Voice is on), without its tests.
+cp -r wake "$OUTPUT_DIR/linux-arm64/wake"
+rm -rf "$OUTPUT_DIR/linux-arm64/wake/tests"
+find "$OUTPUT_DIR/linux-arm64/wake" \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
 cp configure_pi.sh "$OUTPUT_DIR/linux-arm64/"
 cp -r pi/boot-splash "$OUTPUT_DIR/linux-arm64/boot-splash"
 

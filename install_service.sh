@@ -44,4 +44,34 @@ done
 # 4. Install/refresh the yt-dlp mpv uses (non-fatal).
 "$SCRIPT_DIR/update_ytdlp.sh"
 
+# 5. The wake-word service, only when Voice is on in config.ini (read by the service's own parser). Nothing here
+#    fails this script: update_baird.sh would roll Baird back over voice.
+voice_is_on() {
+    [ -d "$SCRIPT_DIR/wake" ] &&
+        python3 -I -B -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+import baird_wake
+sys.exit(0 if baird_wake.load_config(os.path.expanduser(baird_wake.CONFIG_PATH)).voice else 1)' "$SCRIPT_DIR/wake"
+}
+
+# Chained with && because set -e has no effect in a function called before ||.
+install_wake() {
+    # The time limit keeps a stuck download from holding up the updater.
+    timeout -k 10 600 bash "$SCRIPT_DIR/wake/install.sh" &&
+        cp "$SCRIPT_DIR/baird-wake.service" "$INSTALL_DIR/" &&
+        systemctl --user daemon-reload &&
+        systemctl --user enable baird-wake.service &&
+        { systemctl --user reset-failed baird-wake.service 2>/dev/null || true; } &&
+        systemctl --user restart baird-wake.service
+}
+
+if voice_is_on; then
+    echo "Voice is on: installing baird-wake.service..."
+    if install_wake; then
+        echo "baird-wake.service installed and restarted."
+    else
+        echo "WARNING: couldn't install the wake-word service; Baird carries on without it. Retried at the next install."
+    fi
+fi
+
 echo "All services installed successfully."
