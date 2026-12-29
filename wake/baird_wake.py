@@ -31,6 +31,7 @@ VAD_MS = 30
 VAD_BYTES = RATE * VAD_MS // 1000 * 2
 COOLDOWN_FRAMES = 25  # 2 s of wake frames
 PRE_ROLL_SECONDS = 2
+GATE_BYTES = RATE * 2 // VAD_BYTES * VAD_BYTES  # the last second or so, in whole VAD frames
 RESTART_SECONDS = 2
 LOAD_RETRY_SECONDS = 600
 
@@ -229,12 +230,17 @@ class Tee:
         return data
 
 
-def spoken(frames, is_speech, config):
-    """Whether the VAD takes the end of any of these wake frames for speech."""
+def spoken(audio, is_speech, config):
+    """
+    Whether there was speech in the last second of audio, which ends with the wake. The score peaks just after the
+    wake word, so the VAD looks back, and hears it all in order as its answers depend on what came before.
+    """
     if not config.vad_gate:
         return True
     is_speech.reset()
-    return any([is_speech(frame[-VAD_BYTES:], config.vad_gate) for frame in frames])
+    window = audio[-GATE_BYTES:]
+    first = len(window) % VAD_BYTES  # the chunks end where the wake does
+    return any(is_speech(window[at:at + VAD_BYTES], config.vad_gate) for at in range(first, len(window), VAD_BYTES))
 
 
 def wake(stream, is_speech, config, pre_roll, is_spoken, score):
@@ -279,22 +285,22 @@ def listen(stream, model, is_speech, config):
 
     preroll = evidence.PreRoll(PRE_ROLL_SECONDS)
     sustained = evidence.Sustained(config.patience)
-    recent = deque(maxlen=max(config.patience, 1))  # (frame, score) of what sustained has been fed
+    recent = deque(maxlen=max(config.patience, 1))  # the scores sustained was last fed
 
     def score():
         frame = read_frame(stream, WAKE_BYTES)
         preroll.add(frame)
         value = max(model.predict(np.frombuffer(frame, dtype=np.int16)).values())
-        recent.append((frame, value))
+        recent.append(value)
         return value
 
     while True:
         if not sustained.feed(score(), config.threshold):
             continue
-        peak = max(value for _, value in recent)
+        peak = max(recent)
         log(f"Woke, score {peak:.2f}.")
-        is_spoken = spoken([frame for frame, _ in recent], is_speech, config)
-        wake(stream, is_speech, config, preroll.audio(), is_spoken, peak)
+        heard = preroll.audio()
+        wake(stream, is_speech, config, heard, spoken(heard, is_speech, config), peak)
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
         for _ in range(COOLDOWN_FRAMES):
             score()

@@ -88,7 +88,7 @@ def test_listen_needs_speech_when_vad_gate_set(sent):
     model, vad = Model(0.9, 0.9, 0.9), quiet()
     listen(model, vad)
     assert sent == []
-    assert vad.calls == ["reset", (960, 0.5), (960, 0.5), (960, 0.5)]
+    assert vad.calls == ["reset"] + [(960, 0.5)] * 8  # all there is of the pre-roll, three frames
     assert model.resets == 1 and model.scores == []
 
 
@@ -96,14 +96,50 @@ def test_a_spoken_wake_is_sent_with_a_fresh_vad_for_the_recording(sent):
     vad = gate_only()
     listen(Model(0.9, 0.9, 0.9), vad)
     assert sent == [["woke", "nothing"]]
-    assert vad.calls[:6] == ["reset", (960, 0.5), (960, 0.5), (960, 0.5), "reset", (960, None)]
+    assert vad.calls[:4] == ["reset", (960, 0.5), "reset", (960, None)]  # the gate stops at the first speech
 
 
-def test_the_gate_takes_the_end_of_any_sustained_frame(sent):
-    loud = b"\x01" * 960
-    audio = bytes(FRAME * 2 - 960) + loud + bytes(FRAME * (2 + COOLDOWN + 100))
-    listen(Model(0.9, 0.9, 0.9), Vad(lambda frame, threshold: threshold is not None and frame == loud), audio=audio)
+class LookBack:
+    """A gate VAD that notes what the gate feeds it, and takes chunks of one byte value for speech."""
+
+    def __init__(self, speech_byte):
+        self.speech = bytes([speech_byte]) * baird_wake.VAD_BYTES
+        self.fed = []
+
+    def __call__(self, frame, threshold=None):
+        if threshold is None:
+            return False  # the recording
+        self.fed.append(frame)
+        return frame == self.speech
+
+    def reset(self):
+        pass
+
+
+def numbered_wake():
+    """A wake on frames 18 to 20 (1.6 s in), each frame filled with its own number."""
+    audio = b"".join(bytes([number]) * FRAME for number in range(1, 21)) + bytes(FRAME * (COOLDOWN + 100))
+    return Model(*[0.1] * 17, 0.9, 0.9, 0.9), audio
+
+
+def test_the_gate_looks_back_through_the_last_second_in_order(sent):
+    model, audio = numbered_wake()
+    vad = LookBack(12)  # said about half a second before the sustained frames
+    listen(model, vad, audio=audio)
     assert len(sent) == 1
+    heard = b"".join(vad.fed)
+    wake_end = FRAME * 20
+    start = wake_end - 33 * baird_wake.VAD_BYTES  # 0.99 s, whole chunks
+    assert heard == audio[start:start + len(heard)]  # in order, from a second back
+    assert vad.fed[-1] == vad.speech
+
+
+def test_speech_more_than_a_second_back_does_not_count(sent):
+    model, audio = numbered_wake()
+    vad = LookBack(3)
+    listen(model, vad, audio=audio)
+    assert sent == []
+    assert b"".join(vad.fed) == audio[FRAME * 20 - 33 * baird_wake.VAD_BYTES:FRAME * 20]
 
 
 def test_a_vad_gate_of_zero_skips_it(sent):
