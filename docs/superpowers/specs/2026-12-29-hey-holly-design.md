@@ -131,3 +131,40 @@ the branch, not main: a merge to main cuts a release the Pi installs by itself.
 - How the reference monitor stream is captured (`pw-record` on the sink monitor) and synchronised with the mic.
 - Which titles go into the prompt, within the limit.
 - Training hyperparameters (record them).
+
+## Measured
+2026-12-29, D (recognition on cuboid). **Synthetic samples, not real voices:** the Pi build that keeps requests
+isn't deployed, so these are 12 requests made on the dev PC with Piper (three en_GB voices), 16 kHz mono 16-bit WAV,
+3–6 s long, four of them mixed with pink noise or a tremolo chord + brown noise standing in for TV sound. Piper speaks
+more clearly than a person across a room, so the accuracy here flatters both models. **Re-measure on real kept
+samples (A) before relying on the choice.**
+
+Server: `baird-speech` on cuboid (speaches 0.9.0-rc.3 CPU, faster-whisper int8, 4 CPU limit — the cluster's
+per-container ceiling, not the 6 first planned), `http://192.168.50.245:8000`. Seconds are wall-clock per request from
+the dev PC over the LAN, measured with `tools/voice/measure_server.py` after one untimed warm-up request.
+
+| Clip (length) | said | small.en s | small.en text | medium.en s | medium.en text | small.en + prompt s | small.en + prompt text |
+|---|---|---|---|---|---|---|---|
+| 01 (3 s) | Hey Jarvis, play Red Dwarf. | 2.67 | Hey Jarvis, play Red Dwarf. | 10.69 | Hey Jarvis, play Red Dwarf. | 3.52 | Hey Jarvis, play Red Dwarf. |
+| 02 (3 s) | Hey Holly, play The Simpsons. | 2.75 | They Holly play the Simpsons | 9.80 | Hey Holly play the Simpsons | 2.78 | Hey Holly, play The Simpsons. |
+| 03 (3 s) | Hey Holly, TV off. | 2.61 | Hey Holly TV off. | 10.09 | Heholly TV off. | 2.98 | Hey Holly TV off. |
+| 04 (3 s) | Hey Holly, put on BBC One. | 2.85 | Hey Holly, put on BBC One. | 8.42 | Hey Holly, put on BBC One. | 3.12 | Hey Holly, put on BBC One. |
+| 05 (6 s) | Hey Holly, play Stranger Things on Netflix. | 2.87 | Hey Holly, play Stranger Things on Netflix. | 8.14 | (same) | 3.27 | (same) |
+| 06 (6 s) | Hey Holly, can you play the latest episode of The Great British Bake Off please. | 2.71 | (same, "the Great British") | 9.23 | Hey, Holly, … Bake Off, please? | 3.48 | (same) |
+| 07 (6 s) | Hey Holly, I would like to watch Detectorists from the beginning, series one episode one. | 3.20 | … watch detectorists … series 1 episode 1. | 9.33 | … Detectorists … series 1 episode 1. | 3.33 | … Detectorists …, series 1, episode 1. |
+| 08 (3 s, noise) | Hey Holly, put on Channel 4. | 2.92 | Hey Holly, put on Channel 4. | 7.93 | Hey Holly put on channel 4 | 2.88 | Hey Holly, put on Channel 4. |
+| 09 (6 s, music) | Hey Jarvis, play Blackadder Goes Forth. | 3.07 | Hey, Jarvis, play block other goes forth. | 8.11 | Hey, Jarvis played Blackadder goes forth. | 3.46 | Hey Jarvis, play, Blackadder goes forth. |
+| 10 (3 s, music) | Hey Holly, switch to ITV. | 2.77 | Hey Holy, switch to ITV. | 8.66 | Hey holy, switch to ITV. | 3.78 | Hey Holly, switch to ITV. |
+| 11 (6 s, noise) | Hey Holly, play The Mandalorian on Disney Plus. | 2.82 | … The Mandalorian on Disney+. | 8.99 | … The Mandalorian on Disney Plus. | 4.10 | … The Mandalorian on Disney Plus. |
+| 12 (3 s, music) | Hey Holly, play Bluey. | 2.51 | Hey Holly, play blue wire. | 7.69 | Hey Holly play blue wire | 3.33 | Hey Holly, play Bluey. |
+
+The prompt was Baird-like: `Hey Holly, Hey Jarvis. Play, put on, switch to, TV off.` and the twelve titles/channels.
+
+- **Chosen: `Systran/faster-whisper-small.en`.** medium.en takes 8–11 s, far over the 3 s target and Baird's 5 s
+  timeout, and was no more accurate here (both heard "blue wire"; medium.en also got "Heholly" and "played").
+- small.en without a prompt does 6 s requests in 2.7–3.2 s (one of four over 3 s) but mishears titles ("block other",
+  "blue wire") and the wake word ("They Holly", "Hey Holy"). With the prompt it got every title and wake word right
+  but took 3.3–4.1 s for 6 s requests — over the 3 s target, inside the 5 s timeout. Accuracy is worth more than the
+  ~0.5 s, so Baird should send the prompt; the 3 s target is not met yet on cuboid at 4 CPU while it's shared.
+- The first request after the service restarts takes ~9 s (the model loads on first use, then stays loaded); that one
+  request falls back to the Pi's Whisper.
