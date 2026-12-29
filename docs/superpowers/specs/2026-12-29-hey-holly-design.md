@@ -134,7 +134,8 @@ the branch, not main: a merge to main cuts a release the Pi installs by itself.
 
 ## Measured
 2026-12-29, D (recognition on cuboid). **Synthetic samples, not real voices:** the Pi build that keeps requests
-isn't deployed, so these are 12 requests made on the dev PC with Piper (three en_GB voices), 16 kHz mono 16-bit WAV,
+isn't deployed, so these are 12 requests made on the dev PC with Piper (three en_GB voices; `tools/voice/make_test_clips.sh`
+remakes equivalent clips, the same phrases and voices; Piper varies slightly run to run), 16 kHz mono 16-bit WAV,
 3–6 s long, four of them mixed with pink noise or a tremolo chord + brown noise standing in for TV sound. Piper speaks
 more clearly than a person across a room, so the accuracy here flatters both models. **Re-measure on real kept
 samples (A) before relying on the choice.**
@@ -160,9 +161,10 @@ the dev PC over the LAN, measured with `tools/voice/measure_server.py` after one
 
 The prompt was Baird-like: `Hey Holly, Hey Jarvis. Play, put on, switch to, TV off.` and the twelve titles/channels.
 
-- **Chosen: `Systran/faster-whisper-small.en`.** medium.en takes 8–11 s, far over the 3 s target and Baird's 5 s
-  timeout, and was no more accurate here (both heard "blue wire"; medium.en also got "Heholly" and "played").
-- small.en without a prompt does 6 s requests in 2.7–3.2 s (one of four over 3 s) but mishears titles ("block other",
+- **Chosen: `Systran/faster-whisper-small.en`.** medium.en was slightly more accurate without a prompt (it got 02 "Hey
+  Holly" and 09 "Blackadder" where small.en didn't, and lost only 03, "Heholly"; both heard "blue wire"), but it takes
+  8–11 s, far over the 3 s target and Baird's 5 s timeout, so latency rules it out.
+- small.en without a prompt does 6 s requests in 2.7–3.2 s (five clips of ~6 s: 05, 06, 07, 09, 11; two over 3 s, 07 at 3.20 and 09 at 3.07) but mishears titles ("block other",
   "blue wire") and the wake word ("They Holly", "Hey Holy"). With the prompt it got every title and wake word right
   but took 3.3–4.1 s for 6 s requests — over the 3 s target, inside the 5 s timeout. Accuracy is worth more than the
   ~0.5 s, so Baird should send the prompt; the 3 s target is not met yet on cuboid at 4 CPU while it's shared.
