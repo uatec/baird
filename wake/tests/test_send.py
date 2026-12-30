@@ -61,7 +61,7 @@ def test_config_reads_the_baird_section_of_a_file_that_starts_without_one(tmp_pa
     assert config.threshold == 0.7
     assert config.silence_ms == 600
     assert config.mic == "usb mic"
-    assert config.model == "hey_jarvis"
+    assert config.model == "~/.baird/wake/models/hey_holly.onnx"
     assert (config.max_s, config.no_speech_s, config.vad_threshold) == (6, 4, 0.5)
 
 

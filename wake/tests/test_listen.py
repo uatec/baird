@@ -204,3 +204,64 @@ def test_an_unwritable_samples_directory_does_not_stop_the_wake(sent, tmp_path):
     model = Model(0.9, 0.9, 0.9)
     listen(model, gate_only(), CONFIG._replace(keep=True))
     assert sent == [["woke", "nothing"]] and model.resets == 1
+
+
+class Preprocessor:
+    """openWakeWord's AudioFeatures, as far as trim_buffers is concerned."""
+
+    def __init__(self):
+        from collections import deque
+
+        self.raw_data_buffer = deque(range(20000), maxlen=16000 * 10)
+
+
+def test_the_models_raw_audio_buffer_is_cut_to_what_it_reads():
+    model = Model()
+    model.preprocessor = Preprocessor()
+    baird_wake.trim_buffers(model)
+    buffer = model.preprocessor.raw_data_buffer
+    assert buffer.maxlen == baird_wake.RATE and list(buffer) == list(range(20000 - baird_wake.RATE, 20000))
+
+
+def test_a_model_without_that_buffer_is_left_alone():
+    model = Model()
+    baird_wake.trim_buffers(model)
+    assert not hasattr(model, "preprocessor")
+
+
+def test_load_model_trims_the_buffer(monkeypatch):
+    import types
+
+    package = types.ModuleType("openwakeword")
+    package.utils = types.ModuleType("openwakeword.utils")
+    package.utils.download_models = lambda names: None
+
+    def made(**kwargs):
+        model = Model()
+        model.preprocessor = Preprocessor()
+        return model
+
+    package.Model = made
+    monkeypatch.setitem(sys.modules, "openwakeword", package)
+    monkeypatch.setitem(sys.modules, "openwakeword.utils", package.utils)
+    assert baird_wake.load_model("hey_jarvis").preprocessor.raw_data_buffer.maxlen == baird_wake.RATE
+
+
+def test_a_trimmed_model_scores_exactly_as_before():
+    """With the real openWakeWord, over more than the 10 s its buffer held: the trim changes nothing but the cost."""
+    openwakeword = pytest.importorskip("openwakeword")
+    import numpy as np
+
+    try:
+        plain, trimmed = (openwakeword.Model(wakeword_models=["hey_jarvis"], inference_framework="onnx") for _ in range(2))
+    except Exception as error:  # the models aren't downloaded
+        pytest.skip(f"no openWakeWord models: {error}")
+    baird_wake.trim_buffers(trimmed)
+    for model in (plain, trimmed):
+        model.preprocessor.feature_buffer = plain.preprocessor.feature_buffer.copy()  # it starts from random audio
+    random = np.random.default_rng(7)
+    audio = (np.sin(np.arange(14 * 16000) / 9) * 3000 + random.normal(0, 800, 14 * 16000)).astype(np.int16)
+    for start in range(0, len(audio), 1280):
+        frame = audio[start:start + 1280]
+        assert plain.predict(frame) == trimmed.predict(frame)
+    assert len(trimmed.preprocessor.raw_data_buffer) < len(plain.preprocessor.raw_data_buffer)

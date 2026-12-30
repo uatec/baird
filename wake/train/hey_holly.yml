@@ -1,0 +1,80 @@
+## openWakeWord automatic-training config for Baird's "Hey Holly" wake word (Task 8): run 6, the committed model.
+## Used with openWakeWord's openwakeword/train.py (commit 368c037, the v0.6.0 code) on the dev PC's GPU.
+## Don't run train.py on this alone: wake/train/recipe.sh does the whole thing in order, seeding the extra Piper
+## clips into the run directory before --generate_clips (it derives run1.yml / run1-v1.yml from this file for the
+## clip steps; this file's own output_dir, ./run6, links to run1's features).
+## Paths are relative to the training work directory (~/.cache/hey-holly-training), never the repo: no training data
+## is committed. Versions, data counts and results: wake/models/README.md.
+## Keys and their meanings are as in openWakeWord's examples/custom_model.yml.
+
+model_name: hey_holly
+
+target_phrase:
+  - "hey holly"
+
+# Adversarial negatives (controller ruling R12): UK-TV names and near-rhymes. The pipeline adds these to its own
+# phoneme-overlap adversarial texts; because it cycles one list of ~50,000 texts, each also gets ~200 seeded
+# renderings (README). Nothing here may sound like the target itself: a first run that also had "hey hollie" (a
+# homophone), "hello holly", "oh holly", "hey holland", "hey hello", "hey jolly", "hey ollie" and "hey lolly", seeded
+# ~400 times each, learned to reject "hey holly" itself (validation recall 0.02).
+custom_negative_phrases:
+  - "holly willoughby"
+  - "hollyoaks"
+  - "holly and ivy"
+  - "the holly and the ivy"
+  - "hey polly"
+  - "hey molly"
+  - "hollywood"
+  - "holby city"
+  - "jolly"
+  - "hey honey"
+  - "hey dolly"
+  - "hey wally"
+  - "oh golly"
+  - "on hollyoaks tonight"
+  - "a holly bush"
+  - "jolly holiday"
+  - "holly"
+
+n_samples: 50000
+n_samples_val: 5000
+tts_batch_size: 50
+augmentation_batch_size: 16
+
+# rhasspy/piper-sample-generator at tag v2.0.0 (the API train.py calls), with models/en_US-libritts_r-medium.pt.
+piper_sample_generator_path: "./psg-v2"
+output_dir: "./run6"
+
+rir_paths:
+  - "./data/mit_rirs"
+
+background_paths:
+  - "./data/audioset_16k"
+  - "./data/fma"
+background_paths_duplication_rate:
+  - 1
+  - 1
+
+false_positive_validation_data_path: "./data/validation_set_features.npy"
+
+augmentation_rounds: 1
+
+feature_data_files:
+  "ACAV100M_sample": "./data/openwakeword_features_ACAV100M_2000_hrs_16bit.npy"
+
+# positive raised from the default 50: with 50 the model came out too timid (held-out recall 0.53 at 0.5).
+batch_n_per_class:
+  "ACAV100M_sample": 1024
+  "adversarial_negative": 50
+  "positive": 100
+
+model_type: "dnn"
+# 64, not the default 32: with 32 the model stayed timid whatever the weights (held-out recall 0.73-0.75 at 0.5);
+# with 64 it reached 0.90. 0.4 MB on disk; the shared embedding model dominates the Pi's cost either way.
+layer_size: 64
+
+steps: 50000
+# Halved from the default 1500, and the target raised from 0.2, for the same reason. (auto_train still doubled the
+# weight twice.) Sustained wakes on the 11 h validation set stayed at 0 (README).
+max_negative_weight: 750
+target_false_positives_per_hour: 1.0

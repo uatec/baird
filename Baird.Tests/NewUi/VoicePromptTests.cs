@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using Baird.NewUi;
+using Microsoft.Extensions.Configuration;
 using Baird.NewUi.Core;
 using Xunit;
 
@@ -33,5 +36,19 @@ namespace Baird.Tests.NewUi
         [InlineData("alexa", "Alexa")]
         public void The_wake_phrase_is_the_wake_words_name_said_out_loud(string name, string phrase) =>
             Assert.Equal(phrase, VoicePrompt.WakePhrase(name));
+
+        [Theory]
+        [InlineData(null, "hey_holly")]
+        [InlineData(" ", "hey_holly")]
+        [InlineData("hey_jarvis", "hey_jarvis")]
+        [InlineData("~/.baird/wake/models/hey_holly.onnx", "hey_holly")]
+        public void The_wake_word_is_hey_holly_unless_config_names_another(string? model, string name)
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Baird:WakeModel"] = model })
+                .Build();
+
+            Assert.Equal(name, NewShellView.WakeWordName(config));
+        }
     }
 }
