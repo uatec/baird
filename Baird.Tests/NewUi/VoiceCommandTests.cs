@@ -53,6 +53,12 @@ namespace Baird.Tests.NewUi
         [InlineData("So I said hey bird, play Loki", "Loki")]
         [InlineData("Hey Holly play Hollyoaks", "Hollyoaks")]
         [InlineData("play Hollyoaks", "Hollyoaks")]
+        // Only "hey …" counts mid-sentence: "Baird" alone may be part of a title.
+        [InlineData("play the John Logie Baird story", "the John Logie Baird story")]
+        [InlineData("Hey Holly, play the John Logie Baird story", "the John Logie Baird story")]
+        // A wake word said again with nothing after it doesn't swallow the command.
+        [InlineData("Hey Holly, play Loki. Hey Holly.", "Loki")]
+        [InlineData("Hey Holly, play Loki. Hey Holly, hey Holly!", "Loki")]
         public void After_the_wake_word_the_request_follows_the_last_wake_phrase(string heard, string query) =>
             Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, true));
 
