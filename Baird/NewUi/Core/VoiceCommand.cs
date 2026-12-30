@@ -15,7 +15,9 @@ namespace Baird.NewUi.Core
         private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
         // The wake word, including the ways Whisper spells it.
-        private static readonly Regex Wake = new(@"^(?:(?:hey[\s,]+)?baird|hey[\s,]+(?:bird|jarvis|holly|holy|hollie|ollie))(?![\w'])", Options);
+        private const string WakePhrase = @"(?:(?:hey[\s,]+)?baird|hey[\s,]+(?:bird|jarvis|holly|holy|hollie|ollie))(?![\w'])";
+        private static readonly Regex Wake = new("^" + WakePhrase, Options);
+        private static readonly Regex WakeAnywhere = new(@"(?<![\w'])" + WakePhrase, Options);
         // What is left of the wake word when the recording starts partway through it. These are words in their own right
         // ("Bird Box"), so from the voice key they only go when a command follows.
         private static readonly Regex WakeTail = new(@"^(?:hey[\s,]+(?:bared|beard|bayard)|jarvis|bird|bared|beard|bayard|holly|hollie)(?![\w'])", Options);
@@ -43,11 +45,14 @@ namespace Baird.NewUi.Core
         /// <summary>
         /// Only the first sentence counts: a recording can run on into other talk.
         /// <paramref name="fromWake"/> is true after the wake word, where talk without a command is ignored as unknown;
-        /// from the voice key it is a search.
+        /// from the voice key it is a search. After the wake word the recording starts before it, so the request is what
+        /// follows the last wake phrase heard, if one was.
         /// </summary>
         public static VoiceIntent Parse(string heard, bool fromWake)
         {
-            var said = FirstSentence(DottedTv.Replace(heard, "TV"), fromWake);
+            var text = DottedTv.Replace(heard, "TV");
+            if (fromWake && WakeAnywhere.Matches(text).LastOrDefault() is { } wake) text = text[(wake.Index + wake.Length)..];
+            var said = FirstSentence(text, fromWake);
             if (Power(said, fromWake) is { } power) return power; // before the verbs: "put on the telly" isn't a title
             var verb = Verb.Match(said);
             if (verb.Success)

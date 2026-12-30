@@ -45,6 +45,31 @@ namespace Baird.Tests.NewUi
             Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, false));
         }
 
+        // The recording starts before the wake word, so there may be talk before it. As transcribed from the Pi.
+        [Theory]
+        [InlineData("I'm gonna try hey Holly play classic FM", "classic FM")]
+        [InlineData("Hey Holly. Hey Holly, play Loki.", "Loki")]
+        [InlineData("Play it again. Hey Holly, play Loki. Stop it.", "Loki")]
+        [InlineData("So I said hey bird, play Loki", "Loki")]
+        [InlineData("Hey Holly play Hollyoaks", "Hollyoaks")]
+        [InlineData("play Hollyoaks", "Hollyoaks")]
+        public void After_the_wake_word_the_request_follows_the_last_wake_phrase(string heard, string query) =>
+            Assert.Equal(new PlayIntent(query), VoiceCommand.Parse(heard, true));
+
+        [Fact]
+        public void A_real_tv_off_with_the_wake_word_turns_it_off() =>
+            Assert.Equal(new PowerIntent(false), VoiceCommand.Parse("Hey Holly, TV off", fromWake: true));
+
+        [Fact]
+        public void Talk_without_a_wake_phrase_or_command_is_unknown() =>
+            Assert.Equal(new UnknownIntent("Mommy I need to flip to do two rotations"),
+                VoiceCommand.Parse("Mommy I need to flip to do two rotations", true));
+
+        [Fact]
+        public void From_the_voice_key_a_wake_phrase_in_the_middle_is_kept() =>
+            Assert.Equal(new SearchIntent("I'm gonna try hey Holly play classic FM"),
+                VoiceCommand.Parse("I'm gonna try hey Holly play classic FM", false));
+
         [Fact]
         public void A_later_sentence_is_not_taken_for_the_request() =>
             Assert.Equal(new UnknownIntent("John is here. Play Loki."), VoiceCommand.Parse("John is here. Play Loki.", true));

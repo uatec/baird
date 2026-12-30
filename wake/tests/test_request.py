@@ -41,6 +41,14 @@ def test_nobody_speaking_is_nothing(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_the_lead_in_is_not_taken_for_speech(tmp_path):
+    request = baird_wake.request(
+        io.BytesIO(SILENCE * 50), lambda frame: frame == SPEECH, CONFIG, str(tmp_path), lead_in=SPEECH * 50
+    )
+    assert list(request) == ["woke", "nothing"]
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_the_microphone_stopping_mid_request_still_says_nothing(tmp_path):
     request = lines(SPEECH * 3, tmp_path)
     assert [next(request), next(request)] == ["woke", "nothing"]
