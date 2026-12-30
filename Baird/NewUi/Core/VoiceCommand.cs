@@ -15,7 +15,10 @@ namespace Baird.NewUi.Core
         private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
         // The wake word, including the ways Whisper spells it.
-        private static readonly Regex Wake = new(@"^(?:(?:hey[\s,]+)?baird|hey[\s,]+(?:bird|jarvis|holly|holy|hollie|ollie))(?![\w'])", Options);
+        private const string WakePhrase = @"(?:(?:hey[\s,]+)?baird|hey[\s,]+(?:bird|jarvis|holly|holy|hollie|ollie))(?![\w'])";
+        private static readonly Regex Wake = new("^" + WakePhrase, Options);
+        // Mid-sentence only the "hey …" forms count: "Baird" alone may be part of a title.
+        private static readonly Regex WakeAnywhere = new(@"(?<![\w'])hey[\s,]+(?:baird|bird|jarvis|holly|holy|hollie|ollie)(?![\w'])", Options);
         // What is left of the wake word when the recording starts partway through it. These are words in their own right
         // ("Bird Box"), so from the voice key they only go when a command follows.
         private static readonly Regex WakeTail = new(@"^(?:hey[\s,]+(?:bared|beard|bayard)|jarvis|bird|bared|beard|bayard|holly|hollie)(?![\w'])", Options);
@@ -43,11 +46,13 @@ namespace Baird.NewUi.Core
         /// <summary>
         /// Only the first sentence counts: a recording can run on into other talk.
         /// <paramref name="fromWake"/> is true after the wake word, where talk without a command is ignored as unknown;
-        /// from the voice key it is a search.
+        /// from the voice key it is a search. After the wake word the recording starts before it, so the request is what
+        /// follows the last "hey …" wake phrase that has anything after it, if there is one.
         /// </summary>
         public static VoiceIntent Parse(string heard, bool fromWake)
         {
-            var said = FirstSentence(DottedTv.Replace(heard, "TV"), fromWake);
+            var text = DottedTv.Replace(heard, "TV");
+            var said = FirstSentence(fromWake ? AfterWake(text) : text, fromWake);
             if (Power(said, fromWake) is { } power) return power; // before the verbs: "put on the telly" isn't a title
             var verb = Verb.Match(said);
             if (verb.Success)
@@ -59,6 +64,12 @@ namespace Baird.NewUi.Core
 
             return fromWake || said.Length == 0 ? new UnknownIntent(heard) : new SearchIntent(said);
         }
+
+        /// <summary>What follows the last wake phrase with more than punctuation or wake phrases after it, or all of it.</summary>
+        private static string AfterWake(string heard) =>
+            WakeAnywhere.Matches(heard).Reverse()
+                .Select(wake => heard[(wake.Index + wake.Length)..])
+                .FirstOrDefault(rest => Trim(WakeAnywhere.Replace(rest, "")).Length > 0) ?? heard;
 
         private static PowerIntent? Power(string said, bool fromWake) =>
             PowerOff.IsMatch(said) || !fromWake && BareOff.IsMatch(said) ? new PowerIntent(false) : PowerOn.IsMatch(said) ? new PowerIntent(true) : null;

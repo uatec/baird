@@ -1,6 +1,7 @@
 import io
 import subprocess
 import sys
+import wave
 import threading
 import types
 
@@ -246,6 +247,36 @@ def test_an_accepted_wake_records_the_after_window_too(sent, tmp_path, reference
     kept = note(tmp_path)
     assert (kept["decision"], kept["reference score"]) == ("accepted", "none")
     assert kept_seconds(tmp_path) == pytest.approx((3 * FRAME + len(recorded)) / 32000)
+
+
+@pytest.mark.parametrize("checked", [True, False], ids=["with the after window", "no reference"])
+def test_the_request_starts_a_lead_in_before_the_wake(sent, tmp_path, reference, checked):
+    """Byte for byte: the pre-roll from 1.5 s before the first sustained frame, then all that was read after the wake."""
+    clock = Clock()
+    model = Ticking(clock, *[0.1] * 25, 0.9, 0.9, 0.9)  # sustained from frame 25, 2 s in
+    recorded = bytearray()
+
+    def speech(frame, threshold):
+        if threshold is None:
+            recorded.extend(frame)
+            return len(recorded) <= 30 * len(frame)
+        return True
+
+    audio = b"".join(bytes([number % 251, number // 251]) * (FRAME // 2) for number in range(1, 201))
+    vad = gate_only()
+    vad.speech = speech
+    reference.buffer.running = True
+    listen(model, clock, reference if checked else None, vad, CONFIG._replace(keep=True), audio)
+
+    [[woke, heard]] = sent
+    with wave.open(heard.removeprefix("heard ")) as file:
+        request = file.readframes(file.getnframes())
+    wake_end = 28 * FRAME
+    assert request == audio[25 * FRAME - 48000:wake_end + len(recorded)]
+    # The kept evidence is as it was: the 2 s pre-roll, then the recording.
+    [mic] = (tmp_path / "samples").glob("*-mic.wav")
+    with wave.open(str(mic)) as file:
+        assert file.readframes(file.getnframes()) == audio[wake_end - 64000:wake_end + len(recorded)]
 
 
 def test_watch_reference_keeps_what_the_pi_plays_and_logs_the_end_once(capsys):

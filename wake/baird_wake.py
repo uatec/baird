@@ -38,6 +38,9 @@ VAD_MS = 30
 VAD_BYTES = RATE * VAD_MS // 1000 * 2
 COOLDOWN_FRAMES = 25  # 2 s of wake frames
 PRE_ROLL_SECONDS = 2
+# The request sent to Baird starts this long before the wake was first heard: the wake is only known once the word has
+# ended, by which time the first word of the request may be over.
+LEAD_IN_SECONDS = 1.5
 GATE_BYTES = RATE * 2 // VAD_BYTES * VAD_BYTES  # the last second or so, in whole VAD frames
 AFTER_FRAMES = math.ceil(0.3 * RATE * 2 / WAKE_BYTES)  # how long the reference has to catch up with the mic
 # What the Pi played that is checked for the wake word, in seconds from the wake; the model is fed WARM_UP seconds
@@ -210,10 +213,11 @@ def write_wav(path, audio):
     os.replace(partial, path)
 
 
-def request(stream, is_speech, config, audio_dir, on_done=None):
+def request(stream, is_speech, config, audio_dir, on_done=None, lead_in=b""):
     """
     The lines of one wake, recording the request between the first and the second. on_done is told how the recording
-    ended and how many seconds it lasted.
+    ended and how many seconds it lasted. lead_in, the audio just before the recording, goes in front of it in the file
+    sent to Baird; it takes no part in deciding whether anyone spoke or when they finished.
     """
     yield "woke"
     try:
@@ -230,7 +234,7 @@ def request(stream, is_speech, config, audio_dir, on_done=None):
         if audio is not None:
             # A new name each time: Baird deletes a recording when it has finished with it, which may be after the next.
             heard_path = os.path.join(audio_dir, f"heard-{uuid.uuid4().hex}.wav")
-            write_wav(heard_path, audio)
+            write_wav(heard_path, lead_in + audio)
     except (StreamEnded, OSError):
         yield "nothing"  # so Baird turns the sound back up now
         raise
@@ -276,11 +280,12 @@ class Replay:
         return data + self._stream.read(size - len(data)) if len(data) < size else data
 
 
-def wake(stream, is_speech, config, pre_roll, after, is_spoken, score, reference, heard_by_reference):
+def wake(stream, is_speech, config, pre_roll, lead_in, after, is_spoken, score, reference, heard_by_reference):
     """
     Records and sends a wake that was spoken and not the TV's, ignores any other, and keeps the evidence of either if
-    asked to. pre_roll is the audio up to and including the wake, and after what was read since, which starts the
-    recording. reference is what the note says of the reference, and heard_by_reference why it rules the wake out.
+    asked to. pre_roll is the audio up to and including the wake, lead_in the end of it that is sent with the request,
+    and after what was read since, which starts the recording. reference is what the note says of the reference, and
+    heard_by_reference why it rules the wake out.
     """
     stamp = datetime.now()
     recording = Tee(Replay(after, stream))
@@ -300,7 +305,7 @@ def wake(stream, is_speech, config, pre_roll, after, is_spoken, score, reference
             log(f"Ignored the wake: {heard_by_reference}.")
             return
         is_speech.reset()
-        lines = request(recording, is_speech, config, os.path.expanduser(AUDIO_DIR), done)
+        lines = request(recording, is_speech, config, os.path.expanduser(AUDIO_DIR), done, lead_in)
         if send(os.path.expanduser(SOCKET_PATH), lines) is False and not recording.audio:
             decision = "ignored: Baird isn't listening"
     except StreamEnded:
@@ -342,12 +347,14 @@ def listen(stream, model, is_speech, config, reference=None, now=time.monotonic)
         woke_at = recent[0][1]  # the first of the sustained frames
         log(f"Woke, score {peak:.2f}.")
         heard = preroll.audio()
+        # recent has a score for each of the sustained frames, which end heard.
+        lead_in = heard[-(int(LEAD_IN_SECONDS * RATE) * 2 + len(recent) * WAKE_BYTES):]
         is_spoken = spoken(heard, is_speech, config)
         after, said, why = b"", "n/a", None
         if reference is not None:
             after = b"".join(score()[1] for _ in range(AFTER_FRAMES))
             said, why = reference.check(woke_at)
-        wake(stream, is_speech, config, heard, after, is_spoken, peak, said, why)
+        wake(stream, is_speech, config, heard, lead_in, after, is_spoken, peak, said, why)
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
         for _ in range(COOLDOWN_FRAMES):
             score()
