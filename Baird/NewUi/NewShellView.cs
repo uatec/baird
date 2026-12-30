@@ -566,7 +566,7 @@ namespace Baird.NewUi
                 Task Play(string query) => VoiceActAsync(() => voicePlay.PlayAsync(query));
                 Task Power(bool on) => _life.PowerAsync(on);
                 if (voiceKey != Key.None)
-                    _voice = new VoiceSearch(speech, OpenSearch, Play, Power, _shell.Toast, _voiceLog);
+                    _voice = new VoiceSearch(speech, OpenSearch, Play, Power, _shell.Toast, _shell.Hint, _voiceLog);
                 if (wakeOn)
                     _voiceSocket = StartWakeWord(config, speech, playback, Play, Power, text => { Wake(); OpenSearch(text); });
             }
@@ -634,6 +634,7 @@ namespace Baird.NewUi
                 text => _ = VoiceActAsync(() => { openSearch(text); return Task.CompletedTask; }),
                 power,
                 text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
+                text => _ = VoiceOnUiAsync(() => { _shell.Hint(text); return Task.CompletedTask; }),
                 // The service records for up to WakeMaxSeconds; transcribing it needs a while more.
                 TimeSpan.FromSeconds((double.TryParse(config["Baird:WakeMaxSeconds"], NumberStyles.Float, CultureInfo.InvariantCulture,
                     out var max) && max is > 0 and <= 600 ? max : 6) + 7),
