@@ -37,6 +37,23 @@ namespace Baird.Tests.Services
         }
 
         [Fact]
+        public void The_recorder_is_run_unbuffered_so_audio_arrives_as_it_is_heard()
+        {
+            var start = new MicLevel(null, hasStdbuf: () => true).Recorder(MicLevel.Arguments("", raw: true));
+            Assert.Equal("stdbuf", start.FileName);
+            Assert.Equal(new[] { "-o0", "pw-record", "--rate", "16000", "--channels", "1", "--format", "s16", "--raw", "-" }, start.ArgumentList);
+            Assert.True(start.RedirectStandardOutput);
+        }
+
+        [Fact]
+        public void Without_stdbuf_the_recorder_is_run_by_itself()
+        {
+            var start = new MicLevel(null, hasStdbuf: () => false).Recorder(MicLevel.Arguments("", raw: true));
+            Assert.Equal("pw-record", start.FileName);
+            Assert.Equal(MicLevel.Arguments("", raw: true), start.ArgumentList);
+        }
+
+        [Fact]
         public async Task Each_50_ms_read_gives_a_level_and_a_recorder_that_stops_says_why()
         {
             if (OperatingSystem.IsWindows()) return;

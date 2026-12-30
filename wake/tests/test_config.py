@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -74,6 +75,16 @@ def test_an_unknown_answer_keeps_the_echo_cancel_source(monkeypatch):
     # pw-cli couldn't be asked: WirePlumber falls back by itself if the node is missing.
     monkeypatch.setattr(baird_wake, "pw_record_command", lambda: ["pw-record"])
     assert mic_of(baird_wake.record_command("baird-voice-in", exists=lambda name: None)) == "baird-voice-in"
+
+
+@pytest.mark.parametrize("stdbuf, start", [("/usr/bin/stdbuf", ["stdbuf", "-o0", "pw-record"]), (None, ["pw-record"])])
+def test_the_mic_is_recorded_unbuffered_when_stdbuf_is_there(monkeypatch, stdbuf, start):
+    asked = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **k: asked.append(command) or
+                        subprocess.CompletedProcess(command, 0, stdout=""))
+    monkeypatch.setattr(baird_wake.shutil, "which", lambda name: stdbuf)
+    assert baird_wake.record_command("") == [*start, "--rate", "16000", "--channels", "1", "--format", "s16", "-"]
+    assert asked == [["pw-record", "--help"]]
 
 
 def test_node_exists_reads_pw_cli():
