@@ -400,6 +400,20 @@ def reference_command():
     return [*pw_record_command(), "-P", "{ stream.capture.sink = true }", "-"]
 
 
+def trim_buffers(model):
+    """
+    Cuts openWakeWord 0.6.0's buffer of raw audio from 10 s to 1 s. Each frame it copies the whole buffer into a list
+    to take the last 0.11 s of it, which was over a quarter of what listening cost on the Pi (7.2 ms a frame, 5.2 ms
+    trimmed); nothing reads further back, so the scores are the same. Models without the buffer are left alone.
+    """
+    from collections import deque
+
+    preprocessor = getattr(model, "preprocessor", None)
+    buffer = getattr(preprocessor, "raw_data_buffer", None)
+    if isinstance(buffer, deque):
+        preprocessor.raw_data_buffer = deque(buffer, maxlen=RATE)  # reset() clears it, keeping the length
+
+
 def load_model(name):
     import openwakeword
     import openwakeword.utils
@@ -410,7 +424,9 @@ def load_model(name):
     openwakeword.utils.download_models([os.path.basename(path) if custom else name])
     # ONNX unless the model is a .tflite file: tflite-runtime isn't available for newer Pythons.
     framework = "tflite" if custom and path.endswith(".tflite") else "onnx"
-    return openwakeword.Model(wakeword_models=[path if custom else name], inference_framework=framework)
+    model = openwakeword.Model(wakeword_models=[path if custom else name], inference_framework=framework)
+    trim_buffers(model)
+    return model
 
 
 def reference_down(buffer, message):
