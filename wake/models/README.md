@@ -6,8 +6,8 @@ copies them to `~/.baird/wake/models/`.
 ## hey_holly.onnx
 
 "Hey Holly", trained 2026-12-29 on the dev PC (RTX 2070 Super) from synthetic speech only: Piper TTS voices, no
-recordings of anyone. Not the default yet: it goes live only after the owner's acceptance test on the Pi (Task 8,
-steps 4-5). To try it: `WakeModel=~/.baird/wake/models/hey_holly.onnx`.
+recordings of anyone. The default wake word, switched on by the owner ahead of the live acceptance test on the
+Pi (Task 8, step 4). `WakeModel=hey_jarvis` switches back.
 
 - File: 415 KB, sha256 `34222fab8f0ca1efca430c96daa814a780d66ddff4964693dc0d0cb4228934b3`. DNN, layer size 64,
   input 16 x 96 (openWakeWord's shared melspectrogram and embedding models, v0.5.1 resources).

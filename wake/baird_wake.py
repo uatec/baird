@@ -25,6 +25,9 @@ from endpoint import Endpointer
 
 CONFIG_PATH = "~/.baird/config.ini"
 SOCKET_PATH = "~/.baird/voice.sock"
+# "Hey Holly", put there by install.sh. Without it (a dev machine, a failed copy) openWakeWord's "hey jarvis" stands in.
+DEFAULT_MODEL = "~/.baird/wake/models/hey_holly.onnx"
+FALLBACK_MODEL = "hey_jarvis"
 AUDIO_DIR = "~/.baird/voice"
 SAMPLES_DIR = "~/.baird/voice/samples"
 
@@ -113,7 +116,7 @@ def load_config(path):
     echo_cancel = text("VoiceEchoCancel", "").lower() == "on"
     return Config(
         voice=text("Voice", "").lower() == "on",
-        model=text("WakeModel", "hey_jarvis"),
+        model=text("WakeModel", DEFAULT_MODEL),
         threshold=number("WakeThreshold", 0.5, float),
         silence_ms=number("WakeSilenceMs", 600, int),
         max_s=number("WakeMaxSeconds", 6, float),
@@ -556,6 +559,10 @@ def main(sleep=time.sleep):
     if not config.voice:
         log("Voice isn't on in config.ini; not listening.")
         return 0
+
+    if config.model == DEFAULT_MODEL and not os.path.isfile(os.path.expanduser(DEFAULT_MODEL)):
+        log(f"{DEFAULT_MODEL} isn't there; listening for {FALLBACK_MODEL} instead.")
+        config = config._replace(model=FALLBACK_MODEL)
 
     try:
         model = load_model(config.model)  # also downloads the VAD's model

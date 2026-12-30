@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import baird_wake  # noqa: E402
@@ -87,3 +89,40 @@ def test_node_exists_reads_pw_cli():
         raise OSError("no pw-cli")
 
     assert baird_wake.node_exists("baird-voice-in", run=fails) is None
+
+
+def models_loaded(tmp_path, monkeypatch, ini, installed):
+    """The wake word models main() asks for, with config.ini as given and Hey Holly installed or not."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".baird" / "wake" / "models").mkdir(parents=True)
+    (tmp_path / ".baird" / "config.ini").write_text(ini)
+    if installed:
+        (tmp_path / ".baird" / "wake" / "models" / "hey_holly.onnx").write_bytes(b"model")
+    asked = []
+
+    def load(name):
+        asked.append(name)
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(baird_wake, "load_model", load)
+    assert baird_wake.main(sleep=lambda seconds: None) == 1
+    return asked
+
+
+def test_hey_holly_is_the_default_wake_word(tmp_path, monkeypatch, capsys):
+    asked = models_loaded(tmp_path, monkeypatch, "[Baird]\nVoice=on\n", installed=True)
+    assert asked == ["~/.baird/wake/models/hey_holly.onnx"]
+    assert "hey_jarvis" not in capsys.readouterr().out
+
+
+def test_hey_jarvis_stands_in_when_hey_holly_is_not_installed(tmp_path, monkeypatch, capsys):
+    asked = models_loaded(tmp_path, monkeypatch, "[Baird]\nVoice=on\n", installed=False)
+    assert asked == ["hey_jarvis"]
+    assert [line for line in capsys.readouterr().out.splitlines() if "isn't there" in line] == [
+        "[wake] ~/.baird/wake/models/hey_holly.onnx isn't there; listening for hey_jarvis instead."
+    ]
+
+
+@pytest.mark.parametrize("model", ["hey_jarvis", "~/mine.onnx"])
+def test_a_wake_model_that_is_named_is_not_replaced(tmp_path, monkeypatch, model):
+    assert models_loaded(tmp_path, monkeypatch, f"[Baird]\nVoice=on\nWakeModel={model}\n", installed=False) == [model]

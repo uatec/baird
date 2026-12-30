@@ -686,10 +686,10 @@ namespace Baird.NewUi
         }
 
         /// <summary>The wake word the service listens for (a model file goes by its name).</summary>
-        private static string WakeWordName(IConfiguration config)
+        internal static string WakeWordName(IConfiguration config)
         {
             var model = config["Baird:WakeModel"]?.Trim();
-            if (string.IsNullOrEmpty(model)) return "hey_jarvis";
+            if (string.IsNullOrEmpty(model)) return "hey_holly";
             return model.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase) || model.EndsWith(".tflite", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetFileNameWithoutExtension(model) : model;
         }
