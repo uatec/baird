@@ -39,7 +39,7 @@ Versions:
 TensorFlow and onnx_tf were not installed: no `.tflite` is made (the Pi uses ONNX). `train.py` then fails *after*
 saving the `.onnx` (its `--convert_to_tflite` flag defaults to the string "False", which is true).
 
-Local patch: `openwakeword/data.py` `augment_clips` runs its second augmentation pass on the CPU instead of CUDA.
+Local patch ([`wake/train/openwakeword-augment-on-cpu.patch`](../train/openwakeword-augment-on-cpu.patch)): `openwakeword/data.py` `augment_clips` runs its second augmentation pass on the CPU instead of CUDA.
 torch's cuFFT crashed (`CUFFT_INTERNAL_ERROR`, then SIGSEGV in `cufftXtMakePlanMany`) on this machine's driver
 (620.70). Feature extraction (onnxruntime CUDA) and training (torch CUDA) stayed on the GPU.
 
@@ -74,6 +74,41 @@ What it took (each tried in turn, all scored on the held-out set below):
 | 4 | + 10,000 positives from 16 more US Piper voices | 0.75 |
 | 5 | `target_false_positives_per_hour` 1.0 | 0.73 |
 | 6 (this model) | layer size 64 | **0.90** |
+
+The same held-out set was used to choose between these runs. Its 0.90 is therefore slightly optimistic for this
+model, even though its voices never trained any of them.
+
+### Retraining
+
+[`wake/train/recipe.sh`](../train/recipe.sh) redoes it, in the order it was actually done. Work directory
+`$WORK` (default `~/.cache/hey-holly-training`), about 25 GB and 2 hours. Run it whole, or by step number
+(`wake/train/recipe.sh 4 5`). The steps:
+
+1. Set up the code and environment: openWakeWord at `368c037` plus the patch, piper-sample-generator v2.0.0 and its
+   generator, a venv with the versions above, and the Piper voices at revision `b35e8d7`.
+2. Get the datasets: the ACAV100M and validation features, and AudioSet shards 09-11. Convert them with
+   `prep_data.py audioset`, then fetch the MIT RIRs, FMA small (2 h), and hold back the TV-like test clips
+   (`prep_data.py holdout`).
+3. Write the configs: `run1-v1.yml` (run 1's 25 phrases), `run1.yml` (final phrases) and `run6.yml` (this config).
+4. Seed Piper clips (`gen_piper.py`):
+   - 10,000 UK positives (seed 1) and 1,000 UK validation positives (seed 2);
+   - 5,000 + 1,000 renderings of run 1's phrases (seeds 3, 4);
+   - the held-out sets (seeds 11, 12).
+5. Add 5,000 + 500 LibriTTS-R renderings of run 1's phrases (`gen_libritts_adv.py`). Then run `--generate_clips`,
+   which fills each set up to 50,000 / 5,000.
+6. Delete every seeded adversarial clip. Run 1 showed that some of those phrases sound like the target.
+7. Re-seed the final phrases: 1,700 + 170 Piper (seeds 23, 24) and 1,700 + 170 LibriTTS-R. Then refill with
+   `--generate_clips`. The pipeline names its test clips `0.wav`, `1.wav`, ..., so the refill overwrote clips
+   instead of adding them, and `negative_test` ended at 3,840.
+8. Delete 10,000 pipeline positives (`prune_positives.py`, seed 7) and add 10,000 UK (seed 5). Delete another
+   10,000 (seed 8) and add 10,000 US (seed 6).
+9. Run `--augment_clips --overwrite`, then `--train_model` with `run6.yml`. This reuses the features through a
+   symlink.
+10. Score the model (`score_clips.py`, `fp_validation.py`).
+
+`gen_piper.py` gives every clip a seeded random length scale (0.8-1.25), noise scale U(0.5, 0.9) and noise width
+U(0.6, 1.0). The texts for each set are in `recipe.sh`. The clips are random, so a rerun gives an equivalent model,
+not the same bytes.
 
 ### Offline check (synthetic)
 

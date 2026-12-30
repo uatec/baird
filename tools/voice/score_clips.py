@@ -38,6 +38,12 @@ def sustained_peak(scores, frames):
     return max(min(scores[i:i + frames]) for i in range(len(scores) - frames + 1))
 
 
+def woke_by_rule(scores, threshold, patience):
+    """Whether these scores wake the service: its own rule, evidence.Sustained, fed every frame."""
+    rule = evidence.Sustained(patience)
+    return any([rule.feed(score, threshold) for score in scores])
+
+
 def read_clip(path):
     with wave.open(str(path), "rb") as file:
         if (file.getframerate(), file.getnchannels(), file.getsampwidth()) != (RATE, 1, 2):
@@ -53,6 +59,7 @@ def score_clip(model, audio, pad_seconds):
     silence = np.zeros(int(pad_seconds * RATE), dtype=np.int16)
     samples = np.concatenate([silence, np.frombuffer(audio, dtype=np.int16), silence])
     samples = np.pad(samples, (0, -len(samples) % FRAME))
+    np.random.seed(0)  # openWakeWord's reset() fills its buffers with random noise: same clip, same scores
     model.reset()
     return [float(max(model.predict(samples[i:i + FRAME]).values())) for i in range(0, len(samples), FRAME)]
 
@@ -76,7 +83,7 @@ def main() -> int:
     from baird_wake import load_model
 
     model = load_model(args.model)
-    woke_count = 0
+    woke_count = scored = 0
     print("name,peak,sustained,woke")
     for wav in wavs:
         try:
@@ -85,12 +92,12 @@ def main() -> int:
             print(f"skipping {wav.name}: {error}", file=sys.stderr)
             continue
         scores = score_clip(model, audio, args.pad)
-        rule = evidence.Sustained(args.patience)
-        woke = any([rule.feed(score, args.threshold) for score in scores])
+        woke = woke_by_rule(scores, args.threshold, args.patience)
         woke_count += woke
+        scored += 1
         name = wav.relative_to(directory)
         print(f"{name},{max(scores):.3f},{sustained_peak(scores, args.patience):.3f},{'yes' if woke else 'no'}")
-    print(f"# {woke_count}/{len(wavs)} clips woke at threshold {args.threshold} "
+    print(f"# {woke_count}/{scored} clips woke at threshold {args.threshold} "
           f"({args.patience} frames in a row), model {args.model}")
     return 0
 

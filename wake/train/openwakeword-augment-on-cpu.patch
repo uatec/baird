@@ -1,0 +1,13 @@
+diff --git a/openwakeword/data.py b/openwakeword/data.py
+index 7a95306..4dd52aa 100755
+--- a/openwakeword/data.py
++++ b/openwakeword/data.py
+@@ -685,7 +685,7 @@ def augment_clips(
+             augmented_clips.append(torch.from_numpy(augment1(samples=clip_data, sample_rate=sr)))
+ 
+         # Do second pass augmentations
+-        device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
++        device = torch.device('cpu')  # hey-holly local patch: torch's cuFFT crashes (SIGSEGV in cufftXtMakePlanMany) on this driver
+         augmented_batch = augment2(samples=torch.vstack(augmented_clips).unsqueeze(dim=1).to(device), sample_rate=sr).squeeze(axis=1)
+ 
+         # Do reverberation
