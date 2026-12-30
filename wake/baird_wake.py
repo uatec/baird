@@ -9,6 +9,7 @@ openwakeword (which also brings the Silero voice activity detector) and numpy ar
 import configparser
 import math
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -363,7 +364,9 @@ def pw_record_command():
             command.append("--raw")
     except (OSError, subprocess.SubprocessError) as error:
         log(f"Couldn't ask pw-record for its options: {error}")
-    return command
+    # Into a pipe pw-record buffers its output, giving audio a quarter of a second at a time; unbuffered it arrives every
+    # 20 ms. That late audio delays the wake, and skews the times the reference check goes by.
+    return ["stdbuf", "-o0", *command] if shutil.which("stdbuf") else command
 
 
 def node_exists(name, run=subprocess.run):

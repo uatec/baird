@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,13 +24,19 @@ namespace Baird.Services
         private readonly string _target;
         private readonly string _program;
         private readonly string _nodeLister;
+        private readonly Func<bool> _hasStdbuf;
+        private static readonly Lazy<bool> StdbufOnPath = new(() =>
+            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Any(folder => File.Exists(Path.Combine(folder, "stdbuf"))));
         private CancellationTokenSource? _run;
         private bool _saidEchoCancelMissing;
 
         /// <param name="target">The PipeWire target (<see cref="TargetFrom"/>); empty for the default microphone.</param>
         /// <param name="nodeLister">pw-cli, asked whether <see cref="EchoCancelSource"/> is there.</param>
-        public MicLevel(string? target, string program = "pw-record", string nodeLister = "pw-cli")
+        /// <param name="hasStdbuf">Whether stdbuf is there to run the recorder unbuffered; looked for on PATH by default.</param>
+        public MicLevel(string? target, string program = "pw-record", string nodeLister = "pw-cli", Func<bool>? hasStdbuf = null)
         {
+            _hasStdbuf = hasStdbuf ?? (() => StdbufOnPath.Value);
             _target = target?.Trim() ?? "";
             _program = program;
             _nodeLister = nodeLister;
@@ -101,7 +108,7 @@ namespace Baird.Services
                 // PipeWire 1.4 and later put a header in front of the samples unless told --raw; earlier ones don't have the option.
                 var raw = (await HelpAsync(stopped)).Contains("--raw", StringComparison.Ordinal);
                 var target = await TargetToRecordAsync(stopped);
-                using var recorder = Process.Start(Command(Arguments(target, raw)))!;
+                using var recorder = Process.Start(Recorder(Arguments(target, raw)))!;
                 using var kill = stopped.Register(() => Kill(recorder));
                 try
                 {
@@ -165,7 +172,12 @@ namespace Baird.Services
             return read;
         }
 
-        private ProcessStartInfo Command(IEnumerable<string> arguments) => Command(_program, arguments);
+        /// <summary>
+        /// How the recorder is started: under stdbuf, as into a pipe pw-record buffers its output and gives audio a
+        /// quarter of a second at a time, so the meter would jerk. Unbuffered it arrives every 20 ms.
+        /// </summary>
+        internal ProcessStartInfo Recorder(IEnumerable<string> arguments) =>
+            _hasStdbuf() ? Command("stdbuf", new[] { "-o0", _program }.Concat(arguments)) : Command(_program, arguments);
 
         private static ProcessStartInfo Command(string program, IEnumerable<string> arguments)
         {

@@ -391,8 +391,10 @@ def test_main_starts_the_reference_again_when_the_mic_restarts(monkeypatch, caps
 
 def test_the_reference_records_what_the_default_sink_plays(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="  -a, --raw"))
+    monkeypatch.setattr(baird_wake.shutil, "which", lambda name: f"/usr/bin/{name}")
     command = baird_wake.reference_command()
-    assert command[:7] == ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16"]
+    # Unbuffered: into a pipe pw-record would otherwise give its audio a quarter of a second at a time.
+    assert command[:9] == ["stdbuf", "-o0", "pw-record", "--rate", "16000", "--channels", "1", "--format", "s16"]
     assert "--raw" in command and "--target" not in command
     assert command[command.index("-P") + 1] == "{ stream.capture.sink = true }"
     assert command[-1] == "-"
