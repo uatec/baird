@@ -2,7 +2,7 @@
 """
 The wake-word service: listens to the microphone for the wake word, records what is said next and tells Baird over
 ~/.baird/voice.sock. One connection per wake, carrying "woke" and then "heard <wav path>" or "nothing". A wake that the
-same model also heard just before in what the Pi is playing was the TV talking, and is ignored (WakeReference).
+same model also hears around then in what the Pi was playing was the TV talking, and is ignored (WakeReference).
 
 openwakeword (which also brings the Silero voice activity detector) and numpy are imported where they are used, so the rest can be tested without them.
 """
@@ -36,6 +36,13 @@ COOLDOWN_FRAMES = 25  # 2 s of wake frames
 PRE_ROLL_SECONDS = 2
 GATE_BYTES = RATE * 2 // VAD_BYTES * VAD_BYTES  # the last second or so, in whole VAD frames
 AFTER_FRAMES = math.ceil(0.3 * RATE * 2 / WAKE_BYTES)  # how long the reference has to catch up with the mic
+# What the Pi played that is checked for the wake word, in seconds from the wake; the model is fed WARM_UP seconds
+# before that too, as it scores nothing just after a reset and little until its buffers hold real audio.
+REFERENCE_BEFORE = 1.5
+REFERENCE_AFTER = 0.3
+REFERENCE_WARM_UP = 1.0
+REFERENCE_KEPT_SECONDS = 4.0  # enough for the warm-up and the window, read a little after the wake
+SILENT = 4  # what the Pi plays is digital silence while every sample is below this (of 32768)
 RESTART_SECONDS = 2
 LOAD_RETRY_SECONDS = 600
 # The echo-cancelled microphone that wake/pipewire/50-baird-echo-cancel.conf makes, when VoiceEchoCancel is on.
@@ -308,8 +315,8 @@ def wake(stream, is_speech, config, pre_roll, after, is_spoken, score, reference
             })
 
 
-def listen(stream, model, is_speech, config, gate=None, now=time.monotonic):
-    """gate is the ReferenceGate that what the Pi plays is noted in, or None when the reference is off."""
+def listen(stream, model, is_speech, config, reference=None, now=time.monotonic):
+    """reference is the Reference that checks what the Pi played around a wake, or None when it is off."""
     import numpy as np
 
     preroll = evidence.PreRoll(PRE_ROLL_SECONDS)
@@ -332,13 +339,11 @@ def listen(stream, model, is_speech, config, gate=None, now=time.monotonic):
         log(f"Woke, score {peak:.2f}.")
         heard = preroll.audio()
         is_spoken = spoken(heard, is_speech, config)
-        after, reference, why = b"", "n/a", None
-        if gate is not None:
+        after, said, why = b"", "n/a", None
+        if reference is not None:
             after = b"".join(score()[1] for _ in range(AFTER_FRAMES))
-            best = gate.best(woke_at)
-            reference = f"{best[1]:.2f}" if best else "none" if gate.running else "off"
-            why = best and f"reference {best[1]:.2f} at {best[0] - woke_at:+.1f} s"
-        wake(stream, is_speech, config, heard, after, is_spoken, peak, reference, why)
+            said, why = reference.check(woke_at)
+        wake(stream, is_speech, config, heard, after, is_spoken, peak, said, why)
         # Keep reading, so no stale audio queues up, and keep feeding the model, so the wake word leaves its buffers.
         for _ in range(COOLDOWN_FRAMES):
             score()
@@ -408,66 +413,122 @@ def load_model(name):
     return openwakeword.Model(wakeword_models=[path if custom else name], inference_framework=framework)
 
 
-def reference_down(gate, message):
+def reference_down(buffer, message):
     """Says why the reference isn't running, once per outage."""
-    gate.running = False
-    if not gate.down:
-        gate.down = True
+    buffer.running = False
+    if not buffer.down:
+        buffer.down = True
         log(message)
 
 
-def watch_reference(stream, model, gate, threshold, now=time.monotonic):
-    """Notes in the gate when the model hears the wake word in what the Pi plays, until the stream ends."""
+def watch_reference(stream, buffer, now=time.monotonic):
+    """
+    Keeps what the Pi plays in the buffer, until the stream ends. Nothing more: the model only listens to it on a wake.
+    """
     try:
-        import numpy as np
-
         while True:
             frame = read_frame(stream, WAKE_BYTES)
             at = now()
-            gate.running = True
-            if gate.down:
-                gate.down = False
+            buffer.running = True
+            if buffer.down:
+                buffer.down = False
                 log("The reference started again.")
-            gate.note(at, max(model.predict(np.frombuffer(frame, dtype=np.int16)).values()), threshold)
+            buffer.add(at, frame)
     except StreamEnded:
-        reference_down(gate, "The reference recording stopped; carrying on without it.")
+        reference_down(buffer, "The reference recording stopped; carrying on without it.")
     except Exception as error:
-        reference_down(gate, f"The reference failed, carrying on without it: {type(error).__name__}: {error}")
+        reference_down(buffer, f"The reference failed, carrying on without it: {type(error).__name__}: {error}")
+
+
+def heard_in_reference(buffer, model, woke_at, threshold):
+    """
+    The (time, score) of the frame the model scores best, at or above the threshold, in what the Pi played from
+    REFERENCE_BEFORE seconds before a wake at woke_at to REFERENCE_AFTER seconds after, or None. The model must be fresh
+    (just loaded or reset); it is fed from REFERENCE_WARM_UP seconds earlier still, and isn't run at all if the Pi
+    played silence, which leaves it fresh. Whether it was run.
+    """
+    import numpy as np
+
+    start, end = woke_at - REFERENCE_BEFORE, woke_at + REFERENCE_AFTER
+    frames = buffer.between(start - REFERENCE_WARM_UP, end)
+    window = [(at, np.frombuffer(frame, dtype=np.int16)) for at, frame in frames if at >= start]
+    if all(np.abs(samples.astype(np.int32)).max(initial=0) < SILENT for _, samples in window):
+        return None, False
+    best = None
+    for at, frame in frames:
+        value = max(model.predict(np.frombuffer(frame, dtype=np.int16)).values())
+        if at >= start and value >= threshold and (best is None or value > best[1]):
+            best = (at, value)
+    return best, True
 
 
 class Reference:
     """
-    Listens to what the Pi plays, on a thread, with a model of its own, and notes in its gate. start() does nothing
-    while that is running, so it can be called again to bring it back.
+    Keeps what the Pi plays, on a thread, and checks it with a model of its own when the microphone wakes. start()
+    does nothing while the thread is running, so it can be called again to bring it back.
     """
 
     def __init__(self, config):
-        self.gate = evidence.ReferenceGate()
+        self.buffer = evidence.ReferenceBuffer(REFERENCE_KEPT_SECONDS)
         self._threshold = config.threshold
         self._recorder = None
         self._thread = None
+        # The model is reset after each check, on a thread of its own, so the next wake doesn't wait the 0.2 s that
+        # takes on the Pi. The lock keeps the two apart; a check that finds it isn't fresh yet resets it itself.
+        self._lock = threading.Lock()
+        self._fresh = True  # as loaded
         try:
             self._model = load_model(config.model)
         except Exception as error:
             self._model = None
-            reference_down(self.gate, f"Couldn't load the reference model: {type(error).__name__}: {error}")
+            reference_down(self.buffer, f"Couldn't load the reference model: {type(error).__name__}: {error}")
 
     def start(self):
         if self._model is None or (self._thread and self._thread.is_alive()):
             return
         try:
-            self._model.reset()
             self._recorder = subprocess.Popen(reference_command(), stdout=subprocess.PIPE)
         except Exception as error:
-            reference_down(self.gate, f"Couldn't start the reference: {type(error).__name__}: {error}")
+            reference_down(self.buffer, f"Couldn't start the reference: {type(error).__name__}: {error}")
             return
         self._thread = threading.Thread(target=self._watch, args=(self._recorder,), name="reference", daemon=True)
         self._thread.start()
 
     def _watch(self, recorder):
-        watch_reference(recorder.stdout, self._model, self.gate, self._threshold)
-        recorder.kill()  # if it was the model that failed, nothing reads the pipe any more
+        watch_reference(recorder.stdout, self.buffer)
+        recorder.kill()
         recorder.wait()
+
+    def check(self, woke_at):
+        """What the note says of the reference for a wake at woke_at, and why it rules the wake out (or None)."""
+        if self._model is None:
+            return "off", None
+        try:
+            with self._lock:
+                if not self._fresh:
+                    self._model.reset()
+                    self._fresh = True
+                best, ran = heard_in_reference(self.buffer, self._model, woke_at, self._threshold)
+                self._fresh = not ran
+        except Exception as error:
+            self._fresh = False
+            log(f"The reference check failed, so the wake isn't checked: {type(error).__name__}: {error}")
+            return "off", None
+        finally:
+            if not self._fresh:
+                threading.Thread(target=self._reset, name="reference reset", daemon=True).start()
+        if best is None:
+            return "none" if self.buffer.running else "off", None
+        return f"{best[1]:.2f}", f"reference {best[1]:.2f} at {best[0] - woke_at:+.1f} s"
+
+    def _reset(self):
+        try:
+            with self._lock:
+                if not self._fresh:
+                    self._model.reset()
+                    self._fresh = True
+        except Exception as error:
+            log(f"Couldn't reset the reference model: {type(error).__name__}: {error}")
 
     def kill(self):
         if self._recorder:
@@ -501,7 +562,7 @@ def main(sleep=time.sleep):
                 with subprocess.Popen(command, stdout=subprocess.PIPE) as recorder:
                     log(f"Listening for {config.model} (threshold {config.threshold}).")
                     try:
-                        listen(recorder.stdout, model, is_speech, config, reference and reference.gate)
+                        listen(recorder.stdout, model, is_speech, config, reference)
                     finally:
                         recorder.kill()
             except StreamEnded:

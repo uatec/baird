@@ -1,12 +1,13 @@
 """
-What the wake service holds on to for each wake: the audio just before it, how long the score stayed up, when the wake
-word was last heard in what the Pi itself was playing, and, with Baird:VoiceKeepRecordings=on, a recording and a note of
+What the wake service holds on to for each wake: the audio just before it, how long the score stayed up, the last few
+seconds of what the Pi itself was playing, and, with Baird:VoiceKeepRecordings=on, a recording and a note of
 what was decided. It shares ~/.baird/voice/samples, and its cap, with Baird's VoiceSamples.
 """
 import glob
 import os
 import threading
 import wave
+from collections import deque
 from datetime import datetime
 
 
@@ -40,38 +41,29 @@ class Sustained:
         self._count = 0
 
 
-class ReferenceGate:
+class ReferenceBuffer:
     """
-    When the wake word was heard in what the Pi was playing, so a mic wake the TV said can be told apart. Times are
-    time.monotonic() seconds. Noted from one thread and asked from another.
+    The newest few seconds of what the Pi played, as the frames read, each with the time.monotonic() it was read at.
+    Added to by the reference's thread and read on a wake from the microphone's.
     """
 
-    _HISTORY = 5.0  # seconds, comfortably more than `before` plus the wait for `after`
-
-    def __init__(self, before=1.5, after=0.3):
-        self._before = before
-        self._after = after
-        self._heard = []  # (time, score), oldest first
+    def __init__(self, seconds=4.0):
+        self._seconds = seconds
+        self._frames = deque()  # (time, frame), oldest first
         self._lock = threading.Lock()
         self.running = False  # what the Pi plays is arriving
         self.down = False  # the current outage has been logged
 
-    def note(self, at, score, threshold):
-        if score < threshold:
-            return
+    def add(self, at, frame):
         with self._lock:
-            self._heard = [(when, value) for when, value in self._heard if when >= at - self._HISTORY]
-            self._heard.append((at, score))
+            self._frames.append((at, frame))
+            while self._frames[0][0] < at - self._seconds:
+                self._frames.popleft()
 
-    def best(self, at):
-        """The (time, score) of the best score around a wake at `at`, or None."""
+    def between(self, start, end):
+        """The (time, frame)s read from start to end, oldest first."""
         with self._lock:
-            near = [heard for heard in self._heard if at - self._before <= heard[0] <= at + self._after]
-        return max(near, key=lambda heard: heard[1], default=None)
-
-    def heard(self, at):
-        best = self.best(at)
-        return best[1] if best else None
+            return [(at, frame) for at, frame in self._frames if start <= at <= end]
 
 
 def keep(directory, stamp: datetime, audio, note, max_kept=1000):
