@@ -180,6 +180,9 @@ namespace Baird.NewUi.Shell
             }
         }
 
+        /// <summary>How long a <see cref="Toast"/> stays up.</summary>
+        public TimeSpan ToastTime { get; set; } = TimeSpan.FromSeconds(3.2);
+
         public void Toast(string text)
         {
             ShowToast(text);
@@ -189,7 +192,7 @@ namespace Baird.NewUi.Shell
                 _toastTimer = null;
                 if (_hint != null) ShowToast(_hint);
                 else HideToast();
-            }, TimeSpan.FromSeconds(3.2));
+            }, ToastTime);
         }
 
         /// <summary>

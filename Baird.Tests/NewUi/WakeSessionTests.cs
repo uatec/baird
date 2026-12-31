@@ -53,7 +53,7 @@ namespace Baird.Tests.NewUi
             query => _log.Add($"search {query}"),
             on => { _log.Add(on ? "power on" : "power off"); return Task.CompletedTask; },
             message => _log.Add($"toast {message}"),
-            text => _log.Add($"hint {text ?? "-"}"),
+            new VoiceHint(text => _log.Add($"hint {text ?? "-"}")),
             timeout ?? Never,
             _voiceLog,
             handlingTimeout);
@@ -255,7 +255,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut, "power on", Gone }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "power on", Gone, "toast Sorry, something went wrong." }, _log);
             await session.WokeAsync();
             Assert.Contains("duck", _log);
         }
@@ -293,13 +293,14 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public async Task The_hint_is_cleared_when_nothing_comes_back_from_a_wake()
+        public async Task A_wake_the_service_never_follows_up_says_nothing_was_caught_at_the_time_out()
         {
             var session = Session(TimeSpan.FromMilliseconds(50));
             await session.WokeAsync();
 
-            await Until(() => _log.Contains(Gone));
+            await Until(() => _log.Contains("restore"));
 
+            Assert.Equal(new[] { Listening, "duck", Gone, "toast Didn't catch that", "restore" }, _log);
             _log.Clear();
             await session.NothingAsync();
             Assert.DoesNotContain("toast Didn't catch that", _log);
@@ -328,6 +329,19 @@ namespace Baird.Tests.NewUi
             await session.NothingAsync();
 
             Assert.Contains(Gone, _log);
+        }
+
+        [Fact]
+        public async Task A_failed_power_change_apologises()
+        {
+            Hears("tv off");
+            var session = new WakeSession(_duck, path => _transcribe(path), _play, _ => { },
+                _ => Task.FromException(new InvalidOperationException("no CEC")), message => _log.Add($"toast {message}"),
+                new VoiceHint(_ => { }), Never, _voiceLog);
+
+            await session.HeardAsync("said.wav");
+
+            Assert.Equal("toast Sorry, something went wrong.", _log.Last());
         }
 
         [Fact]

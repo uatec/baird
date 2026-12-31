@@ -64,20 +64,21 @@ namespace Baird.Tests.NewUi
             {
                 var toast = (Border)shell.Stage.Children[^1];
                 var text = (TextBlock)toast.Child!;
+                shell.ToastTime = TimeSpan.FromMilliseconds(600);
 
                 shell.Hint("Listening…");
-                await Wait(3500);
+                await Wait(900);
                 Assert.Equal(("Listening…", true), (text.Text, toast.Opacity > 0.9));
 
                 shell.Toast("Something else");
-                await Wait(3500);
+                await Wait(900);
                 Assert.Equal(("Listening…", true), (text.Text, toast.Opacity > 0.9));
 
                 shell.Toast("Playing Loki");
                 shell.Hint(null);
-                await Wait(600);
+                await Wait(400);
                 Assert.Equal(("Playing Loki", true), (text.Text, toast.Opacity > 0.9));
-                await Wait(3200);
+                await Wait(800);
                 Assert.True(toast.Opacity < 0.1);
 
                 shell.Hint("Working it out…");

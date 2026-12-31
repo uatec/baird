@@ -31,7 +31,7 @@ namespace Baird.Tests.NewUi
         }
 
         private static VoiceSearch Hinting(Slow speech, List<string?> hints, System.TimeSpan? limit = null) =>
-            new(speech, _ => { }, _ => Task.CompletedTask, _ => Task.CompletedTask, _ => { }, hints.Add, hintLimit: limit);
+            new(speech, _ => { }, _ => Task.CompletedTask, _ => Task.CompletedTask, _ => { }, new VoiceHint(hints.Add), hintLimit: limit);
 
         private static async Task UntilCleared(List<string?> hints)
         {
@@ -118,7 +118,7 @@ namespace Baird.Tests.NewUi
                 q => { did.Add($"play {q}"); return Task.CompletedTask; },
                 on => { did.Add(on ? "power on" : "power off"); return Task.CompletedTask; },
                 did.Add,
-                _ => { });
+                new VoiceHint(_ => { }));
 
             await voice.PressAsync();
             await voice.ReleaseAsync();
@@ -134,7 +134,7 @@ namespace Baird.Tests.NewUi
         public async Task What_the_voice_key_heard_is_logged(string heard, string[] expected)
         {
             var log = new VoiceLog();
-            var voice = new VoiceSearch(new Speech { Heard = heard }, _ => { }, _ => Task.CompletedTask, _ => Task.CompletedTask, _ => { }, _ => { }, log);
+            var voice = new VoiceSearch(new Speech { Heard = heard }, _ => { }, _ => Task.CompletedTask, _ => Task.CompletedTask, _ => { }, new VoiceHint(_ => { }), log);
 
             await voice.PressAsync();
             await voice.ReleaseAsync();
@@ -146,7 +146,7 @@ namespace Baird.Tests.NewUi
         public async Task Holding_the_key_and_saying_play_plays_it()
         {
             var speech = new Speech { Heard = "Play Loki." }; var said = new List<string>(); var played = new List<string>(); var status = new List<string>();
-            var voice = new VoiceSearch(speech, said.Add, q => { played.Add(q); return Task.CompletedTask; }, _ => Task.CompletedTask, status.Add, _ => { });
+            var voice = new VoiceSearch(speech, said.Add, q => { played.Add(q); return Task.CompletedTask; }, _ => Task.CompletedTask, status.Add, new VoiceHint(_ => { }));
             await voice.PressAsync();
             await voice.ReleaseAsync();
             Assert.Equal(new[] { "Loki" }, played);
@@ -157,7 +157,7 @@ namespace Baird.Tests.NewUi
         public async Task A_command_with_nothing_to_act_on_says_so()
         {
             var speech = new Speech { Heard = "play" }; var said = new List<string>(); var status = new List<string>();
-            var voice = new VoiceSearch(speech, said.Add, NeverPlays, NoPower, status.Add, _ => { });
+            var voice = new VoiceSearch(speech, said.Add, NeverPlays, NoPower, status.Add, new VoiceHint(_ => { }));
             await voice.PressAsync();
             await voice.ReleaseAsync();
             Assert.Empty(said);
@@ -168,7 +168,7 @@ namespace Baird.Tests.NewUi
         public async Task Holding_the_voice_key_records_and_letting_go_searches_for_what_was_said()
         {
             var speech = new Speech(); var said = new List<string>(); var hints = new List<string?>();
-            var voice = new VoiceSearch(speech, said.Add, NeverPlays, _ => Task.CompletedTask, _ => { }, hints.Add);
+            var voice = new VoiceSearch(speech, said.Add, NeverPlays, _ => Task.CompletedTask, _ => { }, new VoiceHint(hints.Add));
             await voice.PressAsync();
             await voice.PressAsync(); // key repeat while held: still one recording
             await voice.ReleaseAsync();
@@ -187,7 +187,7 @@ namespace Baird.Tests.NewUi
             var voice = new VoiceSearch(new Speech { Heard = heard }, q => did.Add($"search {q}"),
                 q => { did.Add($"play {(q == "loki" ? "Loki" : q)}"); return Task.CompletedTask; },
                 on => { if (!on) did.Add("power off"); return Task.CompletedTask; },
-                did.Add, h => did.Add($"hint {h ?? "-"}"));
+                did.Add, new VoiceHint(h => did.Add($"hint {h ?? "-"}")));
 
             await voice.PressAsync();
             await voice.ReleaseAsync();
@@ -195,24 +195,46 @@ namespace Baird.Tests.NewUi
             Assert.Equal(expected, did);
         }
 
-        [Fact]
-        public async Task A_failed_action_still_takes_the_hint_away()
+        [Theory]
+        [InlineData("play loki")]
+        [InlineData("tv off")]
+        public async Task A_failed_action_apologises_and_takes_the_hint_away(string heard)
         {
-            var hints = new List<string?>();
-            var voice = new VoiceSearch(new Speech { Heard = "play loki" }, _ => { }, _ => Task.FromException(new System.InvalidOperationException("offline")),
-                _ => Task.CompletedTask, _ => { }, hints.Add);
+            var hints = new List<string?>(); var status = new List<string>();
+            static Task Offline<T>(T _) => Task.FromException(new System.InvalidOperationException("offline"));
+            var voice = new VoiceSearch(new Speech { Heard = heard }, _ => { }, Offline, Offline, status.Add, new VoiceHint(hints.Add));
             await voice.PressAsync();
 
-            await Assert.ThrowsAsync<System.InvalidOperationException>(voice.ReleaseAsync);
+            await voice.ReleaseAsync();
 
-            Assert.Equal(new[] { "Listening…", "Working it out…", null }, hints);
+            Assert.Equal("Sorry, something went wrong.", status.Last());
+            Assert.Null(hints.Last());
+        }
+
+        [Fact]
+        public async Task One_request_finishing_leaves_anothers_working_hint_up()
+        {
+            var speech = new Slow(); var hints = new List<string?>();
+            var voice = Hinting(speech, hints);
+            await voice.PressAsync();
+            var first = voice.ReleaseAsync();
+            await voice.PressAsync();
+            var second = voice.ReleaseAsync();
+
+            speech.Transcripts.Dequeue().SetResult("play loki");
+            await first;
+            Assert.Equal("Working it out…", hints.Last());
+
+            speech.Transcripts.Dequeue().SetResult("play loki");
+            await second;
+            Assert.Null(hints.Last());
         }
 
         [Fact]
         public async Task Nothing_heard_says_so_and_searches_nothing()
         {
             var speech = new Speech { Heard = "  " }; var said = new List<string>(); var status = new List<string>();
-            var voice = new VoiceSearch(speech, said.Add, NeverPlays, NoPower, status.Add, _ => { });
+            var voice = new VoiceSearch(speech, said.Add, NeverPlays, NoPower, status.Add, new VoiceHint(_ => { }));
             await voice.PressAsync();
             await voice.ReleaseAsync();
             Assert.Empty(said);
