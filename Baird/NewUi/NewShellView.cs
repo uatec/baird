@@ -565,10 +565,12 @@ namespace Baird.NewUi
                     Say);
                 Task Play(string query) => VoiceActAsync(() => voicePlay.PlayAsync(query));
                 Task Power(bool on) => _life.PowerAsync(on);
+                // One hint between the voice key and the wake word; each request holds its own place on it.
+                var voiceHint = new VoiceHint(_shell.Hint);
                 if (voiceKey != Key.None)
-                    _voice = new VoiceSearch(speech, OpenSearch, Play, Power, _shell.Toast, _voiceLog);
+                    _voice = new VoiceSearch(speech, OpenSearch, Play, Power, _shell.Toast, voiceHint, _voiceLog);
                 if (wakeOn)
-                    _voiceSocket = StartWakeWord(config, speech, playback, Play, Power, text => { Wake(); OpenSearch(text); });
+                    _voiceSocket = StartWakeWord(config, speech, playback, voiceHint, Play, Power, text => { Wake(); OpenSearch(text); });
             }
 
             if (phonesOn)
@@ -615,7 +617,7 @@ namespace Baird.NewUi
 
         /// <summary>Listens for the baird-wake service on ~/.baird/voice.sock; its recordings are in ~/.baird/voice/.</summary>
         private VoiceSocket StartWakeWord(IConfiguration config, WhisperSpeechToTextService speech, PlaybackController playback,
-            Func<string, Task> play, Func<bool, Task> power, Action<string> openSearch)
+            VoiceHint voiceHint, Func<string, Task> play, Func<bool, Task> power, Action<string> openSearch)
         {
             var percent = int.TryParse(config["Baird:VoiceDuckPercent"], out var p) && p is >= 0 and <= 100 ? p : 25;
             var duck = new VoiceDuck(() => playback.Output == AudioOutput.Sonos, playback.ChangeSonosVolumeAsync,
@@ -634,6 +636,7 @@ namespace Baird.NewUi
                 text => _ = VoiceActAsync(() => { openSearch(text); return Task.CompletedTask; }),
                 power,
                 text => _ = VoiceOnUiAsync(() => { _shell.Toast(text); return Task.CompletedTask; }),
+                voiceHint,
                 // The service records for up to WakeMaxSeconds; transcribing it needs a while more.
                 TimeSpan.FromSeconds((double.TryParse(config["Baird:WakeMaxSeconds"], NumberStyles.Float, CultureInfo.InvariantCulture,
                     out var max) && max is > 0 and <= 600 ? max : 6) + 7),

@@ -65,6 +65,7 @@ namespace Baird.NewUi.Shell
         private PageRef? _shownPage;
         private bool _placeWasHidden;
         private IDisposable? _toastTimer, _chipTimer;
+        private string? _hint;
         private bool _chipFlashing;
 
         /// <summary>Is the tab bar lit (rather than the place's content)?</summary>
@@ -179,13 +180,48 @@ namespace Baird.NewUi.Shell
             }
         }
 
+        /// <summary>How long a <see cref="Toast"/> stays up.</summary>
+        public TimeSpan ToastTime { get; set; } = TimeSpan.FromSeconds(3.2);
+
         public void Toast(string text)
+        {
+            ShowToast(text);
+            _toastTimer?.Dispose();
+            _toastTimer = DispatcherTimer.RunOnce(() =>
+            {
+                _toastTimer = null;
+                if (_hint != null) ShowToast(_hint);
+                else HideToast();
+            }, ToastTime);
+        }
+
+        /// <summary>
+        /// A message that stays until it is taken away (null). A <see cref="Toast"/> shows over it for its usual time;
+        /// taking the hint away leaves such a toast to finish.
+        /// </summary>
+        public void Hint(string? text)
+        {
+            _hint = text;
+            if (text != null)
+            {
+                _toastTimer?.Dispose();
+                _toastTimer = null;
+                ShowToast(text);
+            }
+            else if (_toastTimer == null) HideToast();
+        }
+
+        private void ShowToast(string text)
         {
             _toastText.Text = text;
             _toast.Opacity = 1;
             _toast.RenderTransform = Motion.None;   // slides down into place…
-            _toastTimer?.Dispose();
-            _toastTimer = DispatcherTimer.RunOnce(() => { _toast.Opacity = 0; _toast.RenderTransform = Motion_Translate(-20); }, TimeSpan.FromSeconds(3.2));
+        }
+
+        private void HideToast()
+        {
+            _toast.Opacity = 0;
+            _toast.RenderTransform = Motion_Translate(-20);
         }
 
         /// <summary>Entering the video: briefly say where Back will go.</summary>

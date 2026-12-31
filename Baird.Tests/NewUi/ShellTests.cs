@@ -56,6 +56,39 @@ namespace Baird.Tests.NewUi
             finally { shell.SetStageScale(1.0); w.Close(); }
         }
 
+        [AvaloniaFact]
+        public async Task A_hint_outlasts_toasts_and_taking_it_away_leaves_a_toast_to_finish()
+        {
+            var (shell, _, _, w) = Build();
+            try
+            {
+                var toast = (Border)shell.Stage.Children[^1];
+                var text = (TextBlock)toast.Child!;
+                shell.ToastTime = TimeSpan.FromMilliseconds(600);
+
+                shell.Hint("Listening…");
+                await Wait(900);
+                Assert.Equal(("Listening…", true), (text.Text, toast.Opacity > 0.9));
+
+                shell.Toast("Something else");
+                await Wait(900);
+                Assert.Equal(("Listening…", true), (text.Text, toast.Opacity > 0.9));
+
+                shell.Toast("Playing Loki");
+                shell.Hint(null);
+                await Wait(400);
+                Assert.Equal(("Playing Loki", true), (text.Text, toast.Opacity > 0.9));
+                await Wait(800);
+                Assert.True(toast.Opacity < 0.1);
+
+                shell.Hint("Working it out…");
+                shell.Hint(null);
+                await Wait(600);
+                Assert.True(toast.Opacity < 0.1);
+            }
+            finally { w.Close(); }
+        }
+
         private static async Task Wait(int ms) { var until = DateTime.UtcNow.AddMilliseconds(ms); while (DateTime.UtcNow < until) { Dispatcher.UIThread.RunJobs(); await Task.Delay(15); } }
         private static Panel PlaceHost(Shell s) => (Panel)s.Stage.Children[0];
         private static Panel PageHost(Shell s) => (Panel)s.Stage.Children[1];

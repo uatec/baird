@@ -10,7 +10,9 @@ namespace Baird.Tests.NewUi
 {
     public class WakeSessionTests
     {
-        private const string WorkingItOut = "toast Working it out…";
+        private const string Listening = "hint Listening…";
+        private const string WorkingItOut = "hint Working it out…";
+        private const string Gone = "hint -";
         private const string Sorry = "toast Sorry, I didn't catch that.";
         private static readonly TimeSpan Never = TimeSpan.FromMinutes(5);
 
@@ -44,15 +46,17 @@ namespace Baird.Tests.NewUi
             _play = query => { _log.Add($"play {query}"); return Task.CompletedTask; };
         }
 
-        private WakeSession Session(TimeSpan? timeout = null) => new(
+        private WakeSession Session(TimeSpan? timeout = null, TimeSpan? handlingTimeout = null) => new(
             _duck,
             path => _transcribe(path),
             query => _play(query),
             query => _log.Add($"search {query}"),
             on => { _log.Add(on ? "power on" : "power off"); return Task.CompletedTask; },
             message => _log.Add($"toast {message}"),
+            new VoiceHint(text => _log.Add($"hint {text ?? "-"}")),
             timeout ?? Never,
-            _voiceLog);
+            _voiceLog,
+            handlingTimeout);
 
         private void Hears(string? heard) => _transcribe = _ => Task.FromResult(heard);
 
@@ -61,7 +65,7 @@ namespace Baird.Tests.NewUi
         {
             await Session().WokeAsync();
 
-            Assert.Equal(new[] { "toast Listening…", "duck" }, _log);
+            Assert.Equal(new[] { Listening, "duck" }, _log);
         }
 
         [Fact]
@@ -98,7 +102,7 @@ namespace Baird.Tests.NewUi
             await session.HeardAsync("/tmp/said.wav");
 
             Assert.Equal("/tmp/said.wav", transcribed);
-            Assert.Equal(new[] { "restore", WorkingItOut, "power on", "play loki" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "power on", "play loki", Gone }, _log);
         }
 
         [Fact]
@@ -111,15 +115,15 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut, "transcribe", "power on", "play loki" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "transcribe", "power on", "play loki", Gone }, _log);
         }
 
         [Theory]
-        [InlineData("find loki", new[] { "power on", "search loki" })]
-        [InlineData("tv off", new[] { "toast Turning the TV off", "power off" })]
-        [InlineData("turn on the telly", new[] { "toast Turning the TV on", "power on" })]
-        [InlineData("Simpsons", new[] { Sorry })]
-        [InlineData(null, new[] { Sorry })]
+        [InlineData("find loki", new[] { "power on", "search loki", Gone })]
+        [InlineData("tv off", new[] { Gone, "toast Turning the TV off", "power off" })]
+        [InlineData("turn on the telly", new[] { Gone, "toast Turning the TV on", "power on" })]
+        [InlineData("Simpsons", new[] { Gone, Sorry })]
+        [InlineData(null, new[] { Gone, Sorry })]
         public async Task What_was_heard_is_acted_on_or_apologised_for(string? heard, string[] expected)
         {
             Hears(heard);
@@ -133,14 +137,14 @@ namespace Baird.Tests.NewUi
         }
 
         [Fact]
-        public async Task Nothing_said_puts_the_sound_back_quietly()
+        public async Task Nothing_said_puts_the_sound_back_and_says_so_briefly()
         {
             var session = Session();
             await session.WokeAsync();
             _log.Clear();
 
             await session.NothingAsync();
-            Assert.Equal(new[] { "restore" }, _log);
+            Assert.Equal(new[] { Gone, "toast Didn't catch that", "restore" }, _log);
 
             await session.WokeAsync();
             Assert.Contains("duck", _log);
@@ -151,7 +155,7 @@ namespace Baird.Tests.NewUi
         {
             await Session().HeardAsync("said.wav");
 
-            Assert.Equal(new[] { WorkingItOut, "power on", "play loki" }, _log);
+            Assert.Equal(new[] { WorkingItOut, "power on", "play loki", Gone }, _log);
         }
 
         [Fact]
@@ -163,7 +167,7 @@ namespace Baird.Tests.NewUi
             await Until(() => _log.Contains("restore"));
             _log.Clear();
             await session.HeardAsync("said.wav");
-            Assert.Equal(new[] { WorkingItOut, "power on", "play loki" }, _log);
+            Assert.Equal(new[] { WorkingItOut, "power on", "play loki", Gone }, _log);
 
             _log.Clear();
             await Until(async () =>
@@ -222,7 +226,7 @@ namespace Baird.Tests.NewUi
 
             transcript.SetResult("play loki");
             await old;
-            Assert.Equal(new[] { "power on", "play loki" }, _log);
+            Assert.Equal(new[] { "power on", "play loki", Gone }, _log);
             Assert.True(await session.WokeAsync());
         }
 
@@ -236,7 +240,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut, Sorry }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, Gone, Sorry }, _log);
             await session.WokeAsync();
             Assert.Contains("duck", _log);
         }
@@ -251,7 +255,7 @@ namespace Baird.Tests.NewUi
 
             await session.HeardAsync("said.wav");
 
-            Assert.Equal(new[] { "restore", WorkingItOut, "power on" }, _log);
+            Assert.Equal(new[] { "restore", WorkingItOut, "power on", Gone, "toast Sorry, something went wrong." }, _log);
             await session.WokeAsync();
             Assert.Contains("duck", _log);
         }
@@ -263,12 +267,81 @@ namespace Baird.Tests.NewUi
             var session = Session();
 
             await session.WokeAsync();
-            Assert.Equal(new[] { "toast Listening…", "duck", "restore" }, _log);
+            Assert.Equal(new[] { Listening, "duck", "restore" }, _log);
 
             _duck.DuckFails = false;
             _log.Clear();
             await session.WokeAsync();
             Assert.Contains("duck", _log);
+        }
+
+        [Fact]
+        public async Task The_hint_stays_while_a_slow_transcription_outlasts_the_wake()
+        {
+            var transcript = new TaskCompletionSource<string?>();
+            _transcribe = _ => transcript.Task;
+            var session = Session(TimeSpan.FromMilliseconds(50));
+            await session.WokeAsync();
+            var handling = session.HeardAsync("said.wav");
+
+            await Task.Delay(200);
+            Assert.DoesNotContain(Gone, _log);
+
+            transcript.SetResult("find loki");
+            await handling;
+            Assert.Equal(Gone, _log.Last());
+        }
+
+        [Fact]
+        public async Task A_wake_the_service_never_follows_up_says_nothing_was_caught_at_the_time_out()
+        {
+            var session = Session(TimeSpan.FromMilliseconds(50));
+            await session.WokeAsync();
+
+            await Until(() => _log.Contains("restore"));
+
+            Assert.Equal(new[] { Listening, "duck", Gone, "toast Didn't catch that", "restore" }, _log);
+            _log.Clear();
+            await session.NothingAsync();
+            Assert.DoesNotContain("toast Didn't catch that", _log);
+        }
+
+        [Fact]
+        public async Task The_hint_is_cleared_when_handling_never_ends()
+        {
+            _transcribe = _ => new TaskCompletionSource<string?>().Task;
+            var session = Session(handlingTimeout: TimeSpan.FromMilliseconds(50));
+            await session.WokeAsync();
+
+            _ = session.HeardAsync("said.wav");
+
+            await Until(() => _log.Contains(Gone));
+        }
+
+        [Fact]
+        public async Task A_failed_duck_still_shows_it_is_listening_until_the_recording_ends()
+        {
+            _duck.DuckFails = true;
+            var session = Session();
+            await session.WokeAsync();
+            Assert.DoesNotContain(Gone, _log);
+
+            await session.NothingAsync();
+
+            Assert.Contains(Gone, _log);
+        }
+
+        [Fact]
+        public async Task A_failed_power_change_apologises()
+        {
+            Hears("tv off");
+            var session = new WakeSession(_duck, path => _transcribe(path), _play, _ => { },
+                _ => Task.FromException(new InvalidOperationException("no CEC")), message => _log.Add($"toast {message}"),
+                new VoiceHint(_ => { }), Never, _voiceLog);
+
+            await session.HeardAsync("said.wav");
+
+            Assert.Equal("toast Sorry, something went wrong.", _log.Last());
         }
 
         [Fact]
