@@ -39,8 +39,8 @@ namespace Baird.Tests.Services
 
         [Fact]
         public void The_note_says_which_recogniser_heard_it() =>
-            Assert.Contains("recogniser: cuboid, 1.4 s\n",
-                NoteOf(() => Samples().Keep(_wav, "wake", "Play Bluey.", TimeSpan.FromSeconds(1.4), "cuboid, 1.4 s")));
+            Assert.Contains("recogniser: practical.local, 1.4 s\n",
+                NoteOf(() => Samples().Keep(_wav, "wake", "Play Bluey.", TimeSpan.FromSeconds(1.4), "practical.local, 1.4 s")));
 
         [Fact]
         public void Nothing_heard_is_noted_too() =>

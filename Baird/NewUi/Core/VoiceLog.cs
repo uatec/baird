@@ -24,7 +24,7 @@ namespace Baird.NewUi.Core
         /// <summary>The last <see cref="Recognised"/>, or null.</summary>
         public VoiceLogEntry? LastRecognition { get; private set; }
 
-        /// <summary>A request was turned into text, by <paramref name="recogniser"/> (e.g. "cuboid, 1.4 s").</summary>
+        /// <summary>A request was turned into text, by <paramref name="recogniser"/> (e.g. "practical.local, 1.4 s").</summary>
         public void Recognised(string recogniser)
         {
             LastRecognition = new VoiceLogEntry(_now(), recogniser);

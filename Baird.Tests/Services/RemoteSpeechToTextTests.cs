@@ -26,7 +26,7 @@ namespace Baird.Tests.Services
         }
 
         private RemoteSpeechToText Remote(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer,
-            TimeSpan? timeout = null, string server = "http://cuboid:8000") =>
+            TimeSpan? timeout = null, string server = "http://practical.local:8000") =>
             new(new HttpClient(new Handler(answer)), new Uri(server), "the-model", timeout ?? TimeSpan.FromSeconds(5));
 
         private RemoteSpeechToText Answering(string body, HttpStatusCode status = HttpStatusCode.OK) => Remote(async (request, ct) =>
@@ -45,7 +45,7 @@ namespace Baird.Tests.Services
             var result = await Ask(Answering("{\"text\":\" Hey Holly, play Red Dwarf.\"}"));
 
             Assert.Equal(new RemoteResult("Hey Holly, play Red Dwarf.", null), result);
-            Assert.Equal("http://cuboid:8000/v1/audio/transcriptions", _asked!.AbsoluteUri);
+            Assert.Equal("http://practical.local:8000/v1/audio/transcriptions", _asked!.AbsoluteUri);
         }
 
         [Fact]
@@ -95,10 +95,10 @@ namespace Baird.Tests.Services
                 await Ask(Remote((_, _) => throw new HttpRequestException("Connection refused"))));
 
         [Theory]
-        [InlineData("http://192.168.50.245:8000", "http://192.168.50.245:8000/")]
-        [InlineData(" https://cuboid/speech/ ", "https://cuboid/speech/")]
-        [InlineData("cuboid:8000", null)]
-        [InlineData("192.168.50.245", null)]
+        [InlineData("http://192.168.1.10:8000", "http://192.168.1.10:8000/")]
+        [InlineData(" https://practical/speech/ ", "https://practical/speech/")]
+        [InlineData("practical:8000", null)]
+        [InlineData("192.168.1.10", null)]
         [InlineData("/srv/speech", null)]
         [InlineData("", null)]
         [InlineData(null, null)]

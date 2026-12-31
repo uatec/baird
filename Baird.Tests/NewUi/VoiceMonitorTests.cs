@@ -72,13 +72,13 @@ namespace Baird.Tests.NewUi
             var page = new VoiceMonitorPage(log, new MicLevel(null, "baird-no-such-recorder"), "hey_jarvis", wakeOn: true);
             page.OnShow();
 
-            log.Recognised("cuboid, 1.4 s");
-            log.Recognised("Pi, 11.2 s (cuboid: timed out)");
+            log.Recognised("practical.local, 1.4 s");
+            log.Recognised("Pi, 11.2 s (practical.local: timed out)");
             Dispatcher.UIThread.RunJobs();
 
             var texts = Texts(page);
-            Assert.Contains("Last recognised by: Pi, 11.2 s (cuboid: timed out), at 21:04:12", texts);
-            Assert.Contains("21:04:12  Recognised by cuboid, 1.4 s", texts);
+            Assert.Contains("Last recognised by: Pi, 11.2 s (practical.local: timed out), at 21:04:12", texts);
+            Assert.Contains("21:04:12  Recognised by practical.local, 1.4 s", texts);
             page.Destroy();
         }
 

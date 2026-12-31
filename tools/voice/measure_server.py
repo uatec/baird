@@ -2,10 +2,10 @@
 """Post every WAV in a directory to an OpenAI-compatible speech-to-text server and
 print `name,seconds,text` as CSV (seconds = wall-clock time for the request).
 
-Used to choose the model for Baird's voice server on cuboid (Hey Holly, part D):
+Used to choose the model for Baird's voice server (Hey Holly, part D):
 
-    tools/voice/measure_server.py --url http://192.168.50.245:8000 \
-        --model Systran/faster-whisper-small.en [samples-dir]
+    tools/voice/measure_server.py --url http://practical.local:8000 \
+        --model Systran/faster-whisper-large-v3 [samples-dir]
 
 samples-dir defaults to ~/.baird/voice/samples/ (where Baird:VoiceKeepRecordings
 keeps requests). Standard library only.
@@ -47,7 +47,7 @@ def transcribe(url: str, wav: Path, model: str, prompt: str, timeout: float) -> 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("samples", nargs="?", default="~/.baird/voice/samples/", help="directory of *.wav")
-    parser.add_argument("--url", required=True, help="server base URL, e.g. http://192.168.50.245:8000")
+    parser.add_argument("--url", required=True, help="server base URL, e.g. http://practical.local:8000")
     parser.add_argument("--model", default="Systran/faster-whisper-small.en")
     parser.add_argument("--prompt", default="", help="initial prompt, as Baird would send")
     parser.add_argument("--timeout", type=float, default=60.0)

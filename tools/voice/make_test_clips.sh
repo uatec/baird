@@ -5,7 +5,7 @@
 # (07 came out 5.95 s the first time, 6.03 s on a rerun). Synthetic (Piper TTS), not anyone's voice. Writes NAME.wav (16 kHz mono s16) + NAME.txt.
 #
 #   tools/voice/make_test_clips.sh [out-dir]     # default /tmp/hey-holly-tts/samples
-#   tools/voice/measure_server.py --url http://192.168.50.245:8000 [out-dir]
+#   tools/voice/measure_server.py --url http://practical.local:8000 [out-dir]
 #
 # Needs ffmpeg/ffprobe and uv. Piper and its voices go in a scratch dir ($WORK), never the repo.
 # Don't commit the audio.

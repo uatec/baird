@@ -16,7 +16,7 @@ namespace Baird.NewUi.Core
         /// one over that silently loses its start (the wake phrase, the verbs, Continue watching); 800 characters of titles
         /// came to 234 tokens, and 450 is about 140, a wide margin even for names that take more tokens a letter. And a longer
         /// prompt makes the server slower, against the 5 s after which the Pi takes over. Shorter than this lost titles the
-        /// recogniser only gets right when told them (measured on cuboid; see the Hey Holly design).
+        /// recogniser only gets right when told them (measured on the voice server; see the Hey Holly design).
         /// </summary>
         public const int ServerMaxChars = 450;
 

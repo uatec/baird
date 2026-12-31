@@ -546,7 +546,7 @@ namespace Baird.NewUi
                 if (string.Equals(config["Baird:VoiceKeepRecordings"], "on", StringComparison.OrdinalIgnoreCase))
                     speech.Samples = new VoiceSamples(VoiceSamples.DefaultDir);
                 speech.Recognised += _voiceLog.Recognised; // for the Voice monitor, with or without a server
-                // Baird:VoiceServer: a speech service (cuboid) asked first; the Pi's Whisper takes over when it can't answer.
+                // Baird:VoiceServer: the voice server, a speech service asked first; the Pi's Whisper takes over when it can't answer.
                 if (RemoteSpeechToText.ServerFrom(config["Baird:VoiceServer"]) is { } server)
                 {
                     var model = config["Baird:VoiceServerModel"]?.Trim();
