@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Baird.Services;
 
@@ -6,10 +7,13 @@ namespace Baird.NewUi.Core
 {
     /// <summary>
     /// The remote's voice key: hold to talk, let go to play ("play X"), turn the TV on or off, or search for what was said (the classic speech service, Whisper).
-    /// Key repeats while held don't start a second recording.
+    /// Key repeats while held don't start a second recording. A hint stays on screen from key-down until the request is done.
     /// </summary>
     public sealed class VoiceSearch
     {
+        private const string ListeningHint = "Listening…";
+        private const string WorkingHint = "Working it out…";
+
         private readonly ISpeechToTextService _speech;
         private readonly Action<string> _search;
         private readonly Func<string, Task> _play;
@@ -20,10 +24,14 @@ namespace Baird.NewUi.Core
         private bool _listening;
         /// <summary>Recordings being worked on: the key may be pressed again before the last one is done.</summary>
         private int _working;
+        /// <summary>The hint may not stick: a release can be lost, and transcription may never end.</summary>
+        private readonly TimeSpan _hintLimit;
+        private CancellationTokenSource? _hintExpiry;
 
-        public VoiceSearch(ISpeechToTextService speech, Action<string> search, Func<string, Task> play, Func<bool, Task> power, Action<string> status, Action<string?> hint, VoiceLog? log = null)
+        public VoiceSearch(ISpeechToTextService speech, Action<string> search, Func<string, Task> play, Func<bool, Task> power, Action<string> status, Action<string?> hint, VoiceLog? log = null, TimeSpan? hintLimit = null)
         {
             _speech = speech; _search = search; _play = play; _power = power; _status = status; _hint = hint; _log = log;
+            _hintLimit = hintLimit ?? TimeSpan.FromSeconds(60);
         }
 
         public bool Listening => _listening;
@@ -32,9 +40,15 @@ namespace Baird.NewUi.Core
         {
             if (_listening) return;
             _listening = true;
-            _status("Listening…");
+            ShowHint(ListeningHint);
             try { await _speech.StartRecordingAsync(); }
-            catch (Exception ex) { _listening = false; Report($"The microphone isn't working: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                _listening = false;
+                if (_working > 0) ShowHint(WorkingHint);
+                else ClearHint();
+                Report($"The microphone isn't working: {ex.Message}");
+            }
         }
 
         public async Task ReleaseAsync()
@@ -42,7 +56,7 @@ namespace Baird.NewUi.Core
             if (!_listening) return;
             _listening = false;
             _working++;
-            _hint("Working it out…");
+            ShowHint(WorkingHint);
             try { await ActAsync(); }
             finally { Done(); }
         }
@@ -61,7 +75,7 @@ namespace Baird.NewUi.Core
                 case PlayIntent play: await _power(true); await _play(play.Query); break;
                 case SearchIntent search: await _power(true); _search(search.Query); break;
                 case PowerIntent power:
-                    _hint(null);
+                    if (!_listening) ClearHint();
                     _status(VoiceCommand.PowerMessage(power));
                     await _power(power.On);
                     break;
@@ -71,7 +85,31 @@ namespace Baird.NewUi.Core
 
         private void Done()
         {
-            if (--_working == 0) _hint(null);
+            // A newer press may be recording by now: its "Listening…" stays.
+            if (--_working == 0 && !_listening) ClearHint();
+        }
+
+        private void ShowHint(string text)
+        {
+            _hintExpiry?.Cancel();
+            _hintExpiry = new CancellationTokenSource();
+            _hint(text);
+            _ = ExpireHintAsync(_hintExpiry.Token);
+        }
+
+        private async Task ExpireHintAsync(CancellationToken replaced)
+        {
+            try { await Task.Delay(_hintLimit, replaced); }
+            catch (OperationCanceledException) { return; }
+            ClearHint();
+        }
+
+        private void ClearHint()
+        {
+            if (_hintExpiry == null) return;
+            _hintExpiry.Cancel();
+            _hintExpiry = null;
+            _hint(null);
         }
 
         /// <summary>Says how a press of the key turned out, and logs it.</summary>

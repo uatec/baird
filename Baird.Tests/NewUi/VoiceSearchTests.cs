@@ -17,6 +17,89 @@ namespace Baird.Tests.NewUi
             public Task<string?> StopAndTranscribeAsync() { Calls.Add("stop"); return Task.FromResult(Heard); }
         }
 
+        private sealed class Slow : ISpeechToTextService
+        {
+            public readonly Queue<TaskCompletionSource<string?>> Transcripts = new();
+            public bool MicFails;
+            public Task StartRecordingAsync() => MicFails ? Task.FromException(new System.InvalidOperationException("no mic")) : Task.CompletedTask;
+            public Task<string?> StopAndTranscribeAsync()
+            {
+                var t = new TaskCompletionSource<string?>();
+                Transcripts.Enqueue(t);
+                return t.Task;
+            }
+        }
+
+        private static VoiceSearch Hinting(Slow speech, List<string?> hints, System.TimeSpan? limit = null) =>
+            new(speech, _ => { }, _ => Task.CompletedTask, _ => Task.CompletedTask, _ => { }, hints.Add, hintLimit: limit);
+
+        private static async Task UntilCleared(List<string?> hints)
+        {
+            var deadline = System.DateTime.UtcNow.AddSeconds(5);
+            while (hints.LastOrDefault("") != null)
+            {
+                Assert.True(System.DateTime.UtcNow < deadline, "timed out");
+                await Task.Delay(10);
+            }
+        }
+
+        [Fact]
+        public async Task Listening_stays_up_while_the_key_is_held()
+        {
+            var hints = new List<string?>();
+
+            await Hinting(new Slow(), hints).PressAsync();
+
+            Assert.Equal(new[] { "Listening…" }, hints);
+        }
+
+        [Fact]
+        public async Task A_transcription_that_never_ends_does_not_leave_the_hint_up()
+        {
+            var hints = new List<string?>();
+            var voice = Hinting(new Slow(), hints, System.TimeSpan.FromMilliseconds(50));
+            await voice.PressAsync();
+
+            _ = voice.ReleaseAsync();
+
+            await UntilCleared(hints);
+        }
+
+        [Fact]
+        public async Task A_release_that_never_comes_does_not_leave_the_hint_up()
+        {
+            var hints = new List<string?>();
+
+            await Hinting(new Slow(), hints, System.TimeSpan.FromMilliseconds(50)).PressAsync();
+
+            await UntilCleared(hints);
+        }
+
+        [Fact]
+        public async Task An_earlier_request_finishing_leaves_the_newer_press_listening()
+        {
+            var speech = new Slow(); var hints = new List<string?>();
+            var voice = Hinting(speech, hints);
+            await voice.PressAsync();
+            var first = voice.ReleaseAsync();
+            await voice.PressAsync();
+
+            speech.Transcripts.Dequeue().SetResult("tv off");
+            await first;
+
+            Assert.Equal("Listening…", hints.Last());
+        }
+
+        [Fact]
+        public async Task A_microphone_that_fails_takes_the_hint_away()
+        {
+            var hints = new List<string?>();
+
+            await Hinting(new Slow { MicFails = true }, hints).PressAsync();
+
+            Assert.Equal(new[] { "Listening…", null }, hints);
+        }
+
         private static Task NeverPlays(string query) => throw new Xunit.Sdk.XunitException($"Played {query}");
 
         private static Task NoPower(bool on) => throw new Xunit.Sdk.XunitException($"Turned the TV {(on ? "on" : "off")}");
@@ -34,7 +117,7 @@ namespace Baird.Tests.NewUi
                 q => did.Add($"search {q}"),
                 q => { did.Add($"play {q}"); return Task.CompletedTask; },
                 on => { did.Add(on ? "power on" : "power off"); return Task.CompletedTask; },
-                m => { if (m != "Listening…") did.Add(m); },
+                did.Add,
                 _ => { });
 
             await voice.PressAsync();
@@ -84,20 +167,20 @@ namespace Baird.Tests.NewUi
         [Fact]
         public async Task Holding_the_voice_key_records_and_letting_go_searches_for_what_was_said()
         {
-            var speech = new Speech(); var said = new List<string>(); var status = new List<string>();
-            var voice = new VoiceSearch(speech, said.Add, NeverPlays, _ => Task.CompletedTask, status.Add, _ => { });
+            var speech = new Speech(); var said = new List<string>(); var hints = new List<string?>();
+            var voice = new VoiceSearch(speech, said.Add, NeverPlays, _ => Task.CompletedTask, _ => { }, hints.Add);
             await voice.PressAsync();
             await voice.PressAsync(); // key repeat while held: still one recording
             await voice.ReleaseAsync();
             Assert.Equal(new[] { "start", "stop" }, speech.Calls);
             Assert.Equal(new[] { "loki" }, said);
-            Assert.Contains("Listening…", status);
+            Assert.Equal(new[] { "Listening…", "Working it out…", null }, hints);
         }
 
         [Theory]
-        [InlineData("play loki", new[] { "Listening…", "hint Working it out…", "play Loki", "hint -" })]
-        [InlineData("tv off", new[] { "Listening…", "hint Working it out…", "hint -", "Turning the TV off", "power off", "hint -" })]
-        [InlineData(" ", new[] { "Listening…", "hint Working it out…", "Sorry, I didn't catch that. Hold the voice button and try again.", "hint -" })]
+        [InlineData("play loki", new[] { "hint Listening…", "hint Working it out…", "play Loki", "hint -" })]
+        [InlineData("tv off", new[] { "hint Listening…", "hint Working it out…", "hint -", "Turning the TV off", "power off" })]
+        [InlineData(" ", new[] { "hint Listening…", "hint Working it out…", "Sorry, I didn't catch that. Hold the voice button and try again.", "hint -" })]
         public async Task Letting_go_of_the_key_shows_it_is_working_until_done(string heard, string[] expected)
         {
             var did = new List<string>();
@@ -122,7 +205,7 @@ namespace Baird.Tests.NewUi
 
             await Assert.ThrowsAsync<System.InvalidOperationException>(voice.ReleaseAsync);
 
-            Assert.Equal(new[] { "Working it out…", null }, hints);
+            Assert.Equal(new[] { "Listening…", "Working it out…", null }, hints);
         }
 
         [Fact]
