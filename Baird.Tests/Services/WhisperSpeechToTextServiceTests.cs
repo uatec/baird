@@ -51,7 +51,7 @@ namespace Baird.Tests.Services
                 Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
         }
 
-        /// <summary>A service with no local model, asking a cuboid that answers like this.</summary>
+        /// <summary>A service with no local model, asking a voice server that answers like this.</summary>
         private static async Task<(string? Heard, List<string> Recognised)> Transcribe(HttpStatusCode status, string body, Func<string>? prompt = null)
         {
             var wav = Path.Combine(Path.GetTempPath(), $"baird-stt-{Guid.NewGuid():N}.wav");
@@ -60,7 +60,7 @@ namespace Baird.Tests.Services
             {
                 using var speech = new WhisperSpeechToTextService(new ConfigurationBuilder().Build())
                 {
-                    Remote = new RemoteSpeechToText(new HttpClient(new Answer(status, body)), new Uri("http://cuboid:8000"), "m", TimeSpan.FromSeconds(5)),
+                    Remote = new RemoteSpeechToText(new HttpClient(new Answer(status, body)), new Uri("http://practical.local:8000"), "m", TimeSpan.FromSeconds(5)),
                     Prompt = prompt,
                 };
                 var recognised = new List<string>();
@@ -76,7 +76,7 @@ namespace Baird.Tests.Services
             var (heard, recognised) = await Transcribe(HttpStatusCode.OK, "{\"text\":\"Play Bluey.\"}");
 
             Assert.Equal("Play Bluey.", heard);
-            Assert.Matches(@"^cuboid, \d+\.\d s$", Assert.Single(recognised));
+            Assert.Matches(@"^practical\.local, \d+\.\d s$", Assert.Single(recognised));
         }
 
         [Fact]
@@ -85,7 +85,7 @@ namespace Baird.Tests.Services
             var (heard, recognised) = await Transcribe(HttpStatusCode.InternalServerError, "");
 
             Assert.Null(heard); // there is no local model here
-            Assert.Matches(@"^Pi, \d+\.\d s \(cuboid: HTTP 500\)$", Assert.Single(recognised));
+            Assert.Matches(@"^Pi, \d+\.\d s \(practical\.local: HTTP 500\)$", Assert.Single(recognised));
         }
 
         [Fact]
@@ -93,7 +93,7 @@ namespace Baird.Tests.Services
         {
             var (_, recognised) = await Transcribe(HttpStatusCode.OK, "{\"text\":\"x\"}", () => throw new InvalidOperationException("no titles"));
 
-            Assert.Contains("cuboid: no titles", Assert.Single(recognised));
+            Assert.Contains("practical.local: no titles", Assert.Single(recognised));
         }
     }
 }

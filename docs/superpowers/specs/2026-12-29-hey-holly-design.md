@@ -175,3 +175,11 @@ The prompt was Baird-like: `Hey Holly, Hey Jarvis. Play, put on, switch to, TV o
   passed 5 s. 350 missed "Blackadder" and "Bluey" (neither fitted in it); 450 and 700 got every title. **Baird sends at
   most 450 characters** (about 140 tokens; faster-whisper keeps only the last 223). The 6 s clips are still not under
   3.5 s.
+
+## Update 2026-12-31: recognition moved to the dev PC
+
+cuboid was too busy: its 4-CPU pod took ~3.5–5.5 s a request, over Baird's 5 s timeout, and an 8-CPU attempt never got
+scheduled because cuboid had no free capacity. The service was removed from cuboid (cuboid-flux PR #862). It now runs on
+the dev PC, `practical` (RTX 2070 Super), with `Systran/faster-whisper-large-v3`, started by
+`tools/voice/run_speech_server.sh`: 0.5–0.7 s a request from the Pi. When the PC is off, the Pi's Whisper takes over
+after 5 s.

@@ -23,6 +23,9 @@ namespace Baird.Services
 
         private readonly Uri _endpoint = new(server.AbsoluteUri.TrimEnd('/') + "/v1/audio/transcriptions");
 
+        /// <summary>The server's name without scheme or port, to say who heard a request.</summary>
+        public string Host => server.Host;
+
         /// <summary>The server of the Baird:VoiceServer setting, or null unless it is an absolute http(s) address.</summary>
         public static Uri? ServerFrom(string? setting) =>
             Uri.TryCreate(setting?.Trim(), UriKind.Absolute, out var server) && (server.Scheme == Uri.UriSchemeHttp || server.Scheme == Uri.UriSchemeHttps)

@@ -135,7 +135,7 @@ namespace Baird.Services
         /// <summary>What <see cref="Remote"/> is told to expect, built for each request. It must only read snapshots already in memory: no fetching.</summary>
         public Func<string>? Prompt { get; set; }
 
-        /// <summary>Which recogniser a request went to and how long it took, e.g. "cuboid, 1.4 s" or "Pi, 11.2 s (cuboid: timed out)".</summary>
+        /// <summary>Which recogniser a request went to and how long it took, e.g. "practical.local, 1.4 s" or "Pi, 11.2 s (practical.local: timed out)".</summary>
         public event Action<string>? Recognised;
 
         /// <summary>
@@ -148,12 +148,12 @@ namespace Baird.Services
             string? failure = null;
             if (Remote is { } remote)
             {
-                // Not behind the semaphore: a request cuboid can answer mustn't wait for a slow one on the Pi.
+                // Not behind the semaphore: a request the voice server can answer mustn't wait for a slow one on the Pi.
                 var result = await AskAsync(remote, wavPath);
                 if (result.Text is { } text)
                 {
-                    Console.WriteLine($"[WhisperSTT] Transcript from cuboid: \"{text}\"");
-                    return Done(wavPath, source, text, took.Elapsed, "cuboid", null);
+                    Console.WriteLine($"[WhisperSTT] Transcript from {remote.Host}: \"{text}\"");
+                    return Done(wavPath, source, text, took.Elapsed, remote.Host, null);
                 }
                 failure = result.Failure;
             }
@@ -178,7 +178,7 @@ namespace Baird.Services
         private string? Done(string wavPath, string source, string? heard, TimeSpan took, string by, string? remoteFailure)
         {
             var recogniser = FormattableString.Invariant($"{by}, {took.TotalSeconds:0.0} s")
-                + (remoteFailure == null ? "" : $" (cuboid: {remoteFailure})");
+                + (remoteFailure == null ? "" : $" ({Remote?.Host}: {remoteFailure})");
             Console.WriteLine($"[WhisperSTT] Recognised by {recogniser}");
             Samples?.Keep(wavPath, source, heard, took, recogniser);
             // Only watching: a listener's failure must not lose what was heard.
